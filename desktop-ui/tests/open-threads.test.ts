@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { freezeClock } from "../../tests/support/ui-clock.mjs";
 import { fakeCommands, renderComponent } from "../../tests/support/ui.mjs";
 import {
   classifyOpenThreadDue,
@@ -73,9 +74,8 @@ test("a due date is overdue once passed, soon within a day, scheduled after that
 
 test("the open threads card shows each thread's source, due badge and reference, and acts on the thread pressed", async (t) => {
   const view = await renderComponent(t, {
+    configureWindow: freezeClock(Date.parse(NOW)),
     setup: `import { OpenThreadsCard } from "./components/today-workspace";
-      const now = Date.parse("${NOW}");
-      Date.now = () => now;
       const threads = ${JSON.stringify(threads)};
       window.calls = [];
       const note = (what) => (thread) => window.calls.push(what + ":" + thread.id);`,

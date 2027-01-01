@@ -1,19 +1,14 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
 import { planPresentation } from "../../integrations/agent-bridge/approval-plan.ts";
 import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
 import { showIn } from "../../integrations/agent-bridge/language.ts";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 test("desktop and phone expose the same decisions, readable code, long preview and unknown inputs", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const { outputFiles } = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const code = await bundleUi(
+    `
  import {createRoot} from "react-dom/client";
  import {flushSync} from "react-dom";
  import {ApprovalCard} from "./components/approval-card";
@@ -22,14 +17,9 @@ test("desktop and phone expose the same decisions, readable code, long preview a
  <ApprovalCard key={"d"+approval.id} approval={approval} onAnswer={async()=>{}}/>
  <ApprovalCard key={"p"+approval.id} approval={approval} disabled onAnswer={async()=>{}}/>
  </>));`,
-    },
-    alias: { "@": src },
-    loader: { ".css": "empty" },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-  });
-  const view = mountDesktop(outputFiles[0].text, {}, { events: true });
+    { development: true },
+  );
+  const view = mountDesktop(code, {}, { events: true });
   t.after(() => view.close());
   showIn("ko");
   t.after(() => showIn(undefined));

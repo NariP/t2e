@@ -2,40 +2,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { buildUi, mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { bundleUi, mountDesktop } from "../../tests/support/ui.mjs";
 import { startingLanguage, systemLanguage } from "../src/lib/system-language.ts";
 
 const root = resolve(import.meta.dirname, "..");
 let desktop: Promise<string> | undefined;
 
-async function buildDesktop() {
-  const bundle = await buildUi({
-    entryPoints: [resolve(root, "src/bootstrap.ts")],
-    alias: { "@": resolve(root, "src") },
-    bundle: true,
-    write: false,
-    format: "iife",
-    jsx: "automatic",
-    logLevel: "error",
-    loader: {
-      ".css": "empty",
-      ".webp": "dataurl",
-      ".png": "dataurl",
-      ".svg": "dataurl",
-      ".woff2": "empty",
-      ".md": "text",
-    },
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      "import.meta.env.MODE": '"test"',
-      "import.meta.env.DEV": "false",
-    },
-  });
-  return bundle.outputFiles[0].text;
-}
-
 function open(t: TestContext, reported: string, served?: string) {
-  desktop ??= buildDesktop();
+  desktop ??= bundleUi('import "./bootstrap";');
   return desktop.then((code) => {
     const view = mountDesktop(
       code,

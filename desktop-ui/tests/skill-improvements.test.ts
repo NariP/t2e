@@ -1,30 +1,14 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop, waitFor } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 async function bundle() {
-  const dir = resolve(import.meta.dirname, "..");
-  const result = await build({
-    stdin: {
-      resolveDir: dir,
-      loader: "tsx",
-      contents: `
+  return bundleUi(`
  import {createRoot} from "react-dom/client";
- import {SkillImprovementsSection} from "./src/components/skill-improvements-section";
+ import {SkillImprovementsSection} from "./components/skill-improvements-section";
  createRoot(document.querySelector("#root")).render(<SkillImprovementsSection org="team" onChanged={()=>window.changed=true}/>);
- `,
-    },
-    alias: { "@": resolve(dir, "src") },
-    bundle: true,
-    write: false,
-    format: "iife",
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  return result.outputFiles[0].text;
+ `);
 }
 
 test("applied skills compare rates, allow rollback on regression and show pending samples", async (t) => {

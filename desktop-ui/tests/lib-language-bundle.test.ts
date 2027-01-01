@@ -2,19 +2,13 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { validateDiagram } from "../src/lib/chat-blocks.ts";
 import { setDisplayLanguage } from "../src/lib/error-text.ts";
 import { mobileCommand } from "../src/lib/host-mobile.ts";
 import { periodRange } from "../src/lib/journal-view.ts";
 import { textFor } from "../src/lib/translation.ts";
-
-const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(`
       import { autonomyOptions, botAskOptions, botState, botStatusLabel, duration, relativeTime, taskStatusLabel } from "./lib/bots";
       import { displayProfileMeta } from "./lib/runner-profiles";
       import { applyPreferences, settingLabel } from "./lib/settings";
@@ -31,19 +25,11 @@ const bundle = build({
         displayProfileMeta, applyPreferences, settingLabel, estimateLabel, parseAgentUi,
         speechFallback, setDisplayLanguage, textFor,
       };
-    `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
+    `);
 
 type Lib = Record<string, (...args: unknown[]) => unknown>;
 async function lib(t: TestContext) {
-  const view = mountDesktop((await bundle).outputFiles[0].text, { invoke: async () => null });
+  const view = mountDesktop(await bundle, { invoke: async () => null });
   t.after(() => view.close());
   return (view.doc.defaultView as unknown as { lib: Lib }).lib;
 }

@@ -1,18 +1,11 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { validateDiagram } from "../src/lib/chat-blocks.ts";
 
-const src = resolve(import.meta.dirname, "../src");
-
 async function bundle() {
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(`
         import { createRoot } from "react-dom/client";
         import { flushSync } from "react-dom";
         import { useState } from "react";
@@ -35,16 +28,7 @@ async function bundle() {
           </>;
         }
         window.show = messages => flushSync(() => root.render(<Timeline messages={messages} />));
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-  });
-  return result.outputFiles[0].text;
+      `);
 }
 
 let source: Promise<string> | undefined;

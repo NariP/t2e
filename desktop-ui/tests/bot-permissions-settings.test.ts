@@ -2,17 +2,14 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import * as prefs from "../src/features/organizations/preferences.ts";
 import * as presets from "../src/features/organizations/tier-presets.ts";
 import type { BotAutonomy, BotScope } from "../src/lib/bots.ts";
 
 const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(
+  `
       import { createRoot } from "react-dom/client";
       import { BotSettings } from "./components/bot-settings";
       import { readWorkspace } from "./lib/host-workspace";
@@ -28,14 +25,14 @@ const bundle = build({
           minimal={minimal} canExecute={canExecute}/>);
       };
     `,
-  },
-  plugins: [
-    {
-      name: "bot-settings-host",
-      setup(builder) {
-        builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
-          resolveDir: resolve(src, "lib"),
-          contents: `
+  {
+    plugins: [
+      {
+        name: "bot-settings-host",
+        setup(builder) {
+          builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
+            resolveDir: resolve(src, "lib"),
+            contents: `
             import { rendererTierPresets, rendererTiers } from "./host-settings";
             export const hostCommand = async (name, args) => {
               if (name === "tier_presets") return rendererTierPresets(args);
@@ -43,21 +40,12 @@ const bundle = build({
               return window.__TAURI_INTERNALS__.invoke(name, args);
             };
           `,
-        }));
+          }));
+        },
       },
-    },
-  ],
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty", ".webp": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.MODE": '"test"',
-    "import.meta.env.DEV": "false",
+    ],
   },
-}).then((r) => r.outputFiles[0].text);
+);
 
 async function settings(
   t: TestContext,

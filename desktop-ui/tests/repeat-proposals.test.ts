@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 test("Today routes daily briefing and explicit selection locally; only approval opens a populated routine", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const result = await bundleUi(`
 import {createRoot} from "react-dom/client";
 import {startConversation} from "./lib/host-chat";
 import {CHAT_CARDS as cards} from "./components/chat-blocks/cards";
@@ -18,28 +12,9 @@ window.send=prompt=>startConversation(true,{provider:"claude",org:"all",sessionI
 const card=cards.find(c=>c.language==="t2e-suggestion").read('{"id":"repeat-7"}');
 const show=messageId=>card({sessionId:"day",messageId,canExecute:true,projectId:"today"});
 window.show=()=>createRoot(document.getElementById("root")).render(<>{show("41")}{show("42")}</>);
-`,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: {
-      ".css": "empty",
-      ".md": "text",
-      ".woff2": "empty",
-      ".svg": "dataurl",
-      ".png": "dataurl",
-      ".webp": "dataurl",
-    },
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      "import.meta.env.DEV": "false",
-      "import.meta.env.MODE": '"test"',
-    },
-  });
+`);
   const calls: string[] = [];
-  const view = mountDesktop(result.outputFiles[0].text, {
+  const view = mountDesktop(result, {
     async invoke(
       command: string,
       args: {

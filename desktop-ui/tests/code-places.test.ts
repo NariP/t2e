@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { codePlaces } from "../src/lib/code-places.ts";
 import { textFor } from "../src/lib/translation.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
@@ -67,14 +66,9 @@ test("a project opens its own code and a bot or Today chat offers its own folder
     "This chat's folder",
   );
 });
-
-const src = resolve(import.meta.dirname, "../src");
 async function panelBundle() {
-  return build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(
+    `
         import { createRoot } from "react-dom/client";
         import { CodeViewPanel } from "./components/code-view/panel";
         import { setCodeViewSession } from "./lib/code-view";
@@ -82,41 +76,36 @@ async function panelBundle() {
         const root = createRoot(document.getElementById("root"));
         window.open = (id) => root.render(<CodeViewPanel projectId={id} />);
       `,
-    },
-    plugins: [
-      {
-        name: "fixture",
-        setup(builder) {
-          builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
-            contents: `
+    {
+      plugins: [
+        {
+          name: "fixture",
+          setup(builder) {
+            builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
+              contents: `
               export const nativeWorkspace = true, remoteWorkspace = false;
               export const call = (name, args) => window.answer(name, args);
             `,
-          }));
-          builder.onLoad({ filter: /\/lib\/bots\.ts$/ }, () => ({
-            contents: "export const useWorkspaceSelect = (select) => select(window.data);",
-          }));
-          builder.onLoad({ filter: /code-view\/editor\.tsx$/ }, () => ({
-            contents: "export default ({ after }) => after;",
-          }));
-          builder.onLoad({ filter: /code-view\/markdown-view\.tsx$/ }, () => ({
-            contents: "export const MarkdownView = ({ text }) => text;",
-          }));
+            }));
+            builder.onLoad({ filter: /\/lib\/bots\.ts$/ }, () => ({
+              contents: "export const useWorkspaceSelect = (select) => select(window.data);",
+            }));
+            builder.onLoad({ filter: /code-view\/editor\.tsx$/ }, () => ({
+              contents: "export default ({ after }) => after;",
+            }));
+            builder.onLoad({ filter: /code-view\/markdown-view\.tsx$/ }, () => ({
+              contents: "export const MarkdownView = ({ text }) => text;",
+            }));
+          },
         },
-      },
-    ],
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
+      ],
+    },
+  );
 }
 
 test("the code panel of a bot chat loads its own folder and stops saying loading after a failure", async (t) => {
   const bundle = await panelBundle();
-  const view = mountDesktop(bundle.outputFiles[0]?.text ?? "", { invoke: async () => null });
+  const view = mountDesktop(bundle, { invoke: async () => null });
   t.after(() => view.close());
   const w = view.doc.defaultView;
   view.doc.documentElement.lang = "ko";
@@ -148,7 +137,7 @@ test("the code panel of a bot chat loads its own folder and stops saying loading
 
 test("a plain folder hides changes, notes truncation and offers Finder for binary files", async (t) => {
   const bundle = await panelBundle();
-  const view = mountDesktop(bundle.outputFiles[0]?.text ?? "", { invoke: async () => null });
+  const view = mountDesktop(bundle, { invoke: async () => null });
   t.after(() => view.close());
   const w = view.doc.defaultView;
   view.doc.documentElement.lang = "ko";

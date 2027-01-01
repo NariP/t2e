@@ -10,13 +10,9 @@ test("the chat deployment card says how many more connections the dashboard hold
   assert.equal(moreInDashboard(textFor("ko"), 4), "나머지 4개 연결은 대시보드에서 확인하세요.");
 });
 
-import { resolve } from "node:path";
+import { bundleUi, mountDesktop } from "../../tests/support/ui.mjs";
 
-import { buildUi, mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-
-const bundle = buildUi({
-  stdin: {
-    contents: `
+const bundle = bundleUi(`
  import {createRoot} from "react-dom/client";import {flushSync} from "react-dom";
  const root=createRoot(document.getElementById("root"));
  import {setDisplayLanguage} from "@/lib/error-text";
@@ -36,29 +32,7 @@ const bundle = buildUi({
     server:<ServerDeployment org="personal" canExecute={false}/>
   };
   flushSync(()=>root.render(screens[screen]));return document.body.innerHTML;
- };`,
-    loader: "tsx",
-    resolveDir: resolve(import.meta.dirname, ".."),
-  },
-  alias: { "@": resolve(import.meta.dirname, "../src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  loader: {
-    ".css": "empty",
-    ".md": "text",
-    ".webp": "dataurl",
-    ".png": "dataurl",
-    ".svg": "dataurl",
-    ".woff2": "empty",
-  },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.MODE": '"test"',
-    "import.meta.env.DEV": "false",
-  },
-});
+ };`);
 
 for (const [screen, en, ko] of [
   ["dashboard", "Deployment dashboard", "배포 대시보드"],
@@ -69,7 +43,7 @@ for (const [screen, en, ko] of [
 ]) {
   test(`the ${screen} screen uses the display language`, async (ctx) => {
     const view = mountDesktop(
-      (await bundle).outputFiles[0].text,
+      await bundle,
       { invoke: async () => null },
       { path: screen === "server" ? "/remote" : "/" },
     );

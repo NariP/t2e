@@ -1,18 +1,6 @@
 import assert from "node:assert/strict";
-import { type TestContext, test } from "node:test";
-import { renderComponent } from "../../tests/support/ui.mjs";
-
-type Language = "en" | "ko";
-type Words = { text: string[]; labels?: string[] };
-type Case = {
-  name: string;
-  setup: string;
-  component: string;
-  invoke?: (command: string, args: Record<string, unknown>) => unknown;
-  open?: Record<Language, string>;
-  en: Words;
-  ko: Words;
-};
+import { test } from "node:test";
+import { languageCases, renderComponent } from "../../tests/support/ui.mjs";
 
 const session = JSON.stringify({
   id: "s",
@@ -31,7 +19,7 @@ const session = JSON.stringify({
   ],
 });
 
-const cases: Case[] = [
+const cases = [
   {
     name: "waiting messages",
     setup: `import { FollowupControls, FollowupList } from "./components/followup-controls";
@@ -124,31 +112,7 @@ const cases: Case[] = [
   },
 ];
 
-async function render(t: TestContext, item: Case, language: Language) {
-  const view = await renderComponent(t, {
-    setup: item.setup,
-    component: item.component,
-    invoke: item.invoke ?? (() => null),
-    language,
-  });
-  if (item.open)
-    await view.user.click(view.screen.getByRole("button", { name: item.open[language] }));
-  const words = item[language];
-  const body = () => view.doc.body.textContent ?? "";
-  await view.find(() => words.text.every((word) => body().includes(word)), item.name);
-  return { view, body: body(), words };
-}
-
-for (const item of cases)
-  for (const language of ["en", "ko"] as const)
-    test(`the ${item.name} speaks the display language (${language})`, async (t) => {
-      const { view, body, words } = await render(t, item, language);
-      for (const word of words.text) assert.ok(body.includes(word), word);
-      const labels = [...view.doc.querySelectorAll("[aria-label]")].map((node) =>
-        node.getAttribute("aria-label"),
-      );
-      for (const label of words.labels ?? []) assert.ok(labels.includes(label), label);
-    });
+languageCases(cases);
 
 test("a saved reaction displays its polarity, on the message and pressed in the rating panel", async (t) => {
   const view = await renderComponent(t, {

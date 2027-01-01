@@ -29,13 +29,8 @@ test("absolute paths and local file links open in the code panel, not the media 
 test("a reply's local file links and absolute paths open that file in the code panel", async (t) => {
   const { resolve } = await import("node:path");
   const { mountDesktop } = await import("../../tests/desktop/dom-fixture.mjs");
-  const { buildUi } = await import("../../tests/support/ui.mjs");
-  const src = resolve(import.meta.dirname, "../src");
-  const result = await buildUi({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const { bundleUi } = await import("../../tests/support/ui.mjs");
+  const result = await bundleUi(`
         import { createRoot } from "react-dom/client";
         import { flushSync } from "react-dom";
         import { ChatMarkdown } from "./components/chat-blocks/markdown";
@@ -52,16 +47,8 @@ test("a reply's local file links and absolute paths open that file in the code p
         ].join("\\n\\n");
         const root = createRoot(document.getElementById("root"));
         flushSync(() => root.render(<><ChatMarkdown text={text} projectId="bot" sessionId="chat" assistant canExecute={false} /><Target /></>));
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-  });
-  const view = mountDesktop(result.outputFiles[0].text, {});
+      `);
+  const view = mountDesktop(result, {});
   t.after(() => view.close());
   const opened = [];
   for (const [label, path] of [

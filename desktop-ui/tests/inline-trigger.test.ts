@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
+import { computedStyles } from "../../tests/support/ui.mjs";
 import { findTrigger, rankByName, replaceTrigger } from "../src/lib/inline-trigger.ts";
 
-const src = resolve(import.meta.dirname, "../src");
-const read = (file: string) => readFileSync(resolve(src, file), "utf8");
 const at = (text: string) => findTrigger(text.replace("|", ""), text.indexOf("|"), "/@");
 
 test("a trigger opens on the word right before the caret, wherever the caret is", () => {
@@ -60,14 +58,14 @@ test("names that start with the query come first, then names that contain it, th
   );
 });
 
-test("a list row is one compact line, taller only for touch", async () => {
-  const { JSDOM } = await import("jsdom");
-  const css = read("components/inline-menu.css");
-  const { window } = new JSDOM(`<style>${css}</style>
-    <div class="slash-menu"><button class="inline-option" role="option"></button></div>
-    <div class="slash-menu" data-touch><button class="inline-option" role="option"></button></div>`);
-  const [row, touch] = [...window.document.querySelectorAll("button")];
-  assert.equal(window.getComputedStyle(row).height, "32px");
-  assert.equal(window.getComputedStyle(row).minHeight, "0px");
-  assert.equal(window.getComputedStyle(touch).height, "44px");
+test("a list row is one compact line, taller only for touch", async (t) => {
+  const style = await computedStyles(
+    t,
+    `<div class="slash-menu"><button id="row" class="inline-option" role="option"></button></div>
+    <div class="slash-menu" data-touch><button id="touch" class="inline-option" role="option"></button></div>`,
+    resolve(import.meta.dirname, "../src/components/inline-menu.css"),
+  );
+  assert.equal(style("#row").height, "32px");
+  assert.equal(style("#row").minHeight, "0px");
+  assert.equal(style("#touch").height, "44px");
 });

@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
-const src = resolve(import.meta.dirname, "../src");
+import { bundleUi } from "../../tests/support/ui.mjs";
+
 const NOW = Date.UTC(2026, 0, 1);
 test("login card handles enter, paste, focus, expiry, resend and cancel", async (t) => {
-  const { outputFiles } = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const code = await bundleUi(
+    `
 import {act} from "react";
 import {createRoot} from "react-dom/client";
 import {ApprovalCard} from "./components/approval-card";
@@ -20,16 +16,10 @@ window.sent=[];
 window.draw=(id,expiresAt,extra={})=>act(async()=>root.render(<ApprovalCard key={id} approval={{id,kind:"loginCode",title:"Example (문자) 인증번호",details:"",code:{address:"https://fixture.test",length:6,expiresAt,...extra}}} onAnswer={async(allow,a)=>window.sent.push([allow,a])}/>));
 window.act=act;
 `,
-    },
-    alias: { "@": src },
-    loader: { ".css": "empty" },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"development"' },
-  });
+    { development: true },
+  );
   const view = mountDesktop(
-    outputFiles[0].text,
+    code,
     {
       async invoke() {
         return { language: "ko" };

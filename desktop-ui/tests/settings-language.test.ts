@@ -1,55 +1,7 @@
-import assert from "node:assert/strict";
-import { type TestContext, test } from "node:test";
-import { renderComponent } from "../../tests/support/ui.mjs";
+import { test } from "node:test";
+import { bothLanguages } from "../../tests/support/ui.mjs";
 
-type Language = "en" | "ko";
 type Reply = (args: Record<string, unknown>) => unknown;
-type Screen = {
-  component: string;
-  setup?: string;
-  replies?: Record<string, Reply>;
-  ready: Record<Language, string>;
-  expected: Record<Language, string[]>;
-};
-
-const HANGUL = /[\uac00-\ud7a3]/u;
-const SHOWN = ["aria-label", "placeholder", "title"];
-
-async function shown(t: TestContext, screen: Screen, language: Language) {
-  const view = await renderComponent(t, {
-    language,
-    setup: `
-      import { setOrganizations } from "./lib/orgs";
-      setOrganizations([{ id: "personal", name: "Personal" }, { id: "work", name: "Work" }]);
-      ${screen.setup ?? ""}
-    `,
-    component: screen.component,
-    invoke: async (command: string, args: Record<string, unknown>) => {
-      if (command === "plugin:event|listen") return 1;
-      const reply = screen.replies?.[command];
-      return reply ? reply(args ?? {}) : null;
-    },
-  });
-  const pool = () => {
-    const attributes = [...view.doc.querySelectorAll("*")].flatMap((node) =>
-      SHOWN.map((name) => node.getAttribute(name) ?? ""),
-    );
-    return [view.doc.body.textContent ?? "", ...attributes].join("\n");
-  };
-  await view.find(() => pool().includes(screen.ready[language]), screen.ready[language]);
-  return pool();
-}
-
-async function bothLanguages(t: TestContext, screen: Screen, englishOnly = true) {
-  const english = await shown(t, screen, "en");
-  for (const text of screen.expected.en) assert.ok(english.includes(text), `English: ${text}`);
-  if (englishOnly) {
-    const leaked = english.split("\n").filter((line) => HANGUL.test(line));
-    assert.deepEqual(leaked, []);
-  }
-  const korean = await shown(t, screen, "ko");
-  for (const text of screen.expected.ko) assert.ok(korean.includes(text), `Korean: ${text}`);
-}
 
 const noWorkers: Reply = (args) => {
   const request = (args.action as { request: { kind: string } }).request;
@@ -248,80 +200,74 @@ test("the skill manager follows the display language", async (t) => {
 });
 
 test("the cloud server settings follow the display language", async (t) => {
-  await bothLanguages(
-    t,
-    {
-      setup: `import { ServerSettings } from "./components/server-settings";`,
-      component: "<ServerSettings />",
-      replies: {
-        jobs_control: noWorkers,
-        connector_catalog: () => [],
-        vault_accounts: () => [],
-        artifact_library: () => [],
-      },
-      ready: { en: "Cloud server (optional)", ko: "클라우드 서버 (선택)" },
-      expected: {
-        en: [
-          "Without it, everything runs on this Mac.",
-          "Organization to connect the cloud server to",
-          "No connected cloud servers.",
-          "Connect a new cloud server",
-          "Cloud server name",
-          "SSH host alias",
-          "A Host alias defined in ~/.ssh/config",
-          "Connect cloud server",
-        ],
-        ko: [
-          "연결하지 않아도 모든 일은 이 Mac에서 돕니다. 클라우드 서버는 Mac이 꺼져 있을 때 상시 루틴과 애드온을 대신 돌립니다.",
-          "클라우드 서버를 연결할 조직",
-          "연결된 클라우드 서버가 없어요.",
-          "새 클라우드 서버 연결",
-          "클라우드 서버 이름",
-          "SSH 호스트 별칭",
-          "~/.ssh/config 에 정의된 Host 별칭",
-          "클라우드 서버 연결",
-        ],
-      },
+  await bothLanguages(t, {
+    setup: `import { ServerSettings } from "./components/server-settings";`,
+    component: "<ServerSettings />",
+    replies: {
+      jobs_control: noWorkers,
+      connector_catalog: () => [],
+      vault_accounts: () => [],
+      artifact_library: () => [],
     },
-    false,
-  );
+    ready: { en: "Cloud server (optional)", ko: "클라우드 서버 (선택)" },
+    expected: {
+      en: [
+        "Without it, everything runs on this Mac.",
+        "Organization to connect the cloud server to",
+        "No connected cloud servers.",
+        "Connect a new cloud server",
+        "Cloud server name",
+        "SSH host alias",
+        "A Host alias defined in ~/.ssh/config",
+        "Connect cloud server",
+      ],
+      ko: [
+        "연결하지 않아도 모든 일은 이 Mac에서 돕니다. 클라우드 서버는 Mac이 꺼져 있을 때 상시 루틴과 애드온을 대신 돌립니다.",
+        "클라우드 서버를 연결할 조직",
+        "연결된 클라우드 서버가 없어요.",
+        "새 클라우드 서버 연결",
+        "클라우드 서버 이름",
+        "SSH 호스트 별칭",
+        "~/.ssh/config 에 정의된 Host 별칭",
+        "클라우드 서버 연결",
+      ],
+    },
+    englishOnly: false,
+  });
 });
 
 test("the always-on routine and add-on places follow the display language", async (t) => {
-  await bothLanguages(
-    t,
-    {
-      setup: `import { WorkerLocations } from "./components/worker-locations";`,
-      component: `<WorkerLocations org="personal" />`,
-      replies: { jobs_control: noWorkers },
-      ready: { en: "Routines that run without AI", ko: "AI 없이 도는 루틴과 상시 애드온" },
-      expected: {
-        en: [
-          "Make a scheduled routine",
-          "Action",
-          "Journal entry",
-          "Look up the current browser site",
-          "Entry",
-          "Start time",
-          "Repeat every (minutes)",
-          "Save routine",
-          "Install an add-on that handles journal events to turn it on here.",
-          "Refresh results",
-        ],
-        ko: [
-          "예약 루틴 만들기",
-          "동작",
-          "일지 기록",
-          "현재 브라우저 사이트 조회",
-          "기록",
-          "시작 시각",
-          "반복 간격(분)",
-          "루틴 저장",
-          "일지 이벤트를 처리하는 애드온을 설치하면 여기서 켤 수 있어요.",
-          "결과 새로고침",
-        ],
-      },
+  await bothLanguages(t, {
+    setup: `import { WorkerLocations } from "./components/worker-locations";`,
+    component: `<WorkerLocations org="personal" />`,
+    replies: { jobs_control: noWorkers },
+    ready: { en: "Routines that run without AI", ko: "AI 없이 도는 루틴과 상시 애드온" },
+    expected: {
+      en: [
+        "Make a scheduled routine",
+        "Action",
+        "Journal entry",
+        "Look up the current browser site",
+        "Entry",
+        "Start time",
+        "Repeat every (minutes)",
+        "Save routine",
+        "Install an add-on that handles journal events to turn it on here.",
+        "Refresh results",
+      ],
+      ko: [
+        "예약 루틴 만들기",
+        "동작",
+        "일지 기록",
+        "현재 브라우저 사이트 조회",
+        "기록",
+        "시작 시각",
+        "반복 간격(분)",
+        "루틴 저장",
+        "일지 이벤트를 처리하는 애드온을 설치하면 여기서 켤 수 있어요.",
+        "결과 새로고침",
+      ],
     },
-    false,
-  );
+    englishOnly: false,
+  });
 });

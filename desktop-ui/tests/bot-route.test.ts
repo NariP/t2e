@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
-const src = resolve(import.meta.dirname, "../src");
-const bundle = await build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = await bundleUi(
+  `
       import { createRoot } from "react-dom/client";
       import { useBotRoute } from "./lib/bot-route";
       import { signals } from "./lib/signals";
@@ -22,13 +17,13 @@ const bundle = await build({
       const root = createRoot(document.getElementById("root"));
       window.show = (session) => root.render(<Probe session={session} />);
     `,
-  },
-  plugins: [
-    {
-      name: "route-commands",
-      setup(builder) {
-        builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
-          contents: `
+  {
+    plugins: [
+      {
+        name: "route-commands",
+        setup(builder) {
+          builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
+            contents: `
             export const nativeWorkspace = true, remoteWorkspace = false;
             window.asked = [];
             export async function call(name, args) {
@@ -37,22 +32,17 @@ const bundle = await build({
               return window.answer(args);
             }
           `,
-        }));
+          }));
+        },
       },
-    },
-  ],
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
+    ],
+  },
+);
 
 const chat = { id: "chat", kind: "bot-chat", provider: "claude", status: "idle" };
 
 test("a bot composer shows the AI that will really run, keeps a choice for that chat only and returns to the table", async (t) => {
-  const view = mountDesktop(bundle.outputFiles[0].text, { invoke: async () => null });
+  const view = mountDesktop(bundle, { invoke: async () => null });
   t.after(() => view.close());
   const { doc, find } = view;
   const w = doc.defaultView;
@@ -106,11 +96,7 @@ test("a bot composer shows the AI that will really run, keeps a choice for that 
 });
 
 test("the bot composer names the AI in English when the display language is English", async (t) => {
-  const view = mountDesktop(
-    bundle.outputFiles[0].text,
-    { invoke: async () => null },
-    { language: "en" },
-  );
+  const view = mountDesktop(bundle, { invoke: async () => null }, { language: "en" });
   t.after(() => view.close());
   const { doc, find } = view;
   const w = doc.defaultView;

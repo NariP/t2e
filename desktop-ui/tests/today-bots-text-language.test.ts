@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { moodLabels } from "../src/components/bot-home-policy.ts";
 import { proposedBotsLabel, rosterLine } from "../src/components/bot-roster-policy.ts";
 import { emptyColumn, journalTitle } from "../src/components/journal-policy.ts";
@@ -12,35 +11,17 @@ import {
   suggestionKindLabels,
 } from "../src/components/suggestions-policy.ts";
 import { textFor } from "../src/lib/translation.ts";
-
-const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(`
       import { botTaskSummary } from "./components/bot-flows-live";
       import { waitingLabel } from "./components/task-results";
       import { noticeAge, noticeServiceLabel } from "./components/today-notices";
       import { textFor } from "./lib/translation";
       window.lib = { botTaskSummary, waitingLabel, noticeAge, noticeServiceLabel, textFor };
-    `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty", ".webp": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.DEV": "false",
-    "import.meta.env.MODE": '"test"',
-  },
-});
+    `);
 
 type Lib = Record<string, (...args: unknown[]) => unknown>;
 async function lib(t: TestContext) {
-  const view = mountDesktop((await bundle).outputFiles[0].text, { invoke: async () => null });
+  const view = mountDesktop(await bundle, { invoke: async () => null });
   t.after(() => view.close());
   return (view.doc.defaultView as unknown as { lib: Lib }).lib;
 }

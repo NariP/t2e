@@ -1,64 +1,20 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { renderComponent } from "../../tests/support/ui.mjs";
+import { bothLanguages as both, renderScreen } from "../../tests/support/ui.mjs";
 import { addOrganization, emptyDirectory } from "../src/features/organizations/policy.ts";
 
-type Language = "en" | "ko";
-type Reply = (args: Record<string, unknown>) => unknown;
-type Screen = {
-  component: string;
-  setup?: string;
-  replies?: Record<string, Reply>;
-  ready: Record<Language, string>;
-  expected: Record<Language, string[]>;
-  englishOnly?: boolean;
-};
-
-const HANGUL = /[\uac00-\ud7a3]/u;
-const SHOWN = ["aria-label", "placeholder", "title"];
 const directory = () => {
   const dir = addOrganization(emptyDirectory(), "work", "Work");
   dir.current = "personal";
   return dir;
 };
-
-async function render(t: TestContext, screen: Screen, language: Language) {
-  const view = await renderComponent(t, {
-    language,
-    setup: `
-      import { setOrganizations } from "./lib/orgs";
-      setOrganizations([{ id: "personal", name: "Personal" }, { id: "work", name: "Work" }]);
-      ${screen.setup ?? ""}
-    `,
-    component: screen.component,
-    invoke: async (command: string, args: Record<string, unknown>) => {
-      if (command === "plugin:event|listen") return 1;
-      if (command === "read_profile_section")
-        return args.section === "organizations" ? directory() : null;
-      const reply = screen.replies?.[command];
-      return reply ? reply(args ?? {}) : null;
-    },
-  });
-  const pool = () => {
-    const attributes = [...view.doc.querySelectorAll("*")].flatMap((node) =>
-      SHOWN.map((name) => node.getAttribute(name) ?? ""),
-    );
-    return [view.doc.body.textContent ?? "", ...attributes].join("\n");
-  };
-  await view.find(() => pool().includes(screen.ready[language]), screen.ready[language]);
-  return { view, pool };
-}
-
-async function bothLanguages(t: TestContext, screen: Screen) {
-  const english = (await render(t, screen, "en")).pool();
-  for (const text of screen.expected.en) assert.ok(english.includes(text), `English: ${text}`);
-  if (screen.englishOnly !== false) {
-    const leaked = english.split("\n").filter((line) => HANGUL.test(line));
-    assert.deepEqual(leaked, []);
-  }
-  const korean = (await render(t, screen, "ko")).pool();
-  for (const text of screen.expected.ko) assert.ok(korean.includes(text), `Korean: ${text}`);
-}
+const host = (command: string, args: Record<string, unknown>) => {
+  if (command !== "read_profile_section") return undefined;
+  return args.section === "organizations" ? directory() : null;
+};
+const bothLanguages = (t: TestContext, screen: object) => both(t, screen, { host });
+const render = (t: TestContext, screen: object, language: "en" | "ko") =>
+  renderScreen(t, screen, language, { host });
 
 const FAR = 4_102_444_800;
 

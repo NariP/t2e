@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop, waitFor } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
-const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(`
       import { createRoot } from "react-dom/client";
       import { ScreenFallback } from "./components/ui/error-line";
       function Broken() {
@@ -26,19 +20,7 @@ const bundle = build({
           <Broken />
         </ScreenFallback>,
       );
-    `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty", ".webp": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.MODE": '"test"',
-    "import.meta.env.DEV": "false",
-  },
-}).then((r) => r.outputFiles[0].text);
+    `);
 
 test("a screen that fails to draw says so, reports it once and lets its owner decide the retry", async (t) => {
   const view = mountDesktop(await bundle, {});

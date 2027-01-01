@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { linkOrg } from "../src/lib/chat-link.ts";
 import { setOrganizations } from "../src/lib/orgs.ts";
 
@@ -19,39 +18,15 @@ test("explicit card wins, unscoped Today never invents an organization", () => {
 });
 
 test("Today link offers connection and retries only after a profile is saved", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const bundle = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const bundle = await bundleUi(`
       import {createRoot} from "react-dom/client";
       import {ChatLink} from "./components/chat-link";
       createRoot(document.getElementById("root")).render(<ChatLink href="https://example.invalid/">Open page</ChatLink>);
-    `,
-    },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    alias: { "@": src },
-    loader: {
-      ".css": "empty",
-      ".svg": "dataurl",
-      ".png": "dataurl",
-      ".webp": "dataurl",
-      ".woff2": "empty",
-      ".md": "text",
-    },
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      "import.meta.env.MODE": '"test"',
-      "import.meta.env.DEV": "false",
-    },
-  });
+    `);
   let saved: unknown;
   const calls: unknown[] = [];
   const row = { org: "mint", profileId: "Profile 2", label: "Mint · Team", paused: false };
-  const view = mountDesktop(bundle.outputFiles[0].text, {
+  const view = mountDesktop(bundle, {
     async invoke(name: string, args?: { change?: unknown }) {
       if (name === "chrome_open_url") {
         calls.push(args);

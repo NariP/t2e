@@ -2,15 +2,10 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build, computedStyles } from "../../tests/support/ui.mjs";
+import { bundleUi, computedStyles } from "../../tests/support/ui.mjs";
 
 test("the strip caps counts, hides zero, and opens only the chosen drawer", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const result = await bundleUi(`
         import {createRoot} from "react-dom/client";
         import {ComposerStrip} from "./components/composer-strip";
         import {CountBadge} from "./components/count-badge";
@@ -22,16 +17,8 @@ test("the strip caps counts, hides zero, and opens only the chosen drawer", asyn
           <CountBadge count={0}/><CountBadge count={4}/><CountBadge count={145} tone="warning"/>
           <ComposerStrip items={items}/>
         </>);
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    jsx: "automatic",
-    write: false,
-    define: { "process.env.NODE_ENV": '"production"' },
-    loader: { ".css": "empty" },
-  });
-  const view = mountDesktop(result.outputFiles[0].text, {});
+      `);
+  const view = mountDesktop(result, {});
   t.after(() => view.close());
   await view.button("First · pending 99");
   const badges = view.doc.querySelectorAll(".count-badge");

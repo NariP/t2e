@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build, computedStyles, renderComponent } from "../../tests/support/ui.mjs";
+import { bundleUi, computedStyles, renderComponent } from "../../tests/support/ui.mjs";
 import { addOrganization, emptyDirectory } from "../src/features/organizations/policy.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -37,11 +37,8 @@ test("model tier cells reset the dashboard borders and header background", async
 });
 
 async function bundleButton() {
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(
+    `
         import { act } from "react";
         import { createRoot } from "react-dom/client";
         import { ReleaseButton } from "./components/release-button";
@@ -50,15 +47,8 @@ async function bundleButton() {
         window.ready = act(async () => root.render(<ReleaseButton />));
         window.install = () => act(async () => document.querySelector("button").click());
       `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    loader: { ".css": "empty" },
-    write: false,
-    jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"development"' },
-  });
-  return result.outputFiles[0].text;
+    { development: true },
+  );
 }
 
 let source: Promise<string> | undefined;

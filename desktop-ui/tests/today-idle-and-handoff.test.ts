@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import * as labels from "../src/lib/session-status.ts";
 
 test("Today shows only active session statuses", () => {
@@ -13,42 +12,28 @@ test("Today shows only active session statuses", () => {
     assert.equal(labels.shouldShowTodayStatus({ status }), false, status);
   }
 });
-
-const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(
+  `
       import { createRoot } from "react-dom/client";
       import { TodayWorkspace } from "./components/today-workspace";
       const root = createRoot(document.getElementById("root"));
       window.unmount = () => root.unmount();
       root.render(<TodayWorkspace org="all" onProject={() => {}} />);
     `,
-  },
-  plugins: [
-    {
-      name: "today-host",
-      setup(builder) {
-        builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
-          contents:
-            "export const hostCommand = (name,args) => window.__TAURI_INTERNALS__.invoke(name,args);",
-        }));
+  {
+    plugins: [
+      {
+        name: "today-host",
+        setup(builder) {
+          builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
+            contents:
+              "export const hostCommand = (name,args) => window.__TAURI_INTERNALS__.invoke(name,args);",
+          }));
+        },
       },
-    },
-  ],
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty", ".webp": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.MODE": '"test"',
-    "import.meta.env.DEV": "false",
+    ],
   },
-}).then((result) => result.outputFiles[0].text);
+);
 
 async function today(t: TestContext, status: string) {
   const projects = [

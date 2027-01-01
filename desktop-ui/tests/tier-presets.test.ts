@@ -3,6 +3,7 @@ import { test } from "node:test";
 import * as prefs from "../src/features/organizations/preferences.ts";
 import * as presets from "../src/features/organizations/tier-presets.ts";
 import { textFor } from "../src/lib/translation.ts";
+import { openTierSettings } from "./tier-settings.ts";
 
 const cell = (model: string) => ({ model, effort: "low" });
 
@@ -85,71 +86,21 @@ test("preset names must be present, short and unique, and the default preset sta
 });
 
 test("settings make a preset, change only its table, move bots to it and remove it", async (t) => {
-  const { resolve } = await import("node:path");
-  const { mountDesktop } = await import("../../tests/desktop/dom-fixture.mjs");
-  const { buildUi } = await import("../../tests/support/ui.mjs");
-  const src = resolve(import.meta.dirname, "../src");
-  const bundle = await buildUi({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const { view, saved } = await openTierSettings(t, {
+    language: "ko",
+    presets: true,
+    bots: [
+      { id: "writer", name: "Writer" },
+      { id: "editor", name: "Editor" },
+    ],
+    entry: `
         import { createRoot } from "react-dom/client";
         import { ModelTierSettings } from "./components/model-tier-settings";
         window.mount = () => createRoot(document.getElementById("root")).render(<ModelTierSettings />);
       `,
-    },
-    plugins: [
-      {
-        name: "preset-commands",
-        setup(builder) {
-          builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
-            resolveDir: src,
-            contents: `
-            import { rendererTierPresets, rendererTiers } from "./lib/host-settings";
-            window.changePreset = rendererTierPresets;
-            export const nativeWorkspace = true, remoteWorkspace = false;
-            export async function call(name, args) {
-              if (name === "model_catalog") return [];
-              if (name === "tier_presets") return rendererTierPresets(args);
-              if (name !== "model_tiers") throw Error(name);
-              return rendererTiers(args.operation, args.input, args);
-            }
-          `,
-          }));
-          builder.onResolve({ filter: /^@\/lib\/bots$/ }, () => ({
-            path: "bots",
-            namespace: "stub",
-          }));
-          builder.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
-            contents: `const bots=[{id:"writer",name:"Writer"},{id:"editor",name:"Editor"}];export const useBots=()=>bots;`,
-          }));
-        },
-      },
-    ],
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
   });
-  let state = prefs.defaults();
-  const view = mountDesktop(bundle.outputFiles[0].text, {
-    async invoke(name: string, args: { value: prefs.Preferences }) {
-      if (name === "read_profile_section") return state;
-      if (name === "write_profile_section") {
-        state = structuredClone(args.value);
-        return;
-      }
-      throw Error(name);
-    },
-  });
-  t.after(() => view.close());
   const { doc, find } = view;
   const w = doc.defaultView;
-  doc.documentElement.lang = "ko";
-  w.mount();
   const labelled = (label: string) => doc.querySelector(`[aria-label="${label}"]`);
   const choose = async (label: string, option: string) => {
     labelled(label).click();
@@ -173,7 +124,7 @@ test("settings make a preset, change only its table, move bots to it and remove 
   name.dispatchEvent(new w.Event("input", { bubbles: true }));
   await view.click("추가");
   await find(() => labelled("고칠 프리셋").textContent === "Lean", "the new preset is open");
-  const made = state.tierPresets?.[0];
+  const made = saved().tierPresets?.[0];
   assert.equal(made?.name, "Lean");
   await find(() => rows() === 5, "a bot preset shows only the five bot rows");
   assert.ok(!labelled("윤문 우선 AI"), "no polish row in a bot preset");
@@ -183,26 +134,26 @@ test("settings make a preset, change only its table, move bots to it and remove 
   assert.ok(labelled("고칠 프리셋").disabled, "finish this preset before opening another");
   await view.click("저장");
   await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "saved");
-  assert.deepEqual(state.tierPresets?.[0]?.tierRunners, { design: "gemini" });
-  assert.deepEqual(state.tierRunners, {}, "the default table did not change");
+  assert.deepEqual(saved().tierPresets?.[0]?.tierRunners, { design: "gemini" });
+  assert.deepEqual(saved().tierRunners, {}, "the default table did not change");
 
   const unset = "지정 안 함 (대화의 AI 그대로)";
   await choose("설계 우선 AI", unset);
   await find(() => labelled("설계 우선 AI").textContent === unset, "preset draft");
   await view.click("저장");
   await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "preset cleared");
-  assert.deepEqual(state.tierPresets?.[0]?.tierRunners, {});
+  assert.deepEqual(saved().tierPresets?.[0]?.tierRunners, {});
   await choose("Writer 프리셋", "Lean");
-  await find(() => state.botTierPresets?.writer === made?.id, "one bot moved");
-  assert.equal(state.botTierPresets?.editor, undefined);
+  await find(() => saved().botTierPresets?.writer === made?.id, "one bot moved");
+  assert.equal(saved().botTierPresets?.editor, undefined);
   await choose("모든 봇의 프리셋", "Lean");
-  await find(() => state.botTierPresets?.editor === made?.id, "every bot moved");
+  await find(() => saved().botTierPresets?.editor === made?.id, "every bot moved");
 
   labelled("Lean 삭제").click();
   await view.click("삭제 확인");
   await find(() => labelled("고칠 프리셋").textContent === "기본", "back to the default preset");
-  assert.deepEqual(state.tierPresets, []);
-  assert.deepEqual(state.botTierPresets, {});
+  assert.deepEqual(saved().tierPresets, []);
+  assert.deepEqual(saved().botTierPresets, {});
   doc.documentElement.lang = "en";
   await assert.rejects(w.changePreset({ operation: "create", id: "new", name: "기본" }), {
     message: "Enter a unique preset name between 1 and 40 characters long.",

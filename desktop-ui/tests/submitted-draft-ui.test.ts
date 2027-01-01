@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { JSDOM } from "jsdom";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi, computedStyles } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
 const item = {
@@ -14,11 +12,7 @@ const item = {
 };
 
 async function bundle() {
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(`
         import { createRoot } from "react-dom/client";
         import { flushSync } from "react-dom";
         import { SubmittedMessage, useSubmittedDraft } from "./components/submitted-draft";
@@ -30,16 +24,7 @@ async function bundle() {
             projectId="project" onDismiss={state.dismissFailed} {...props} />;
         }
         window.show = props => flushSync(() => root.render(<Timeline {...props} />));
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-  });
-  return result.outputFiles[0].text;
+      `);
 }
 
 let source: Promise<string> | undefined;
@@ -115,21 +100,21 @@ test("failures are scoped and a retry or dismissal removes only the matching ent
   assert.ok(doc.querySelector("[data-submitted-message]"));
 });
 
-test("a message being sent uses the same bubble rules as the saved one", async () => {
-  const css = await readFile(resolve(src, "components/transcript.css"), "utf8");
-  const { window } = new JSDOM(`<style>${css}</style>
-    <div class="project-workspace"><div class="virtual-message">
-      <article class="work-message user"><div class="markdown"><p>text</p></div></article></div>
-      <article class="work-message user" data-submitted-message="x"><div class="markdown"><p>text</p></div></article>
-    </div>`);
-  const look = (article: Element) =>
-    [article, article.querySelector(".markdown")].map((node) => {
-      const style = window.getComputedStyle(node);
-      return ["display", "width", "maxWidth", "padding", "background", "borderRadius"].map(
-        (key) => style[key],
-      );
-    });
-  const [saved, sending] = window.document.querySelectorAll("article");
-  assert.equal(look(saved)[0][1], "fit-content");
-  assert.deepEqual(look(sending), look(saved));
+test("a message being sent uses the same bubble rules as the saved one", async (t) => {
+  const style = await computedStyles(
+    t,
+    `<div class="project-workspace"><div class="virtual-message">
+      <article id="saved" class="work-message user"><div class="markdown"><p>text</p></div></article></div>
+      <article id="sending" class="work-message user" data-submitted-message="x"><div class="markdown"><p>text</p></div></article>
+    </div>`,
+    resolve(import.meta.dirname, "../src/components/transcript.css"),
+  );
+  const look = (article: string) =>
+    [article, `${article} .markdown`].map((selector) =>
+      ["display", "width", "maxWidth", "padding", "background", "borderRadius"].map(
+        (key) => style(selector)[key],
+      ),
+    );
+  assert.equal(look("#saved")[0][1], "fit-content");
+  assert.deepEqual(look("#sending"), look("#saved"));
 });

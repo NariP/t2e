@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 test("Enter pressed while another action finishes is sent once, unless the text changed", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const result = await bundleUi(`
         import {flushSync} from "react-dom";
         import {createRoot} from "react-dom/client";
         import {useHeldSubmit} from "./lib/use-held-submit";
@@ -25,14 +19,8 @@ test("Enter pressed while another action finishes is sent once, unless the text 
           }} />;
         }
         window.show = props => flushSync(() => root.render(<Form {...props} />));
-      `,
-    },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  const view = mountDesktop(result.outputFiles[0].text, {});
+      `);
+  const view = mountDesktop(result, {});
   t.after(() => view.close());
   const w = view.doc.defaultView;
   const sent = () => Array.from(w.sent);

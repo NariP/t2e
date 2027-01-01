@@ -1,10 +1,4 @@
-import assert from "node:assert/strict";
-import { type TestContext, test } from "node:test";
-import { renderComponent } from "../../tests/support/ui.mjs";
-
-type Language = "en" | "ko";
-type Words = { text: string[]; labels?: string[] };
-type Case = { name: string; setup?: string; component: string; en: Words; ko: Words };
+import { languageCases } from "../../tests/support/ui.mjs";
 
 const todo = {
   id: "e1",
@@ -67,7 +61,7 @@ const opened = (request: object) => `
     return <CapturePanelHost />;
   }`;
 
-const cases: Case[] = [
+const cases = [
   {
     name: "capture list",
     setup: opened({ view: "todo" }),
@@ -239,30 +233,4 @@ function invoke(command: string, args: Record<string, unknown>) {
   return null;
 }
 
-async function render(t: TestContext, item: Case, language: Language) {
-  const view = await renderComponent(t, {
-    setup: item.setup,
-    component: item.component,
-    invoke,
-    language,
-  });
-  const words = item[language];
-  const body = () => view.doc.body.textContent ?? "";
-  const labels = () =>
-    [...view.doc.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label"));
-  await view.find(
-    () =>
-      words.text.every((word) => body().includes(word)) &&
-      (words.labels ?? []).every((label) => labels().includes(label)),
-    item.name,
-  );
-  return { body: body(), labels: labels(), words };
-}
-
-for (const item of cases)
-  for (const language of ["en", "ko"] as const)
-    test(`the ${item.name} speaks the display language (${language})`, async (t) => {
-      const { body, labels, words } = await render(t, item, language);
-      for (const word of words.text) assert.ok(body.includes(word), word);
-      for (const label of words.labels ?? []) assert.ok(labels.includes(label), label);
-    });
+languageCases(cases, { invoke });

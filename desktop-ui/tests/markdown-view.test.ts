@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { besideFile, pageKind, splitFrontMatter } from "../src/lib/page-view.ts";
 
 const NOTES = [
@@ -32,12 +31,7 @@ const files: Record<string, string> = {
 };
 
 async function codePanel(t: TestContext, storage: Record<string, string> = {}) {
-  const src = resolve(import.meta.dirname, "../src");
-  const bundle = await buildUi({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const bundle = await bundleUi(`
         import { createRoot } from "react-dom/client";
         import { flushSync } from "react-dom";
         import { CodeViewPanel } from "./components/code-view/panel";
@@ -54,22 +48,10 @@ async function codePanel(t: TestContext, storage: Record<string, string> = {}) {
         window.openCode = (next) => flushSync(() => showInCodeView({ sessionId: "s", tab: "files", ...next }));
         const root = createRoot(document.getElementById("root"));
         flushSync(() => root.render(<CodeViewPanel projectId="p" />));
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty", ".webp": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      "import.meta.env.MODE": '"test"',
-      "import.meta.env.DEV": "false",
-    },
-  });
+      `);
   const opened: string[] = [];
   const view = mountDesktop(
-    bundle.outputFiles[0].text,
+    bundle,
     {
       async invoke(command: string, args: { what: string; input: { path: string } }) {
         if (command !== "code_view") return null;

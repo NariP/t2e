@@ -1,62 +1,37 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { freezeClock } from "../../tests/support/ui-clock.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
-const src = resolve(import.meta.dirname, "../src");
 const NOW = new Date(2026, 5, 15, 12).getTime();
 const TODAY = "2026-06-15";
 
-function freezeClock(w: typeof globalThis) {
-  const RealDate = w.Date;
-  w.Date = class extends RealDate {
-    constructor(...args: unknown[]) {
-      super(...((args.length ? args : [NOW]) as [number]));
-    }
-    static now() {
-      return NOW;
-    }
-  };
-}
+const frozenClock = freezeClock(NOW);
 
 async function bundle(contents: string) {
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(
+    `
         import { createRoot } from "react-dom/client";
         import { flushSync } from "react-dom";
         const root = createRoot(document.getElementById("root"));
         window.unmount = () => root.unmount();
         ${contents}
       `,
-    },
-    plugins: [
-      {
-        name: "briefing-host",
-        setup(builder) {
-          builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
-            contents:
-              "export const hostCommand = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);",
-          }));
+    {
+      plugins: [
+        {
+          name: "briefing-host",
+          setup(builder) {
+            builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
+              contents:
+                "export const hostCommand = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);",
+            }));
+          },
         },
-      },
-    ],
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    logLevel: "silent",
-    loader: { ".css": "empty", ".webp": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      "import.meta.env.MODE": '"test"',
-      "import.meta.env.DEV": "false",
+      ],
     },
-  });
-  return result.outputFiles[0].text;
+  );
 }
 
 test("Today drawers show no zero badges and close on an action, Escape or outside click", async (t) => {
@@ -196,7 +171,7 @@ test("Today merges overdue, current and remaining work by source and keeps sugge
         return [];
       },
     },
-    { events: true, configureWindow: freezeClock },
+    { events: true, configureWindow: frozenClock },
   );
   const { doc } = view;
   const win = doc.defaultView;
@@ -327,7 +302,7 @@ test("a single click after 30 messages reveals every unread item and synchronize
         return [];
       },
     },
-    { visible: true, configureWindow: freezeClock },
+    { visible: true, configureWindow: frozenClock },
   );
   const { doc } = view;
   const win = doc.defaultView;

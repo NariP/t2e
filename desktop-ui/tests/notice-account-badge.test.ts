@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 test("notice badges follow organization names and hide unknown IDs", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const bundle = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const bundle = await bundleUi(`
         import {createRoot} from "react-dom/client";
         import {flushSync} from "react-dom";
         import {NoticeAccount} from "./components/notice-service";
@@ -24,16 +18,8 @@ test("notice badges follow organization names and hide unknown IDs", async (t) =
         </>));
         window.rename = name => flushSync(() => update(name));
         window.unmount = () => root.unmount();
-      `,
-    },
-    alias: { "@": src },
-    write: false,
-    bundle: true,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  const view = mountDesktop(bundle.outputFiles[0].text, {});
+      `);
+  const view = mountDesktop(bundle, {});
   const w = view.doc.defaultView;
   t.after(() => {
     w.unmount();

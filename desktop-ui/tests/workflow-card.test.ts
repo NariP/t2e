@@ -2,15 +2,12 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 test("workflow auto mode updates immediately and keeps the same card after the response", async (t) => {
   const src = resolve(import.meta.dirname, "../src");
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const result = await bundleUi(
+    `
         import {createRoot} from "react-dom/client";
         import {WorkflowCard} from "./components/chat-blocks/workflow";
         const root = createRoot(document.getElementById("root"));
@@ -20,29 +17,23 @@ test("workflow auto mode updates immediately and keeps the same card after the r
         };
         window.showWorkflowCase("done");
       `,
-    },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    alias: { "@": src },
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-    plugins: [
-      {
-        name: "workflow-fixture",
-        setup(builder) {
-          builder.onResolve(
-            { filter: /^@\/lib\/workspace$|^\.\.\/media-thumbs$|^\.\/markdown$/ },
-            ({ path }) => ({
-              path,
-              namespace: "fixture",
-            }),
-          );
-          const fixtures: Record<string, string> = {
-            "../media-thumbs":
-              "export const MediaThumb = ({item}) => <i className='thumb'>{item.name}</i>;",
-            "./markdown": "export const ChatMarkdown = ({text}) => <p>{text}</p>;",
-            "@/lib/workspace": `
+    {
+      plugins: [
+        {
+          name: "workflow-fixture",
+          setup(builder) {
+            builder.onResolve(
+              { filter: /^@\/lib\/workspace$|^\.\.\/media-thumbs$|^\.\/markdown$/ },
+              ({ path }) => ({
+                path,
+                namespace: "fixture",
+              }),
+            );
+            const fixtures: Record<string, string> = {
+              "../media-thumbs":
+                "export const MediaThumb = ({item}) => <i className='thumb'>{item.name}</i>;",
+              "./markdown": "export const ChatMarkdown = ({text}) => <p>{text}</p>;",
+              "@/lib/workspace": `
           const initial={id:"run",title:"예제",state:"done",completed:1,total:1,count:0,
             itemsTotal:0,auto:false,canToggle:true,approvals:[],risks:[],steps:[{id:"execute",round:null,items:[{id:"r",done:true},{id:"plan",plan:{unknown:"branch"}}]}],
             items:[{id:"r",thumbnail:null}],question:null,marks:{},
@@ -58,17 +49,18 @@ test("workflow auto mode updates immediately and keeps the same card after the r
             return new Promise(resolve => window.confirmWorkflow=()=>resolve({...initial,auto:true}));
           }
         `,
-          };
-          builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({
-            resolveDir: src,
-            loader: "tsx",
-            contents: fixtures[path],
-          }));
+            };
+            builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({
+              resolveDir: src,
+              loader: "tsx",
+              contents: fixtures[path],
+            }));
+          },
         },
-      },
-    ],
-  });
-  const view = mountDesktop(result.outputFiles[0]?.text ?? "", {});
+      ],
+    },
+  );
+  const view = mountDesktop(result, {});
   t.after(() => view.close());
   const selector = '[role="switch"][aria-checked="false"]';
   const control = await view.find(

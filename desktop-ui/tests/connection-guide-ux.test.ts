@@ -5,15 +5,11 @@ import { type TestContext, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { uiClock } from "../../tests/support/ui-clock.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import type { GuideState } from "../src/features/onboarding/model.ts";
 
 const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(`
       import { createRoot } from "react-dom/client";
       import { ConnectionGuide, ConnectionGuideLabel } from "./components/connection-guide";
       import { RunnerProfilesSection } from "./components/runner-profiles-section";
@@ -25,15 +21,7 @@ const bundle = build({
           <button onClick={() => signals.openGuide.send()}><ConnectionGuideLabel /></button>
         </ConnectionGuide>);
       };
-    `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty", ".svg": "dataurl", ".png": "dataurl", ".webp": "dataurl" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
+    `);
 
 async function setup(
   t: TestContext,
@@ -55,7 +43,7 @@ async function setup(
   const calls: string[] = [];
   const requests: { command: string; args: Record<string, unknown> }[] = [];
   const view = mountDesktop(
-    (await bundle).outputFiles[0].text,
+    await bundle,
     {
       async invoke(
         command: string,

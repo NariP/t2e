@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { chromium } from "playwright-core";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { projectBot, projectTaskSessions } from "../src/lib/project-tasks.ts";
 import { withQuote } from "../src/lib/reply-quote.ts";
 import { interruptedLabel, sessionStatusLabel } from "../src/lib/session-status.ts";
@@ -102,40 +102,31 @@ const mocks: Record<string, string> = {
 mocks["../workbench"] = mocks["./workbench"];
 
 async function bundle(entry: string, real: string[] = []) {
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(
+    `
         import {createRoot} from "react-dom/client";
         const root = createRoot(document.getElementById("root"));
         ${entry}
       `,
-    },
-    plugins: [
-      {
-        name: "bot-fixtures",
-        setup(builder) {
-          builder.onResolve({ filter: /.*/ }, ({ path }) => {
-            if (Object.hasOwn(mocks, path) && !real.includes(path))
-              return { path, namespace: "fixture" };
-          });
-          builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({
-            resolveDir: src,
-            contents: mocks[path],
-            loader: "tsx",
-          }));
+    {
+      plugins: [
+        {
+          name: "bot-fixtures",
+          setup(builder) {
+            builder.onResolve({ filter: /.*/ }, ({ path }) => {
+              if (Object.hasOwn(mocks, path) && !real.includes(path))
+                return { path, namespace: "fixture" };
+            });
+            builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({
+              resolveDir: src,
+              contents: mocks[path],
+              loader: "tsx",
+            }));
+          },
         },
-      },
-    ],
-    alias: { "@": src },
-    write: false,
-    bundle: true,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  return result.outputFiles[0].text;
+      ],
+    },
+  );
 }
 
 let popover: Promise<string> | undefined;

@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 test("TaskOutcomeCard opens by default for delegated bot-task conversations and collapses for regular chats", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const { outputFiles } = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const code = await bundleUi(
+    `
         import { createRoot } from "react-dom/client";
         import { flushSync } from "react-dom";
         import { TaskOutcomeCard } from "./components/task-outcome-card";
@@ -19,14 +14,9 @@ test("TaskOutcomeCard opens by default for delegated bot-task conversations and 
           <TaskOutcomeCard key={String(defaultOpen)} outcome={outcome} defaultOpen={defaultOpen} />
         ));
       `,
-    },
-    alias: { "@": src },
-    loader: { ".css": "empty" },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-  });
-  const view = mountDesktop(outputFiles[0].text, {}, { events: true });
+    { development: true },
+  );
+  const view = mountDesktop(code, {}, { events: true });
   t.after(() => view.close());
   const { doc } = view;
 

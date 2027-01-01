@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { buildUi, mountDesktop } from "../../tests/support/ui.mjs";
+import { bundleUi, mountDesktop } from "../../tests/support/ui.mjs";
 
-const src = resolve(import.meta.dirname, "../src");
-const ui = buildUi({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const ui = bundleUi(`
  import {createRoot} from "react-dom/client";
  import {DisplayLanguageSettings} from "./components/display-language-settings";
  import {Onboarding} from "./features/onboarding/Onboarding";
@@ -16,25 +10,7 @@ const ui = buildUi({
  setDisplayLanguage(document.documentElement.lang);
  const screen = location.hash==="#guide" ? <Onboarding embedded/> : <DisplayLanguageSettings/>;
  createRoot(document.getElementById("root")).render(screen);
- `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: {
-    ".css": "empty",
-    ".svg": "dataurl",
-    ".png": "dataurl",
-    ".webp": "dataurl",
-    ".md": "text",
-  },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.MODE": '"test"',
-    "import.meta.env.DEV": "false",
-  },
-});
+ `);
 const ready = { code: "fr", name: "Français", translated: 60, missing: 0 };
 const task = { code: "ja", name: "日本語", done: 60, total: 120, running: true };
 const base = { connected: true, total: 120, packs: [], active: "en", job: null, error: null };
@@ -42,7 +18,7 @@ async function open(t: TestContext, status: object, language = "en", guide = fal
   let current = status;
   const calls: [string, unknown][] = [];
   const view = mountDesktop(
-    (await ui).outputFiles[0].text,
+    await ui,
     {
       invoke: async (command: string, args: unknown) => {
         if (command === "language_pack_status") return current;

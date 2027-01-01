@@ -1,33 +1,18 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import * as git from "../src/features/organizations/git-policy.ts";
 import {
   type Directory,
   addOrganization,
   emptyDirectory,
 } from "../src/features/organizations/policy.ts";
-
-const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(`
     import {createRoot} from "react-dom/client";
     import {OrganizationManager} from "./components/organization-manager";
     createRoot(document.getElementById("root")).render(<OrganizationManager/>);
-  `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty", ".svg": "dataurl", ".png": "dataurl", ".webp": "dataurl" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
+  `);
 const author = { id: "first", org: "personal", name: "First", email: "first@example.test" };
 const initial = () => addOrganization(emptyDirectory(), "team", "Team");
 
@@ -57,7 +42,7 @@ async function setup(t: TestContext, logins: string[] = []) {
   dir.current = "personal";
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const view = mountDesktop(
-    (await bundle).outputFiles[0].text,
+    await bundle,
     {
       async invoke(name: string, args: Record<string, unknown>) {
         calls.push({ name, args });

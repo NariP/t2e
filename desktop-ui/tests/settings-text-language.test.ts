@@ -1,17 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import type { RemoteDevice, RemoteStatus } from "../src/components/remote-settings-policy.ts";
 import { type Text, textFor } from "../src/lib/translation.ts";
-
-const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(`
       import { validateCustomProvider } from "./components/custom-provider-policy";
       import * as remote from "./components/remote-settings-policy";
       import { profileFailed } from "./components/runner-profiles-text";
@@ -22,15 +15,7 @@ import { truth, setPreferenceValue } from "./features/organizations/settings-cat
 import { setDisplayLanguage } from "./lib/error-text";
 import { parseBrowserRequest } from "./features/browser/request";
 window.lib = { defaults, parseBrowserRequest, settingRequest, truth, setPreferenceValue, setDisplayLanguage, validateCustomProvider, ...remote, profileFailed, emptyAccountMessage, vaultText };
-    `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
+    `);
 
 type Lib = Pick<typeof import("../src/features/organizations/preferences.ts"), "defaults"> &
   Pick<typeof import("../src/features/browser/request.ts"), "parseBrowserRequest"> &
@@ -45,7 +30,7 @@ type Lib = Pick<typeof import("../src/features/organizations/preferences.ts"), "
   typeof import("../src/components/runner-profiles-text.ts") &
   Pick<typeof import("../src/components/custom-provider-policy.ts"), "validateCustomProvider">;
 async function lib(t: TestContext): Promise<Lib> {
-  const view = mountDesktop((await bundle).outputFiles[0].text, { invoke: async () => null });
+  const view = mountDesktop(await bundle, { invoke: async () => null });
   t.after(() => view.close());
   return (view.doc.defaultView as unknown as { lib: Lib }).lib;
 }

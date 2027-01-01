@@ -59,7 +59,7 @@ const RAW_FIELDS = {
   button: "Use Button, MenuButton, Item or Pressable from components/ui.",
 };
 
-export const ERROR_BUDGET = { raw: 32, silent: 6 };
+export const ERROR_BUDGET = { raw: 27, silent: 6 };
 const ERROR_HOME = "lib/error-text.ts";
 const ERROR_NAME = /^(?:e|err|error|reason|cause|ex|exception|failure)$/u;
 const SETTLE = new Set(["attempt", "attemptSync"]);
@@ -752,38 +752,33 @@ export async function errorTallyOf(root = ROOT) {
 
 export const MAX_TSX_LINES = 400;
 export const LEGACY_TSX_LINE_BUDGET = {
-  "../../addons/youtube-player/ui/panel.tsx": 1059,
+  "../../addons/youtube-player/ui/panel.tsx": 1058,
   "App.tsx": 948,
   "components/bot-avatar.tsx": 413,
-  "components/bot-roster.tsx": 401,
-  "components/bot-settings.tsx": 595,
-  "components/browser-workspace.tsx": 590,
-  "components/capture-panel.tsx": 575,
-  "components/chat-blocks/agent-ui.tsx": 418,
-  "components/cloud-build-approvals.tsx": 549,
-  "components/cloud-releases.tsx": 641,
+  "components/bot-settings.tsx": 446,
+  "components/browser-workspace.tsx": 566,
+  "components/capture-panel.tsx": 497,
+  "components/chat-blocks/agent-ui.tsx": 402,
+  "components/cloud-build-approvals.tsx": 490,
+  "components/cloud-releases.tsx": 583,
   "components/custom-provider-registry.tsx": 403,
-  "components/deployment-dashboard.tsx": 849,
-  "components/github-actions.tsx": 756,
-  "components/journal-panel.tsx": 758,
-  "components/model-settings.tsx": 547,
-  "components/project-desk.tsx": 438,
-  "components/project-navigator.tsx": 420,
+  "components/deployment-dashboard.tsx": 819,
+  "components/github-actions.tsx": 726,
+  "components/journal-panel.tsx": 753,
+  "components/model-settings.tsx": 526,
+  "components/project-desk.tsx": 431,
   "components/project-workspace.tsx": 1393,
-  "components/provider-panel.tsx": 800,
-  "components/remote-app.tsx": 1173,
-  "components/runner-profiles-section.tsx": 464,
-  "components/session-banners.tsx": 412,
-  "components/settings-panel.tsx": 407,
-  "components/simulator-panel.tsx": 522,
-  "components/swarm-board-panel.tsx": 631,
+  "components/remote-app.tsx": 1171,
+  "components/runner-profiles-section.tsx": 463,
+  "components/simulator-panel.tsx": 509,
+  "components/swarm-board-panel.tsx": 472,
   "components/today-workspace.tsx": 851,
-  "components/vault-panel.tsx": 680,
-  "components/virtual-messages.tsx": 580,
-  "features/inbox/InboxPanel.tsx": 732,
-  "features/onboarding/Onboarding.tsx": 721,
-  "features/storage/WorkspaceMedia.tsx": 416,
-  "features/usage/Panel.tsx": 480,
+  "components/vault-panel.tsx": 678,
+  "components/virtual-messages.tsx": 533,
+  "features/inbox/InboxPanel.tsx": 726,
+  "features/onboarding/Onboarding.tsx": 472,
+  "features/storage/WorkspaceMedia.tsx": 403,
+  "features/usage/Panel.tsx": 468,
 };
 
 export function inspectFileSize(file, code) {

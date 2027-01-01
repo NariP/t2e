@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { test } from "node:test";
-import { pathToFileURL } from "node:url";
-import { JSDOM } from "jsdom";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { resolve } from "node:path";
+import { type TestContext, test } from "node:test";
+import { bundleUi, mountDesktop } from "../../tests/support/ui.mjs";
 
 const provider = {
   id: "local",
@@ -33,122 +29,28 @@ const profiles = ["first", "next"].map((id, i) => ({
   updatedAt: 1,
 }));
 
-async function setup(t: import("node:test").TestContext, native = true) {
-  const dom = new JSDOM("<main></main>", {
-    url: "https://fixture.invalid",
-    pretendToBeVisual: true,
-  });
-  const directory = mkdtempSync(join(tmpdir(), "t2e-ipc-"));
-  const win = dom.window;
-  const calls: { name: string; args: Record<string, unknown> }[] = [];
-  const replies = new Map<string, unknown>([
-    ["custom_providers_list", [provider]],
-    ["custom_provider_profiles_list", profiles],
-    [
-      "custom_provider_profile_switch",
-      { providerId: "local", activeProfileId: "next", runningSessionsUnaffected: 4 },
-    ],
-    ["custom_provider_check_capabilities", ["Vision unavailable"]],
-    ["custom_provider_delete", null],
-    [
-      "workspace_build_lock_status",
-      { owner_thread: "t", command: "cargo test", acquired_at: 100, queued_waiters: 2 },
-    ],
-  ]);
-  Object.assign(win, {
-    __TAURI_INTERNALS__: {
-      invoke: async (name: string, args: Record<string, unknown>) => {
-        calls.push({ name, args });
-        if (name === "custom_provider_register") return args.provider;
-        if (name === "custom_provider_profile_add") return args.profile;
-        const reply = replies.get(name);
-        if (reply instanceof Error) throw reply;
-        if (!replies.has(name)) throw new Error(`Command ${name} not found`);
-        return reply;
-      },
-    },
-  });
-  const channels: MessageChannel[] = [];
-  class TestChannel extends MessageChannel {
-    constructor() {
-      super();
-      channels.push(this);
-    }
-  }
-  const globals = {
-    MessageChannel: TestChannel,
-    window: win,
-    isTauri: native,
-    IS_REACT_ACT_ENVIRONMENT: true,
-    ResizeObserver: class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  };
-  const previous = new Map<string, PropertyDescriptor | undefined>();
-  for (const [key, value] of Object.entries({
-    ...globals,
-    ...Object.fromEntries(
-      [
-        "document",
-        "location",
-        "navigator",
-        "localStorage",
-        "getComputedStyle",
-        "requestAnimationFrame",
-        "cancelAnimationFrame",
-        "DocumentFragment",
-        "HTMLElement",
-        "HTMLInputElement",
-        "HTMLSelectElement",
-        "HTMLButtonElement",
-        "HTMLFormElement",
-        "Element",
-        "Node",
-        "MutationObserver",
-        "KeyboardEvent",
-        "MouseEvent",
-        "CustomEvent",
-        "Event",
-        "SVGElement",
-      ].map((key) => [key, win[key]]),
-    ),
-  })) {
-    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
-  }
-  const file = join(directory, "bundle.mjs");
-  const cleanup: Array<() => Promise<void>> = [];
-  t.after(async () => {
-    for (const dispose of cleanup) await dispose();
-    win.close();
-    for (const channel of channels) {
-      channel.port1.close();
-      channel.port2.close();
-    }
-    for (const [key, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    rmSync(directory, { recursive: true, force: true });
-  });
-  await build({
-    stdin: {
-      resolveDir: resolve(import.meta.dirname, ".."),
-      loader: "tsx",
-      contents: `
-      import React,{act} from "react";
-      import {createRoot} from "react-dom/client";
-      export {act};
-      export {CustomProviderRegistry} from "./src/components/custom-provider-registry";
-      export {MultiProfileSwitcher} from "./src/components/multi-profile-switcher";
-      export * from "./src/components/session-banners";
-      export {p2} from "./src/lib/p2-commands";
-      export const root=createRoot(document.querySelector("main"));
-      export const render=(view,props)=>act(async()=>root.render(React.createElement(view,props)));
-    `,
-    },
+const bundle = bundleUi(
+  `
+    import React,{act} from "react";
+    import {createRoot} from "react-dom/client";
+    import {CustomProviderRegistry} from "./components/custom-provider-registry";
+    import {MultiProfileSwitcher} from "./components/multi-profile-switcher";
+    import * as banners from "./components/session-banners";
+    import {p2} from "./lib/p2-commands";
+    window.IS_REACT_ACT_ENVIRONMENT = true;
+    const root=createRoot(document.getElementById("root"));
+    window.ui = {
+      ...banners,
+      act,
+      CustomProviderRegistry,
+      MultiProfileSwitcher,
+      p2,
+      root,
+      render: (view,props)=>act(async()=>root.render(React.createElement(view,props))),
+    };
+  `,
+  {
+    development: true,
     plugins: [
       {
         name: "select-control",
@@ -171,23 +73,53 @@ async function setup(t: import("node:test").TestContext, native = true) {
         },
       },
     ],
-    alias: { "@": resolve(import.meta.dirname, "../src") },
-    bundle: true,
-    format: "esm",
-    outfile: file,
-    jsx: "automatic",
-    loader: { ".css": "empty", ".webp": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-    define: {
-      "process.env.NODE_ENV": '"test"',
-      "import.meta.env.MODE": '"test"',
-      "import.meta.env.DEV": "false",
+  },
+);
+
+async function setup(t: TestContext, native = true) {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const replies = new Map<string, unknown>([
+    ["custom_providers_list", [provider]],
+    ["custom_provider_profiles_list", profiles],
+    [
+      "custom_provider_profile_switch",
+      { providerId: "local", activeProfileId: "next", runningSessionsUnaffected: 4 },
+    ],
+    ["custom_provider_check_capabilities", ["Vision unavailable"]],
+    ["custom_provider_delete", null],
+    [
+      "workspace_build_lock_status",
+      { owner_thread: "t", command: "cargo test", acquired_at: 100, queued_waiters: 2 },
+    ],
+  ]);
+  const view = mountDesktop(
+    await bundle,
+    {
+      invoke: async (name: string, args: Record<string, unknown>) => {
+        calls.push({ name, args: structuredClone(args) });
+        if (name === "custom_provider_register") return args.provider;
+        if (name === "custom_provider_profile_add") return args.profile;
+        const reply = replies.get(name);
+        if (reply instanceof Error) throw reply;
+        if (!replies.has(name)) throw new Error(`Command ${name} not found`);
+        return reply;
+      },
     },
+    {
+      configureWindow: (window: { isTauri: boolean }) => {
+        window.isTauri = native;
+      },
+    },
+  );
+  const win = view.doc.defaultView;
+  const { ui } = win;
+  t.after(async () => {
+    await ui.act(() => ui.root.unmount());
+    view.close();
   });
-  const ui = await import(pathToFileURL(file).href);
-  cleanup.push(() => ui.act(() => ui.root.unmount()));
   const input = async (label: string, value: string) => {
     const element = Array.from(win.document.querySelectorAll("label"))
-      .find((l) => l.textContent?.includes(label))
+      .find((l: Element) => l.textContent?.includes(label))
       ?.querySelector("input");
     assert.ok(element, label);
     await ui.act(async () => {

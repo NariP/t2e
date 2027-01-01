@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { type Page, chromium } from "playwright-core";
-import { buildUi as build, renderComponent } from "../../tests/support/ui.mjs";
+import { bundleUi, renderComponent } from "../../tests/support/ui.mjs";
 import {
   type DecisionEntry,
   decisionEntries,
@@ -217,11 +217,8 @@ test("an answered card keeps what it showed, read-only, with the outcome in plac
 
 let harness: Promise<string> | undefined;
 function bundle() {
-  harness ??= build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  harness ??= bundleUi(
+    `
         import {createRoot} from "react-dom/client";
         import {flushSync} from "react-dom";
         import {useRef, useState} from "react";
@@ -272,28 +269,23 @@ function bundle() {
         }
         createRoot(document.getElementById("root")).render(<Harness />);
       `,
-    },
-    plugins: [
-      {
-        name: "follow-fixtures",
-        setup(builder) {
-          builder.onLoad({ filter: /\/capture-records\.ts$/ }, () => ({
-            contents: "export const captureSourceTarget = () => undefined;",
-          }));
-          builder.onLoad({ filter: /\/lib\/bots\.ts$/ }, () => ({
-            contents:
-              "export const taskSessions = () => [], useWorkspaceSelect = (select) => select({ sessions: [], projects: [], bots: [] });",
-          }));
+    {
+      plugins: [
+        {
+          name: "follow-fixtures",
+          setup(builder) {
+            builder.onLoad({ filter: /\/capture-records\.ts$/ }, () => ({
+              contents: "export const captureSourceTarget = () => undefined;",
+            }));
+            builder.onLoad({ filter: /\/lib\/bots\.ts$/ }, () => ({
+              contents:
+                "export const taskSessions = () => [], useWorkspaceSelect = (select) => select({ sessions: [], projects: [], bots: [] });",
+            }));
+          },
         },
-      },
-    ],
-    alias: { "@": src },
-    write: false,
-    bundle: true,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-  }).then((result) => result.outputFiles[0].text);
+      ],
+    },
+  );
   return harness;
 }
 

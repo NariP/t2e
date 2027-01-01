@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
-import { buildUi, mountDesktop } from "../../tests/support/ui.mjs";
+import { bundleUi, mountDesktop } from "../../tests/support/ui.mjs";
 
 test("a mounted screen follows pack changes even when the base stays English", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const bundle = await buildUi({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const bundle = await bundleUi(`
       import {applyProfileLanguage} from "./lib/profile-language";
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
@@ -27,16 +21,9 @@ test("a mounted screen follows pack changes even when the base stays English", a
         flushSync(()=>setDisplayLanguage(lang,pack));
         return displayLanguage();
       };
-    `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
+    `);
   let reads = 0;
-  const view = mountDesktop(bundle.outputFiles[0].text, {
+  const view = mountDesktop(bundle, {
     invoke: async (name: string) => {
       assert.equal(name, "read_language_pack");
       reads++;
@@ -76,12 +63,7 @@ test("a mounted screen follows pack changes even when the base stays English", a
 });
 
 test("the guide previews a language choice and a mounted button follows pack changes", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const bundle = await buildUi({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const bundle = await bundleUi(`
         import {createRoot} from "react-dom/client";
         import {flushSync} from "react-dom";
         import {setDisplayLanguage} from "./lib/error-text";
@@ -92,16 +74,8 @@ test("the guide previews a language choice and a mounted button follows pack cha
           flushSync(() => setDisplayLanguage(base, pack));
           flushSync(() => root.render(<><GuideStepper step={2} language={choice}/><LatestMessageButton onClick={() => {}}/></>));
         };
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    loader: { ".css": "empty" },
-    write: false,
-    jsx: "automatic",
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  const ui = mountDesktop(bundle.outputFiles[0].text, {});
+      `);
+  const ui = mountDesktop(bundle, {});
   t.after(() => ui.close());
   const { show } = ui.doc.defaultView as unknown as {
     show: (choice: string, base: string, pack?: unknown) => void;

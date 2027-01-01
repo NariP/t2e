@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
 import * as prefs from "../src/features/organizations/preferences.ts";
+import { openTierSettings } from "./tier-settings.ts";
 
 test("tier preferences accept old profiles and validate runner names and roles", () => {
   const legacy = prefs.readPreferences({ tiers: {} });
@@ -27,61 +25,16 @@ for (const [language, label] of [
 }
 
 async function checkTable(t: TestContext, language: string, label: string) {
-  const src = resolve(import.meta.dirname, "../src");
-  const bundle = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const { view, saved } = await openTierSettings(t, {
+    language,
+    entry: `
         import { createRoot } from "react-dom/client";
         import { ModelTierSettings } from "./components/model-tier-settings";
         import { BotTierPicker } from "./components/bot-tier-picker";
         window.mount = () => createRoot(document.getElementById("root")).render(<><ModelTierSettings /><BotTierPicker botId="" provider="codex" manageLabel="Manage" /></>);
       `,
-    },
-    plugins: [
-      {
-        name: "tier-commands",
-        setup(builder) {
-          builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
-            resolveDir: src,
-            contents: `
-            import { rendererTiers } from "./lib/host-settings";
-            export const nativeWorkspace = true, remoteWorkspace = false;
-            window.requests = [];
-            export async function call(name, args) {
-              if (name === "model_catalog") return [];
-              if (name !== "model_tiers") throw Error(name);
-              window.requests.push(args);
-              return rendererTiers(args.operation, args.input);
-            }
-          `,
-          }));
-        },
-      },
-    ],
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
   });
-  let state = prefs.defaults();
-  const view = mountDesktop(bundle.outputFiles[0].text, {
-    async invoke(name: string, args: { value: prefs.Preferences }) {
-      if (name === "read_profile_section") return state;
-      if (name === "write_profile_section") {
-        state = structuredClone(args.value);
-        return;
-      }
-      throw Error(name);
-    },
-  });
-  t.after(() => view.close());
   const { doc, find } = view;
-  doc.documentElement.lang = language;
-  doc.defaultView.mount();
   await find(() => doc.querySelector(".model-tier-row"), "tier table");
   const selector = doc.querySelector('[aria-label$=" preferred AI"], [aria-label$=" 우선 AI"]');
   assert.equal(selector.textContent, label);
@@ -117,28 +70,28 @@ async function checkTable(t: TestContext, language: string, label: string) {
     await find(() => design.textContent === name, "draft design");
   }
   await choose("Gemini");
-  assert.deepEqual(state.tierRunners, {});
+  assert.deepEqual(saved().tierRunners, {});
   assert.ok(doc.body.textContent.includes("저장하지 않은 변경이 있어요"));
   await view.click("저장");
   await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "saved design");
   const save = doc.defaultView.requests.find((r: { operation: string }) => r.operation === "save");
   assert.equal(save.input.design.preferred, "gemini");
   assert.equal(save.input.build.preferred, "");
-  assert.deepEqual(state.tierRunners, { design: "gemini" });
-  assert.equal(state.tiers.review?.claude?.fallback, "opus");
+  assert.deepEqual(saved().tierRunners, { design: "gemini" });
+  assert.equal(saved().tiers.review?.claude?.fallback, "opus");
   await choose(label);
   await view.click("저장");
   await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "saved unset");
-  assert.deepEqual(state.tierRunners, {});
+  assert.deepEqual(saved().tierRunners, {});
   await choose("Claude Code");
   await view.click("저장");
   await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "saved Claude");
-  assert.deepEqual(state.tierRunners, { design: "claude" });
+  assert.deepEqual(saved().tierRunners, { design: "claude" });
   await view.click("기본값으로 되돌리기");
   await find(() => design.textContent === label, "draft reset");
-  assert.deepEqual(state.tierRunners, { design: "claude" });
+  assert.deepEqual(saved().tierRunners, { design: "claude" });
   await view.click("저장");
   await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "saved reset");
-  assert.deepEqual(state.tiers, {});
-  assert.deepEqual(state.tierRunners, {});
+  assert.deepEqual(saved().tiers, {});
+  assert.deepEqual(saved().tierRunners, {});
 }

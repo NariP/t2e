@@ -1,17 +1,6 @@
 import assert from "node:assert/strict";
-import { type TestContext, test } from "node:test";
-import { renderComponent } from "../../tests/support/ui.mjs";
-
-type Language = "en" | "ko";
-type Words = { text: string[]; labels?: string[] };
-type Case = {
-  name: string;
-  setup: string;
-  component: string;
-  invoke?: (command: string, args: Record<string, unknown>) => unknown;
-  en: Words;
-  ko: Words;
-};
+import { test } from "node:test";
+import { languageCases, renderComponent } from "../../tests/support/ui.mjs";
 
 const outgoing = JSON.stringify({
   clientMessageId: "c1",
@@ -30,7 +19,7 @@ const navigation = `import { RemoteNavigation } from "./components/remote-naviga
   const theme = { preference: "system", select: () => {} };
   const home = { available: false, install: async () => {} };`;
 
-const cases: Case[] = [
+const cases = [
   {
     name: "pairing screen",
     setup: 'import { RemotePairing } from "./components/remote-login";',
@@ -195,33 +184,10 @@ const cases: Case[] = [
   },
 ];
 
-async function render(t: TestContext, item: Case, language: Language) {
-  const view = await renderComponent(t, {
-    setup: item.setup,
-    component: item.component,
-    invoke: item.invoke ?? (() => null),
-    language,
-  });
-  const words = item[language];
-  const body = () => view.doc.body.textContent ?? "";
-  await view.find(() => words.text.every((word) => body().includes(word)), item.name);
-  return { view, body: body(), words };
-}
-
-for (const item of cases)
-  for (const language of ["en", "ko"] as const)
-    test(`the ${item.name} speaks the display language (${language})`, async (t) => {
-      const { view, body, words } = await render(t, item, language);
-      for (const word of words.text) assert.ok(body.includes(word), word);
-      const labels = [...view.doc.querySelectorAll("[aria-label]")].map((node) =>
-        node.getAttribute("aria-label"),
-      );
-      for (const label of words.labels ?? [])
-        assert.ok(
-          labels.some((shown) => shown === label || shown?.startsWith(`${label}: `)),
-          label,
-        );
-    });
+languageCases(cases, {
+  labelMatches: (shown: string | null, label: string) =>
+    shown === label || !!shown?.startsWith(`${label}: `),
+});
 
 const drawer = {
   en: [

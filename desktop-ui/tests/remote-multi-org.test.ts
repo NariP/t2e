@@ -4,27 +4,14 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { composerScenario } from "../../tests/desktop/composer-scenario.mjs";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build, transformUi as transformSync } from "../../tests/support/ui.mjs";
+import { freezeClock } from "../../tests/support/ui-clock.mjs";
+import { bundleUi, transformUi as transformSync } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
 const NOW = Date.UTC(2026, 0, 1);
 
-function freezeClock(w: typeof globalThis) {
-  const RealDate = w.Date;
-  w.Date = class extends RealDate {
-    constructor(...args: unknown[]) {
-      super(...((args.length ? args : [NOW]) as [number]));
-    }
-    static now() {
-      return NOW;
-    }
-  };
-}
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const frozenClock = freezeClock(NOW);
+const bundle = bundleUi(`
       import {createRoot} from "react-dom/client";
       import {CloudBuildApprovals} from "./components/cloud-build-approvals";
       window.approvals = (org,canExecute) => createRoot(document.getElementById("root")).render(<CloudBuildApprovals org={org} project="sample" accountId="cloud" canExecute={canExecute} />);
@@ -55,33 +42,14 @@ const bundle = build({
       window.signals = signals;
       window.phone = () => createRoot(document.getElementById("root")).render(<><RemoteApp /><Toaster /></>);
       window.mount = () => createRoot(document.getElementById("root")).render(<RemoteSettings />);
-    `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: {
-    ".css": "empty",
-    ".md": "text",
-    ".woff2": "empty",
-    ".svg": "dataurl",
-    ".png": "dataurl",
-    ".webp": "dataurl",
-  },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.DEV": "false",
-    "import.meta.env.MODE": '"test"',
-  },
-});
+    `);
 
 async function setup(t: TestContext) {
   const issued: unknown[] = [];
   const polls = { status: 0 };
   let pendingCodeId: string | null = null;
   const view = mountDesktop(
-    (await bundle).outputFiles[0].text,
+    await bundle,
     {
       async invoke(command: string, args: { action: { kind: string } }) {
         if (command === "workspace_query") return { projects: [], sessions: [], bots: [] };
@@ -102,7 +70,7 @@ async function setup(t: TestContext) {
         return { id: pendingCodeId, code: "12345678", expires: NOW / 1000 + 300 };
       },
     },
-    { configureWindow: freezeClock },
+    { configureWindow: frozenClock },
   );
   t.after(() => view.close());
   return { ...view, issued, polls, host: view.doc.defaultView.hostCommand };
@@ -206,11 +174,7 @@ test("RemoteApp fills leading zeros and scrubs pairing credentials without losin
     ["&code=12345678", "12345678"],
     ["#code=123abc45", ""],
   ]) {
-    const view = mountDesktop(
-      (await bundle).outputFiles[0].text,
-      {},
-      { path: `/remote?project=test${suffix}` },
-    );
+    const view = mountDesktop(await bundle, {}, { path: `/remote?project=test${suffix}` });
     t.after(() => view.close());
     const w = view.doc.defaultView;
     w.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: "Pair" }) });
@@ -242,9 +206,9 @@ async function paired(
   withDrawers = false,
 ) {
   const view = mountDesktop(
-    (await bundle).outputFiles[0].text,
+    await bundle,
     {},
-    { path: "/remote", visible: true, configureWindow: freezeClock },
+    { path: "/remote", visible: true, configureWindow: frozenClock },
   );
   t.after(() => view.close());
   view.doc.documentElement.lang = "ko";
@@ -1288,9 +1252,9 @@ test("read-only phone opens changes, a file and the project diff without writing
 test("Cloud Build on a phone sends a ticket only after explicit confirmation", async (t) => {
   for (const writable of [false, true]) {
     const view = mountDesktop(
-      (await bundle).outputFiles[0].text,
+      await bundle,
       {},
-      { path: "/remote", visible: true, configureWindow: freezeClock },
+      { path: "/remote", visible: true, configureWindow: frozenClock },
     );
     t.after(() => view.close());
     const w = view.doc.defaultView;
@@ -1709,9 +1673,9 @@ test("a wrong or expired code on the phone says so in the display language", asy
     ],
   ]) {
     const view = mountDesktop(
-      (await bundle).outputFiles[0].text,
+      await bundle,
       {},
-      { path: "/remote", visible: true, configureWindow: freezeClock },
+      { path: "/remote", visible: true, configureWindow: frozenClock },
     );
     t.after(() => view.close());
     view.doc.documentElement.lang = language;

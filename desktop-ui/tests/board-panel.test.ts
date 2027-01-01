@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 const stubs: Record<string, string> = {
   bots: `
@@ -27,41 +27,31 @@ const routes: [RegExp, string][] = [
 
 async function bundle() {
   const dir = resolve(import.meta.dirname, "..");
-  const result = await build({
-    stdin: {
-      resolveDir: dir,
-      loader: "tsx",
-      contents: `
+  return bundleUi(
+    `
    import {createRoot} from "react-dom/client";
    import {flushSync} from "react-dom";
-   import {BoardPanel} from "./src/components/board-panel";
+   import {BoardPanel} from "./components/board-panel";
    const root=createRoot(document.querySelector("#root"));
    window.showPanel = scope=>flushSync(()=>root.render(<BoardPanel scope={scope}/>));
   `,
-    },
-    plugins: [
-      {
-        name: "stubs",
-        setup(builder) {
-          for (const [filter, path] of routes)
-            builder.onResolve({ filter }, () => ({ path, namespace: "stub" }));
-          builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({
-            contents: stubs[args.path],
-            loader: "jsx",
-            resolveDir: dir,
-          }));
+    {
+      plugins: [
+        {
+          name: "stubs",
+          setup(builder) {
+            for (const [filter, path] of routes)
+              builder.onResolve({ filter }, () => ({ path, namespace: "stub" }));
+            builder.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({
+              contents: stubs[args.path],
+              loader: "jsx",
+              resolveDir: dir,
+            }));
+          },
         },
-      },
-    ],
-    alias: { "@": resolve(dir, "src") },
-    bundle: true,
-    write: false,
-    format: "iife",
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  return result.outputFiles[0].text;
+      ],
+    },
+  );
 }
 
 async function panel(t: TestContext, scope: string) {
