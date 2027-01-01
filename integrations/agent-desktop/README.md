@@ -14,7 +14,7 @@ The source and Cargo cache live under `src-tauri/target/agent-desktop`. Re-extra
 
 ## Use
 
-Start with `status`, then use `list_windows` and `snapshot` for the requested app. Mutations return a `postObservation` with fresh refs. A conversation’s headless daemon waits for AX notifications before taking the post-action snapshot. Up to 16 notification summaries from recently controlled apps are returned on the next tool call as `eventsSinceLastCall`.
+Start with `status`, then use `list_windows` and `snapshot` for the requested app. `find` and `open` answer from the Mac file index and open a file, a folder or a System Settings pane without operating Finder, and `launch` starts an app. `run` executes one shell, AppleScript or JXA script without a terminal, stops it after 20 seconds by default (60 at most) and caps its output. Mutations return a `postObservation` with fresh refs. A conversation’s headless daemon waits for AX notifications before taking the post-action snapshot. Up to 16 notification summaries from recently controlled apps are returned on the next tool call as `eventsSinceLastCall`.
 
 ## Long lists
 

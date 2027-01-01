@@ -17,31 +17,31 @@ https://github.com/user-attachments/assets/b1c0bf07-1cc1-453d-8628-684403cb6b80
 Download the signed and notarized `.dmg` from [GitHub Releases](https://github.com/NariP/t2e/releases), drag `t2e.app` into `/Applications`, and open it. The connection guide has four steps.
 
 1. **Connect AI**\
-   Check the profile avatars and connection status for Claude Code, Codex, and Gemini. Select a connected CLI runner and click **Continue**, or sign in with a new isolated profile. If a CLI is not installed, the guide shows its install command and setup guide; install it and click **Check again**. To switch profiles during a chat, open the AI runner picker on the left of the composer and select a profile by its avatar.
+   The cards for Claude Code, Codex, and Gemini each show their state: a connected profile with its name and account email, **Sign in**, or **Install CLI**. Select a connected card and click **Continue**, or select a card that needs sign-in to sign in with a new isolated profile. If a CLI is not installed, the guide shows its install command and an **Install guide** link; install it and click **Check again**. To switch profiles during a chat, open the AI runner picker on the left of the composer and select a profile by its avatar.
 2. **Display language**\
-   Choose 한국어 or English, or click **Continue** to keep the system language. Change it later under **Connections and settings → General → Display language**, where you can also create a language pack for another language.
+   Choose 한국어 or English, or click **Continue** to keep the system language. Change it later under **Connections & Settings → General → Display language**, where you can also create a language pack for another language.
 3. **Connect Chrome (optional)**\
    Install the T2E extension to let the AI automate tasks in Chrome or use the current page as context. Choose **Skip** to set it up later.
 
-   1. In step 3 or the **Chrome profiles** settings, choose your organization and select **Connect a Chrome profile**. Pick the profile, then expand **Install the extension**. Use **Open in Finder** or **Copy path** for the extension package. If the path points to a `.zip` package, copy it out of the app and unzip it first.
-   2. In that Chrome profile, open `chrome://extensions` and turn on **Developer mode** in the upper right.
-   3. Click **Load unpacked** and select the extension folder containing `manifest.json`.
-   4. Click the T2E extension icon in the Chrome toolbar and enter the code shown in the guide. Back in t2e, click **Check connection** to confirm the profile is paired with the right organization, then click **Continue**.
+   1. In step 3 or the **Chrome profiles** settings, choose your organization and select **Connect a Chrome profile**, then select the card of the profile to connect. A code with a countdown appears above the cards.
+   2. If that profile does not have the extension yet, expand **How to install the extension** and use **Open in Finder** or **Copy path** for the extension package. If the path points to a `.zip` package, copy it out of the app and unzip it first.
+   3. In that Chrome profile, open `chrome://extensions`, turn on **Developer mode** in the upper right, click **Load unpacked**, and select the extension folder containing `manifest.json`.
+   4. Click the T2E extension icon in the Chrome toolbar and enter the code. t2e checks the connection by itself; when the profile card shows **Connected**, click **Continue**.
 
 4. **Git profile (optional)**\
    Choose an organization, then sign in to GitHub with an isolated `gh` profile or enter a Git author name and email for that organization.
 
-Open **Connections and settings** at the bottom of the sidebar to switch to the **General** (display language), **Remote connection**, and **Add-ons** tabs (or reopen the **T2E connection guide** if setup was closed before finishing). In the collapsed sidebar, use the gear icon. In a narrow window, open the menu at the top left first.
+Open **Connections & Settings** at the bottom of the sidebar to switch to the **General** (display language), **Remote access**, and **Add-ons** tabs (or reopen the **T2E connection guide** if setup was closed before finishing). In the collapsed sidebar, use the gear icon. In a narrow window, open the menu at the top left first.
 
-To use a custom model, register a provider under **Connections and settings → AI · Profiles**, then choose the provider and model in the composer's **Model settings**.
+To use a custom model, register a provider under **Connections & Settings → AI · Profiles**, then choose the provider and model with the model and effort button in the composer.
 
 For native desktop controls, grant t2e access under **System Settings → Privacy & Security → Accessibility**. If the permission is missing when the AI tries to control an app, the chat shows a card with **Open Accessibility Settings**. In-app updates use `tauri-plugin-updater` to verify the release signature before installation.
 
 ### Install optional connectors
 
-Open **Connections and settings → Add-ons → Recommended**, refresh the list, and select a connector. Review its source, commit, and actions, choose the organization that will use it, then select **Install**.
+Open **Connections & Settings → Add-ons**. Under **Recommended list and manual install**, refresh the list and select **Review install** on a connector. Review its source, commit, and actions, choose the **Organization to install in**, then select **Install**.
 
-The app includes Mixpanel templates. The five connectors below install separately for each organization. [The catalog](marketplace/recommended.json) pins each package ID and subdirectory to a reviewed commit of [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages).
+The app includes Mixpanel templates and templates for two outside agents (Pickle and Muse). The five connectors below install separately for each organization. [The catalog](marketplace/recommended.json) pins each package ID and subdirectory to a reviewed commit of [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages).
 
 | Connector | Registry subdirectory |
 | --- | --- |
@@ -78,13 +78,13 @@ pnpm dev:profile
 ## Highlights
 
 - **Hand work to bots**\
-  Create bots with their own responsibility and memory, then call one with `@name` or hand it a job. A bot opens work chats in a project, runs several jobs at once, and reports back when they finish. Build work in a Git project happens in a dedicated worktree on a `bot/<name>` branch, and merging needs your approval. Each bot has its own level of initiative (quiet, suggest, or on its own) and a list of actions it no longer asks about.
+  Create bots with their own responsibility and memory, then call one with `@name` or hand it a job. A bot opens work chats in a project, runs several jobs at once, and reports back when they finish. Build work in a Git project happens in a dedicated worktree on a feature branch such as `feat/<name>`; follow-up tasks for the same feature continue on that branch, and merging needs your approval. A task that ends unfinished stays with the bot until it is finished or dropped. Each bot has its own level of initiative (quiet, suggest, or on its own) and a list of actions it no longer asks about.
 - **Today and the inbox**\
   The Today chat shows your schedule, to-dos, and items waiting for confirmation in one place. The inbox collects notifications from Slack, Gmail, Google Calendar, Telegram, Notion, and Figma, and a bot can read the ones assigned to it and suggest to-dos.
 - **Approvals inside the chat**\
   An approval card appears where the request was made and shows the reason, the real target, and the content or command first. Approve a run of steps at once with **Allow for this task**; final buttons such as publish, send, and pay always ask. Credentials stay in a local Vault protected by macOS Keychain and scoped by organization.
 - **One composer**\
-  Type `/` to open panels, screens, and skills, and `@` to call a bot. Messages sent during a run wait in order. Switch runner profiles from the composer and pick models from a tier table by role (`lead`, `design`, `review`, `build`, `light`). When a runner hits its usage limit, the next one continues the work.
+  Type `/` to open panels, screens, and skills, and `@` to call a bot. Messages sent during a run wait in order. Switch runner profiles from the composer and pick models from a tier table by role (`lead`, `design`, `review`, `build`, `light`, and `polish` for text polishing). When a runner hits its usage limit, the next one continues the work.
 - **Meetings in a chat**\
   In Today or a project chat, mention bots and connected outside agents with `@`. With two or more, they answer the same round at once without seeing each other's replies, and the chat then posts a summary. What an outside agent says is treated as an outside opinion, not as an instruction. To connect one, ask for it by name in a chat and press Register on the card. An agent that runs as a command on this Mac has to be installed and signed in there first; when it is not, the chat says which.
 - **More languages**\
@@ -96,9 +96,11 @@ pnpm dev:profile
 - **Continue on your phone**\
   Choose the organizations to share and pair a phone with a QR code or an 8-digit number. Continue chats, answer approval and confirmation cards, and preview results from the phone.
 - **External AI connection (Poppy and remote MCP)**\
-  Turn on **Connections and settings → Remote connection → External connection** to publish `/.well-known/poppy.json`, OAuth 2.1 PKCE, and `/mcp` over Tailscale Funnel (`:443`) with no extra server deployment while keeping the phone web screen private. Before turning it on for the first time, make sure HTTPS and Funnel are enabled in your Tailscale admin settings (DNS and Access Controls), then approve an external agent with an 8-digit 5-minute pairing code to work with projects and bots in the shared organizations.
+  Turn on **Connections & Settings → Remote access → External connection** to publish `/.well-known/poppy.json`, OAuth 2.1 PKCE, and `/mcp` over Tailscale Funnel (`:443`) with no extra server deployment while keeping the phone web screen private. Before turning it on for the first time, make sure HTTPS and Funnel are enabled in your Tailscale admin settings (DNS and Access Controls), then approve an external agent with an 8-digit 5-minute pairing code to work with projects and bots in the shared organizations.
 - **Image, video, and music generation**\
-  Register generation services from a chat and ask a bot to create. ComfyUI connects to your own computer or a server you run. Follow running jobs and results in the **Generation status** panel.
+  Register generation services from a chat and ask a bot to create. ComfyUI connects to your own computer or a server you run. Follow running jobs and results in the **Creation status** panel.
+- **Tii Overlay**\
+  Press `Option+Space` anywhere on the Mac to open a small capsule and ask by typing or speaking: open an app or a file, change a setting, or operate the window in front. What you ask for is carried out without a second question; it stops to ask only before an irreversible step you did not request. A request that opens one thing is remembered and opens at once the next time. Change the shortcut and manage remembered requests under **Connections & Settings → Tii Overlay**.
 - **Parallel agents**\
   Use `/board` to coordinate sessions and hand work between agents. Manage journal entries and to-dos in the same workbench.
 - **Project memory and usage**\
@@ -133,14 +135,15 @@ flowchart LR
 | --- | --- |
 | [`desktop-ui/`](desktop-ui/) | React 19 workbench, connection guide, composer popovers, and approval cards |
 | [`src-tauri/`](src-tauri/) | Tauri v2 Rust host, SQLite storage, Keychain-backed Vault, permissions, and updater |
-| [`connectors/`](connectors/) | Bundled Mixpanel and Mixpanel export templates in `templates/` |
-| [`marketplace/recommended.json`](marketplace/recommended.json) | Reviewed commit, package IDs, and subdirectories for six optional connectors installed per organization from `NariP/t2e-registry` |
+| [`connectors/`](connectors/) | Bundled templates in `templates/`: Mixpanel, Mixpanel export, and the Pickle and Muse outside agents |
+| [`marketplace/recommended.json`](marketplace/recommended.json) | Reviewed commit, package IDs, and subdirectories for five optional connectors installed per organization from `NariP/t2e-registry` |
 | [`addons/`](addons/) | Bundled add-ons including Creative Studio, native controls, and the desktop pet |
 | [`integrations/agent-bridge/`](integrations/agent-bridge/) | CLI and API routing, prompt composition, model hints, tool dispatch, and runner events |
 | [`integrations/agent-desktop/`](integrations/agent-desktop/README.md) | Mac app controls via Accessibility |
 | [`integrations/worker/`](integrations/worker/README.md) | Linux worker for scheduled routines and add-ons over SSH |
 | [`integrations/remote-client/`](integrations/remote-client/README.md) | Device pairing for remote access |
 | [`integrations/chrome-extension/`](integrations/chrome-extension/) | Chrome extension paired with the native messaging host in `integrations/chrome-host/` |
+| [`integrations/browser-engine/`](integrations/browser-engine/) | Playwright-based worker that reads and operates the tabs of a connected Chrome |
 | [`integrations/simulator/`](integrations/simulator/) | iOS and Android simulator controls |
 | [`integrations/mobile/`](integrations/mobile/) | Service worker for the phone screen; the screen itself is the `/remote` page of `desktop-ui` |
 | [`integrations/telegram/`](integrations/telegram/) | Telegram bridge |
@@ -152,7 +155,7 @@ flowchart LR
 | Command | Purpose |
 | --- | --- |
 | `pnpm lint` | Biome, architecture boundaries, UI guards, and spec checks |
-| `pnpm typecheck` | TypeScript checks for the root project and `desktop-ui` |
+| `pnpm typecheck` | TypeScript checks for the root project, `desktop-ui`, and the agent bridge |
 | `pnpm test:renderer` | Command contracts, renderer actions, and UI tests under `network-guard` |
 | `pnpm check` | Lint, type checks, React Compiler report, and offline tests |
 | `pnpm package:desktop` | Build a local `.app` bundle |
