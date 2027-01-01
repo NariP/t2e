@@ -8,7 +8,7 @@ import type {GeminiState} from './gemini.ts';
 import {ensureGeminiProxy, startGeminiTools} from './gemini-tools.ts';
 import {contextPrompt,rulesDigest,rulesUpdate,skillNote} from './context.ts';
 import {rulesSent} from './rules-sent.ts';
-import {attachmentText} from './attachments.ts';
+import {attachmentFolders, attachmentText} from './attachments.ts';
 import type {Inbound, RunHost} from './run-host.ts';
 import {text as t} from './language.ts';
 
@@ -22,7 +22,8 @@ export async function runGemini(host: RunHost) {
   const sent = profileDir ? rulesSent(profileDir) : null;
   const update = sent && config.resume ? rulesUpdate(config, sent.get(config.resume)) : null;
   const delivered = config.resume ? update?.digest : rulesDigest(config);
-  const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + (update?.text ?? '') + contextPrompt(config), config.attachments);
+  const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + (update?.text ?? '') + contextPrompt(config), config.attachments, 'listed-by-path');
+  const folders = new Set(attachmentFolders(config.attachments));
   const {agyPath} = config;
   if (!agyPath) throw new Error(t("Couldn't find the Gemini runner (agy). Install agy in a terminal, then run it once to sign in.", 'Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.'));
   if ((config.prompt ?? '').trim().startsWith('/')) throw new Error(t("Gemini can't run /commands or skills. Remove the slash, or switch to a runner that has the skill.", 'Gemini는 /명령과 스킬을 쓸 수 없어요. /를 빼고 요청하거나, 그 스킬이 있는 실행기로 바꿔 주세요.'));
@@ -47,7 +48,8 @@ export async function runGemini(host: RunHost) {
     if (stopped) { tools?.close(); return end('stopped'); }
     const state: GeminiState = {model: config.model, effort: config.effort};
     let errors = '', ready = false, refused = '';
-    const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools, commands: approved}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
+    for (const message of accepted) for (const folder of attachmentFolders(message.attachments)) folders.add(folder);
+    const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools, commands: approved, folders: [...folders]}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
     current = child;
     interrupting = false;
     replying = false;
@@ -91,7 +93,7 @@ export async function runGemini(host: RunHost) {
       const succeeded = r?.status === 'SUCCESS';
       if (ready && waiting.length && (succeeded || interrupting)) {
         const next = waiting.splice(0);
-        const messages = next.map(message => attachmentText(message.prompt + skillNote(message.skills), message.attachments)).join('\n\n');
+        const messages = next.map(message => attachmentText(message.prompt + skillNote(message.skills), message.attachments, 'listed-by-path')).join('\n\n');
         launch(succeeded ? messages : `${CONTINUE}\n\n${messages}`, next).catch(e => end('failed', String(e)));
         return;
       }

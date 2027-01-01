@@ -7,11 +7,11 @@ interface AgyUsage { input_tokens?: number; output_tokens?: number; cache_read_t
 interface AgyResult { status?: string; response?: string; error?: string; usage?: AgyUsage }
 export interface GeminiState { model?: string | null; effort?: string | null; step?: unknown; id?: string; text?: string; replied?: boolean; result?: AgyResult; context?: {usedTokens: number | null; windowTokens: null; source: string} }
 
-export function geminiArgs(config: RunConfig, prompt: string, {tools = false, commands = []}: {tools?: boolean; commands?: string[]} = {}): string[] {
+export function geminiArgs(config: RunConfig, prompt: string, {tools = false, commands = [], folders = []}: {tools?: boolean; commands?: string[]; folders?: string[]} = {}): string[] {
   const args = ['-p', prompt, '--output-format', 'stream-json'];
   const allow = [...(tools ? ['mcp(t2e/*)'] : []), ...commands.map(command => `command(${command})`)];
   if (allow.length) args.push('--settings', JSON.stringify({permissions: {allow}}));
-  for (const dir of config.workDirs ?? []) args.push('--add-dir', dir);
+  for (const dir of new Set([...(config.workDirs ?? []), ...folders])) args.push('--add-dir', dir);
   if (config.resume) args.push('--conversation', config.resume);
   const effort = config.effort && !['default', 'auto'].includes(config.effort) ? config.effort : '';
   if (config.model) args.push('--model', effort && !/-(low|medium|high|xhigh|max)$/.test(config.model) ? `${config.model}-${effort}` : config.model);

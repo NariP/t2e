@@ -82,6 +82,7 @@ function launch(
     workDirs,
     language,
     before = [],
+    attachments,
   } = {},
 ) {
   const dirs = profile();
@@ -131,6 +132,7 @@ function launch(
     workDirs,
     language,
     prompt: "hello",
+    attachments,
     context: "contract context",
     actions,
     tools,
@@ -301,9 +303,9 @@ test("codex: the run offers exactly the tools the app sends at start, and none w
   assert.deepEqual(offered(readOnly), []);
 });
 
-const steer = (run, prompt) => {
+const steer = (run, prompt, attachments) => {
   const id = `remote-${crypto.randomUUID()}`;
-  run.send({ type: "steer", id, prompt });
+  run.send({ type: "steer", id, prompt, attachments });
   return id;
 };
 const acks = (run) => run.events.filter((event) => event.type === "steer_ack");
@@ -366,6 +368,24 @@ test("gemini: a message sent during the run continues the same conversation as o
   assert.ok(prompt.endsWith("Make it blue"));
   for (const part of ["hello", "contract context"]) assert.ok(!prompt.includes(part));
   assert.ok(first.env.includes("T2E_GEMINI_MCP_URL") && second.env.includes("T2E_GEMINI_MCP_URL"));
+});
+
+test("gemini: an attached image is listed by its path and its folder is opened, at the start and in a later message", async (t) => {
+  const first = { name: "shot.png", path: "/fixture files/a1/shot.png", mime: "image/png" };
+  const later = { name: "next.png", path: "/fixture files/b2/next.png", mime: "image/png" };
+  const run = launch("gemini", { hold: true, attachments: [first] });
+  t.after(run.kill);
+  await run.wait((event) => event.type === "message", "reply");
+  steer(run, "And this one", [later]);
+  await run.wait((event) => event.type === "done", "done");
+  const [start, next] = run.records().filter((entry) => entry.argv);
+  const prompt = (argv) => argv[argv.indexOf("-p") + 1];
+  const opened = (argv) =>
+    argv.flatMap((arg, index) => (arg === "--add-dir" ? [argv[index + 1]] : []));
+  assert.ok(prompt(start.argv).includes(JSON.stringify({ name: first.name, path: first.path })));
+  assert.ok(opened(start.argv).includes("/fixture files/a1"));
+  assert.ok(prompt(next.argv).includes(JSON.stringify({ name: later.name, path: later.path })));
+  assert.deepEqual(opened(next.argv), ["/fixture files/a1", "/fixture files/b2"]);
 });
 
 test("gemini: messages wait for the running tool, then go together in order", async (t) => {

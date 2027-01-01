@@ -626,7 +626,13 @@ test("errors and notes that only the model reads stay English in a Korean displa
     tool_input: { command: "open https://example.invalid" },
   });
   said.push(JSON.stringify(routed));
-  said.push(attachmentText("p", [{ name: "a.txt", path: "/tmp/a.txt", mime: "text/plain" }]));
+  said.push(
+    attachmentText(
+      "p",
+      [{ name: "a.txt", path: "/tmp/a.txt", mime: "text/plain" }],
+      "sent-separately",
+    ),
+  );
   offer(["help", "task_result"], [], false);
   said.push(toolHelp("task_result").instructions);
   for (const line of said) {

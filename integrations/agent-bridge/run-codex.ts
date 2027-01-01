@@ -104,7 +104,7 @@ export async function runCodex(host: RunHost) {
     if(!threadId||!turnId){steerAck(packet.id,"defer");return}
     try{
       await request("turn/steer",{threadId,expectedTurnId:turnId,input:[
-        ...await codexSkillInputs(packet.prompt,packet.skills),...codexImages(packet.attachments),{type:"text",text:attachmentText(packet.prompt,packet.attachments),text_elements:[]}
+        ...await codexSkillInputs(packet.prompt,packet.skills),...codexImages(packet.attachments),{type:"text",text:attachmentText(packet.prompt,packet.attachments,'sent-separately'),text_elements:[]}
       ]});
       steerAck(packet.id,"received");
     }catch(error){steerAck(packet.id,(error as {rpcRejected?: boolean}).rpcRejected?"defer":"uncertain")}
@@ -310,7 +310,7 @@ export async function runCodex(host: RunHost) {
       ...codexImages(config.attachments),
       {
         type: "text",
-        text: attachmentText(contextPrompt(config,{toolNotice}),config.attachments),
+        text: attachmentText(contextPrompt(config,{toolNotice}),config.attachments,'sent-separately'),
         text_elements: [],
       },
     ],
