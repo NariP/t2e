@@ -31,7 +31,7 @@ export function debugEndpoint(dir) {
   );
 }
 
-export const OFFLINE_BROWSER_ARGS = [
+const OFFLINE_BROWSER_ARGS = [
   "--disable-background-networking",
   "--disable-component-update",
   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -44,7 +44,7 @@ export const painted = (page) =>
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
 
-export async function openFixture() {
+async function openFixture() {
   const dir = mkdtempSync(join(tmpdir(), "browser-engine-test-"));
   const context = await playwright.chromium.launchPersistentContext(dir, {
     executablePath: CHROME,
@@ -106,10 +106,7 @@ export async function openFixture() {
 export function browserTest(name, fn, options = {}) {
   return test(name, { timeout: 120000, skip, ...options }, async (t) => {
     const f = await openFixture();
-    try {
-      await fn(f, t);
-    } finally {
-      await f.close();
-    }
+    t.after(() => f.close());
+    await fn(f, t);
   });
 }

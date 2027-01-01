@@ -182,22 +182,14 @@ test("a script uses only the matching engine tab, even when agent text names ano
       ],
     },
   };
-  const { events } = await invoke(
-    t,
-    "browser_control",
-    input,
-    { language: "ko" },
-    null,
-    false,
-    tabs,
-  );
+  const { events } = await invoke(t, "browser_control", input, {}, null, false, tabs);
   assert.deepEqual(
     events.map((e) => e.type),
     ["app_tool", "approval"],
   );
   assert.deepEqual(events[0].args, { action: "tabs", profileId: "primary", org: "work" });
   const { presentation } = events[1];
-  assert.equal(presentation.title, "웹페이지에서 스크립트 실행");
+  assert.equal(presentation.title, "Run a script on a web page");
   assert.equal(presentation.expanded, false);
   assert.deepEqual(
     presentation.targets.map((t) => t.value),

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MAX_SELECTOR_CHARS } from "../../integrations/browser-engine/src/dom-selectors.mjs";
 import { validateSteps } from "../../integrations/browser-engine/src/executor.mjs";
 import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
 import { browserTest, painted } from "./fixture.mjs";
@@ -232,7 +233,8 @@ browserTest("image coordinates account for display scale", async (f) => {
   }
 });
 
-test("bounded queries coordinates and terminal screenshot", () => {
+test("steps with an unbounded query, selector or scroll, a bad coordinate or wait state, or a screenshot that is not last are refused", () => {
+  validateSteps([{ op: "click", selector: "x".repeat(MAX_SELECTOR_CHARS) }]);
   for (const steps of [
     [{ op: "find_click", query: "" }],
     [{ op: "find_click", query: "Test", maxScrolls: 9, container: "#panel" }],
@@ -240,6 +242,12 @@ test("bounded queries coordinates and terminal screenshot", () => {
     [{ op: "click_point", x: Number.NaN, y: 10 }],
     [{ op: "screenshot" }, { op: "text", selector: "body" }],
     [{ op: "wait", selector: "body", state: "anything" }],
+    [{ op: "click", selector: "x".repeat(MAX_SELECTOR_CHARS + 1) }],
+    [{ op: "scroll", selector: "#panel" }],
+    [{ op: "scroll", selector: "#panel", deltaY: 4001 }],
+    [{ op: "scroll", selector: "#panel", deltaY: true }],
+    [{ op: "scroll", selector: "#panel", deltaY: 1.5 }],
+    [{ op: "click", selector: "#panel", deltaY: 200 }],
   ]) {
     assert.throws(() => validateSteps(steps), isValueError, JSON.stringify(steps));
   }

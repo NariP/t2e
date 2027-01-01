@@ -10,6 +10,7 @@ import {
   inspectCommitGovernance,
   inspectSpecIntegrity,
 } from "../../scripts/spec-gate.mjs";
+import { isolatedGitEnv } from "../support/git.mjs";
 
 async function seedFixture(root, { includeSpec = true, docsLink = "../SPEC.md" } = {}) {
   await mkdir(join(root, "quality"), { recursive: true });
@@ -40,7 +41,7 @@ async function seedFixture(root, { includeSpec = true, docsLink = "../SPEC.md" }
   if (includeSpec) {
     await writeFile(
       join(root, "SPEC.md"),
-      "# SPEC\n\n| ID | Name |\n|---|---|\n| N-01 | One |\n| F01-01 | Two |\n\n### 5.x 제외\n\n| R12 | Deferred |\n",
+      "# SPEC\n\n| ID | Name |\n|---|---|\n| N-01 | One |\n| F01-01 | Two |\n\n### 5.x Excluded\n\n| R12 | Deferred |\n",
     );
   }
 }
@@ -127,12 +128,14 @@ test("a change nothing can test says why in a No-Test trailer", () => {
   assert.match(fix("No-Test:")[0], /must change a test/u);
 });
 
-test("a feature still names its spec, and an unknown spec ID is refused", () => {
+test("a feature names its spec by SPEC.md, a spec shard or a Spec-Ref, and an unknown spec ID is refused", () => {
   assert.match(
     commit([product, tested], "Feat: Add feature\n")[0],
     /SPEC\.md or include a valid `Spec-Ref/u,
   );
-  assert.deepEqual(commit([product, tested, "SPEC.md"], "Feat: Add feature\n"), []);
+  for (const spec of ["SPEC.md", "docs/spec/01-one.md"])
+    for (const type of ["Feat", "Fix"])
+      assert.deepEqual(commit([product, tested, spec], `${type}: Change\n`), [], `${type} ${spec}`);
   assert.deepEqual(commit([product, tested], "Feat: Add feature\n", { hasSpec: false }), []);
   assert.deepEqual(commit([product, tested], "Fix: Bug\n"), []);
   assert.match(
@@ -174,19 +177,11 @@ test("the commit hook reads test changes inside a staged Rust file from the inde
   t.after(() => rm(root, { recursive: true, force: true }));
   await seedFixture(root, { includeSpec: false, docsLink: "spec/README.md" });
   await mkdir(join(root, "src-tauri/src"), { recursive: true });
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+  const env = isolatedGitEnv(
+    Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
   );
   const git = (...args) => {
-    const done = spawnSync(
-      "git",
-      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
-      {
-        cwd: root,
-        env,
-        encoding: "utf8",
-      },
-    );
+    const done = spawnSync("git", args, { cwd: root, env, encoding: "utf8" });
     assert.equal(done.status, 0, done.stderr);
   };
   const file = join(root, "src-tauri/src/sum.rs");
@@ -337,21 +332,4 @@ test("when both layouts exist each one is checked", async (t) => {
     'release-scope.json feature "N-01" is missing from SPEC.md active tables',
     'release-scope.json feature "F01-01" is missing from docs/spec active tables',
   ]);
-});
-
-test("a staged spec shard satisfies the commit rule like SPEC.md does", () => {
-  for (const type of ["Feat", "Fix"])
-    assert.deepEqual(
-      inspectCommitGovernance({
-        stagedFiles: [
-          "desktop-ui/src/app.tsx",
-          "desktop-ui/tests/app.test.tsx",
-          "docs/spec/01-one.md",
-        ],
-        message: `${type}: Change\n`,
-        scopeIds: new Set(["N-01"]),
-        hasSpec: true,
-      }).errors,
-      [],
-    );
 });

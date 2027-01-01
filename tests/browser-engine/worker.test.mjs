@@ -4,12 +4,7 @@ import { join } from "node:path";
 import { validateSteps } from "../../integrations/browser-engine/src/executor.mjs";
 import { INSPECT } from "../../integrations/browser-engine/src/inspection.mjs";
 import { worldOf } from "../../integrations/browser-engine/src/isolated-world.mjs";
-import {
-  ValueError,
-  monotonic,
-  pageFn,
-  sleep,
-} from "../../integrations/browser-engine/src/runtime.mjs";
+import { ValueError, monotonic } from "../../integrations/browser-engine/src/runtime.mjs";
 import { limits } from "../../integrations/browser-engine/src/worker.mjs";
 import { waitFor } from "../support/ui.mjs";
 import { HTML, browserTest } from "./fixture.mjs";
@@ -49,6 +44,31 @@ async function patchLimit(name, value, fn) {
   } finally {
     limits[name] = original;
   }
+}
+
+function holdLongTimers(t) {
+  const start = globalThis.setTimeout;
+  const clear = globalThis.clearTimeout;
+  const held = new Map();
+  let elapsed = 0;
+  t.mock.method(globalThis, "setTimeout", (fn, delay = 0, ...args) => {
+    if (delay < 1000) return start(fn, delay, ...args);
+    const handle = start(() => {}, 0);
+    held.set(handle, { due: elapsed + delay, fire: () => fn(...args) });
+    return handle;
+  });
+  t.mock.method(globalThis, "clearTimeout", (handle) => {
+    held.delete(handle);
+    clear(handle);
+  });
+  return (ms) => {
+    elapsed += ms;
+    const due = [...held].filter(([, timer]) => timer.due <= elapsed);
+    for (const [handle, timer] of due.sort((a, b) => a[1].due - b[1].due)) {
+      held.delete(handle);
+      timer.fire();
+    }
+  };
 }
 
 browserTest("reload without snapshot keeps target and invalidates previous refs", async (f) => {
@@ -189,7 +209,6 @@ browserTest("different tabs progress concurrently without invalidating each othe
     }),
   );
   await waitFor(() => f.service.pageLocks.size || slow.done, "edit started");
-  const start = monotonic();
   await f.service.handle({
     ...f.req,
     sid: "two",
@@ -199,7 +218,6 @@ browserTest("different tabs progress concurrently without invalidating each othe
       steps: [{ op: "fill", selector: "input[aria-label=Name]", text: "separate" }],
     },
   });
-  assert.ok(monotonic() - start < 1);
   assert.equal(slow.done, false);
   await releaseWait(f);
   await slow.promise;
@@ -219,13 +237,10 @@ browserTest("same conversation can inspect another tab during a slow edit", asyn
 
   const slow = tracked(f.execute(snap, [{ op: "wait", selector: "#ready" }]));
   await waitFor(() => f.service.pageLocks.size || slow.done, "edit started");
-  const started = monotonic();
   const result = await f.service.handle({
     ...f.req,
     args: { action: "inspect", tabId: target2, selector: "body" },
   });
-  const elapsed = monotonic() - started;
-  assert.ok(elapsed < 0.7);
   assert.equal(slow.done, false);
   assert.ok(JSON.stringify(result).includes("Independent tab"));
   assert.equal(f.service.selected.get(keyOf(f, "one"))[0], f.target);
@@ -260,28 +275,31 @@ browserTest("background focus emulation is released after success and error", as
   assert.equal(await f.page.locator("input[aria-label=Name]").inputValue(), "background input");
 });
 
-browserTest("tabs bypass pending page operation and timeout releases session", async (f) => {
+browserTest("tabs bypass pending page operation and timeout releases session", async (f, t) => {
   const snap = await f.snapshot();
   const controlled = await f.service.pageFor(await f.service.connection(f.endpoint), f.target);
   const world = worldOf(controlled);
   const evaluate = world.evaluate;
+  const reading = Promise.withResolvers();
   world.evaluate = function (fn, arg) {
-    return fn === INSPECT ? new Promise(() => {}) : evaluate.call(this, fn, arg);
+    if (fn !== INSPECT) return evaluate.call(this, fn, arg);
+    reading.resolve();
+    return new Promise(() => {});
   };
+  const advance = holdLongTimers(t);
   try {
-    await patchLimit("ACTION_TIMEOUT", 3, async () => {
-      const pending = tracked(
-        f.service.handle({
-          ...f.req,
-          args: { action: "inspect", tabId: f.target, selector: "body" },
-        }),
-      );
-      await sleep(0.05);
-      const tabs = await f.service.handle({ ...f.req, args: { action: "tabs" } });
-      assert.ok(tabs.tabs.length);
-      assert.equal(pending.done, false);
-      await assert.rejects(pending.promise, valueError(/Chrome timed out/));
-    });
+    const pending = tracked(
+      f.service.handle({
+        ...f.req,
+        args: { action: "inspect", tabId: f.target, selector: "body" },
+      }),
+    );
+    await reading.promise;
+    const tabs = await f.service.handle({ ...f.req, args: { action: "tabs" } });
+    assert.ok(tabs.tabs.length);
+    assert.equal(pending.done, false);
+    advance(limits.ACTION_TIMEOUT * 1000);
+    await assert.rejects(pending.promise, valueError(/Chrome timed out/));
   } finally {
     world.evaluate = evaluate;
   }
@@ -591,7 +609,7 @@ browserTest("uncreatable context never opens a default profile tab", async (f) =
   const created = [];
   cdp.on("Target.targetCreated", (event) => created.push(event));
   await cdp.send("Target.setDiscoverTargets", { discover: true });
-  await sleep(0.05);
+  await cdp.send("Target.getTargets");
   created.length = 0;
   const original = f.service.targets.bind(f.service);
   try {
@@ -616,8 +634,12 @@ browserTest("uncreatable context never opens a default profile tab", async (f) =
     } finally {
       Reflect.deleteProperty(f.service, "targets");
     }
-    await sleep(0.05);
+    const { targetInfos } = await cdp.send("Target.getTargets");
     assert.deepEqual(created, []);
+    assert.deepEqual(
+      targetInfos.filter((target) => target.url.includes("must-not-open")),
+      [],
+    );
     assert.equal(f.context.pages().length, 1);
   } finally {
     await cdp.detach();

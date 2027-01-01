@@ -8,7 +8,6 @@ const app = (action, input) => ({ app: { action, input } });
 test("a run that keeps asking is told to submit one plan, and the approved plan runs its exact commands", async (t) => {
   const run = launch(t, {
     reply: "allow",
-    config: { language: "ko" },
     steps: [
       bash("python3 export.py > out.txt"),
       bash("sleep 20; cat out.txt"),
@@ -50,7 +49,7 @@ test("a run that keeps asking is told to submit one plan, and the approved plan 
   );
   const cards = run.events.filter((event) => event.type === "approval");
   assert.equal(cards.length, 4);
-  assert.equal(cards[3].presentation?.title ?? cards[3].title, "작업 계획 승인");
+  assert.equal(cards[3].presentation?.title ?? cards[3].title, "Approve the task plan");
 });
 
 test("a read-only or bypass run never refuses for a missing plan", async (t) => {

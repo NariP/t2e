@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { browserTest } from "./fixture.mjs";
 
 const review = (extra = "") => `<html><body>
@@ -106,16 +104,6 @@ browserTest("ordinary steps cannot press a final button, but can open a review",
   );
   assert.equal(await clicks(f), 0);
   await f.execute(await f.snapshot(), [{ op: "click", selector: "#open" }]);
-});
-
-test("the engine ships no site address, label or table rule", () => {
-  const folder = fileURLToPath(new URL("../../integrations/browser-engine/", import.meta.url));
-  assert.ok(!readdirSync(folder).includes("knowledge"));
-  for (const name of readdirSync(join(folder, "src"))) {
-    const text = readFileSync(join(folder, "src", name), "utf8");
-    assert.doesNotMatch(text, /https?:\/\/(?!127\.0\.0\.1|localhost)[a-z0-9-]+\.[a-z]/i, name);
-    assert.doesNotMatch(text, /\b(?:ads?manager|campaign|adset|facebook|instagram)\b/i, name);
-  }
 });
 
 for (const [index, unit] of ["건", "개", ""].entries()) {

@@ -113,8 +113,24 @@ test("Korean T2E popup has a branded header, accessible controls and both color 
   }
   assert.ok(doc.querySelector('link[rel="stylesheet"][href="popup.css"]'));
   assert.equal(doc.defaultView.getComputedStyle(doc.body).width, "312px");
-  assert.match(css, /#fcfbfc/);
-  assert.match(css, /@media\s*\(prefers-color-scheme:\s*dark\)[\s\S]*#242024/);
+  const rules = [...doc.styleSheets].flatMap((sheet) => [...sheet.cssRules]);
+  const tokens = (rule) =>
+    Object.fromEntries(
+      [...rule.style]
+        .filter((name) => name.startsWith("--"))
+        .map((name) => [name, rule.style.getPropertyValue(name)]),
+    );
+  const light = tokens(rules.find((rule) => rule.selectorText === ":root"));
+  const dark = tokens(
+    rules.find((rule) => rule.media?.mediaText === "(prefers-color-scheme: dark)").cssRules[0],
+  );
+  assert.equal(
+    doc.defaultView.getComputedStyle(doc.documentElement).getPropertyValue("--background"),
+    light["--background"],
+  );
+  assert.deepEqual(Object.keys(dark).sort(), Object.keys(light).sort());
+  for (const name of ["--background", "--text", "--card", "--border"])
+    assert.notEqual(dark[name], light[name], name);
 });
 
 for (const [status, label, paired, paused] of [

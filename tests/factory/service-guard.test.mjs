@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { inspect, judge, serviceKinds } from "../../scripts/service-guard.mjs";
+import {
+  inspect,
+  judge,
+  judgeHosts,
+  scan,
+  serviceKinds,
+  siteHosts,
+} from "../../scripts/service-guard.mjs";
 
 const names = ["slack", "google", "cloud run", "open-meteo"];
 
@@ -47,4 +57,81 @@ test("a file may name services less often than its ceiling but never more, and t
       .kinds,
     null,
   );
+});
+
+test("site addresses are listed once per file, without neutral hosts or Rust test code", () => {
+  const rust = [
+    'const API: &str = "https://api.tracker.dev/v1";',
+    'const AGAIN: &str = "https://api.tracker.dev/v2";',
+    'const HOOK: &str = "http://hooks.chat.dev/send";',
+    'const LOCAL: [&str; 2] = ["http://localhost:3000", "http://127.0.0.1:8080/x"];',
+    'const SAMPLE: [&str; 3] = ["https://files.example", "https://example.com/a", "https://a.test"];',
+    "#[cfg(test)]",
+    "mod tests {",
+    '    const ONLY_HERE: &str = "https://only-in-tests.dev";',
+    "}",
+  ].join("\n");
+  assert.deepEqual(siteHosts("src-tauri/src/a.rs", rust), ["api.tracker.dev", "hooks.chat.dev"]);
+  assert.deepEqual(
+    siteHosts("integrations/browser-engine/src/a.mjs", 'open("https://ads.shop.dev/new")'),
+    ["ads.shop.dev"],
+  );
+  assert.deepEqual(siteHosts("a.mjs", 'open("https://docs.invalid/x")'), []);
+});
+
+test("a file may not gain a site address, and an address that left must leave the list", () => {
+  const allowed = { "a.rs": ["api.one.dev", "two.dev"], "gone.rs": ["three.dev"] };
+  assert.deepEqual(
+    judgeHosts({ "a.rs": ["api.one.dev", "new.dev"], "b.mjs": ["four.dev"] }, allowed),
+    {
+      added: [
+        { file: "a.rs", hosts: ["new.dev"] },
+        { file: "b.mjs", hosts: ["four.dev"] },
+      ],
+      gone: [
+        { file: "a.rs", hosts: ["two.dev"] },
+        { file: "gone.rs", hosts: ["three.dev"] },
+      ],
+    },
+  );
+  assert.deepEqual(
+    judgeHosts({ "a.rs": ["api.one.dev", "two.dev"], "gone.rs": ["three.dev"] }, allowed),
+    { added: [], gone: [] },
+  );
+});
+
+test("a project is scanned through the core and the whole browser engine, leaving tests and the screens' addresses out", async (t) => {
+  const project = await mkdtemp(join(tmpdir(), "t2e-service-guard-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const files = {
+    "src-tauri/src/artifacts/manifest.rs": "pub enum Provider {\n    Slack,\n}\n",
+    "src-tauri/src/send.rs": 'const HOOK: &str = "https://hooks.chat.dev/send";\n',
+    "src-tauri/src/send_tests.rs": 'const HOOK: &str = "https://tests.chat.dev";\n// slack\n',
+    "desktop-ui/src/panel.tsx": 'const link = "https://help.chat.dev";\nconst name = "Slack";\n',
+    "integrations/agent-bridge/risk.ts": 'const host = "https://api.slack.dev";\n',
+    "integrations/agent-bridge/node_modules/pkg/index.ts": 'const host = "https://slack.dev";\n',
+    "integrations/browser-engine/src/worker.mjs": "export const run = () => 1;\n",
+    "integrations/browser-engine/knowledge/workflows.json":
+      '{"open":"https://ads.shop.dev/new","table":"campaign"}\n',
+    "integrations/chrome-extension/popup.mjs": 'fetch("https://store.browser.dev/x");\n',
+    "integrations/chrome-host/src/main.rs": 'const DOCS: &str = "https://example.com/docs";\n',
+  };
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(dirname(join(project, name)), { recursive: true });
+    await writeFile(join(project, name), text);
+  }
+  const seen = await scan(project, ["slack", "campaign"]);
+  assert.deepEqual(seen.found, {
+    "src-tauri/src/artifacts/manifest.rs": [2],
+    "desktop-ui/src/panel.tsx": [2],
+    "integrations/agent-bridge/risk.ts": [1],
+    "integrations/browser-engine/knowledge/workflows.json": [1],
+  });
+  assert.equal(seen.kinds, 1);
+  assert.deepEqual(seen.hosts, {
+    "integrations/agent-bridge/risk.ts": ["api.slack.dev"],
+    "integrations/browser-engine/knowledge/workflows.json": ["ads.shop.dev"],
+    "integrations/chrome-extension/popup.mjs": ["store.browser.dev"],
+    "src-tauri/src/send.rs": ["hooks.chat.dev"],
+  });
 });

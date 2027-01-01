@@ -66,7 +66,7 @@
   {
     "suite": "node",
     "file": "tests/factory/verify-changed.test.mjs",
-    "name": "changed verification follows bundle aliases, spawned scripts and folder scans",
+    "name": "a change runs exactly the tests that reach it by import, spawned script, folder scan or declaration",
     "ids": [
       "F17-05"
     ]
@@ -1167,8 +1167,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/performance/desktop-ui-budgets.test.mjs",
-    "name": "desktop UI screens kept mounted while hidden only go down",
+    "file": "tests/factory/performance-guard.test.mjs",
+    "name": "screens kept mounted while hidden are counted and their ceiling only goes down",
     "ids": [
       "performance-contracts"
     ]
@@ -3832,7 +3832,7 @@
   {
     "suite": "node",
     "file": "tests/factory/spec-gate.test.mjs",
-    "name": "inspectCommitGovernance enforces Spec-Ref, SPEC.md, or tests while supporting open-source mode",
+    "name": "a feature names its spec by SPEC.md, a spec shard or a Spec-Ref, and an unknown spec ID is refused",
     "ids": [
       "static-checks"
     ]
@@ -4054,7 +4054,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/browser-navigation-approvals.test.mjs",
-    "name": "F01-05 http(s) link open and browser navigation skip ask approval without disabling readOnly",
+    "name": "F01-05 http(s) link open and browser navigation skip ask approval without disabling readOnly, reading a page needs none and outward steps always ask",
     "ids": [
       "F01-05",
       "F01-22"

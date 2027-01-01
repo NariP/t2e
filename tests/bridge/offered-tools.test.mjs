@@ -157,9 +157,8 @@ test("terminal reads need no approval while opening, typing and closing do", () 
   assert.match(toolHelp("terminal").instructions, /REDACTED/);
 });
 
-test("the key-entry form is one open_panel call, not a second tool", () => {
+test("the key-entry, import, transfer and sign-in forms are panels of open_panel", () => {
   offerAsApp(undefined);
-  assert.equal(isAction("request_secret"), false);
   const openPanel = toolHelp("open_panel").instructions;
   assert.match(openPanel, /vault-add/);
   assert.match(openPanel, /vault-import/);
@@ -168,7 +167,6 @@ test("the key-entry form is one open_panel call, not a second tool", () => {
   assert.match(openPanel, /\.env.*CSV|CSV.*\.env/);
   assert.match(openPanel, /another T2E profile|profile transfer|transfer/i);
   assert.match(description(), /vault-add[^.\n]*(import|transfer)/i);
-  assert.doesNotMatch(description(), /request_secret/);
 });
 
 test("session_inquiry uses the app declaration and needs no approval", () => {

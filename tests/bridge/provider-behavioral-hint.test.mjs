@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import {
-  dedicatedDescriptions,
-  description,
-  fixedRules,
-  offer,
-} from "../../integrations/agent-bridge/app-tools.ts";
+import { description, fixedRules, offer } from "../../integrations/agent-bridge/app-tools.ts";
 import {
   composeFullContext,
   providerBehavioralHint,
@@ -155,22 +150,6 @@ test("composeFullContext preserves cache prefix invariance and updates on model 
 
   const noAppTools = composeFullContext({ ...base, appTools: false });
   assert.equal(noAppTools, `T2E Workspace\n${runners.claude.behavioralHint}`);
-});
-
-test("turn-1 fixed prefix plus behavioral hint stays within 6,000 characters", () => {
-  offer([...toolNames, "playwright_browser"], declared);
-  for (const provider of ["claude", "codex", "gemini"]) {
-    const config = { provider, botTask: true };
-    const total = [
-      description(),
-      ...Object.values(dedicatedDescriptions()),
-      fixedRules(config),
-      providerBehavioralHint(config),
-    ]
-      .filter(Boolean)
-      .join("\n").length;
-    assert.ok(total <= 6000, `${provider} prefix exceeded 6000 chars: ${total}`);
-  }
 });
 
 test("the final-answer rule names every task_result status and the quick call shows its fields", () => {

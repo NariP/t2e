@@ -392,9 +392,6 @@ test("mergeRuns combines shard suites from the same source snapshot and rejects 
   const bad = await mkShard("stale", "0".repeat(64), []);
   await assert.rejects(() => mergeRuns([s1, bad], { cwd: root, id: "bad-run" }), /snapshot/i);
 
-  const regDir = join(root, ".out", "verification", "merged-run");
-  const failedDir = await mkdtemp(join(tmpdir(), "verification-reg-"));
-  t.after(() => rm(failedDir, { recursive: true, force: true }));
   const shardFail = await mkShard("shard-fail", stamp.sourceSha256, [
     [
       "node-shard-1-of-2.json",
@@ -426,5 +423,4 @@ test("mergeRuns combines shard suites from the same source snapshot and rejects 
   );
   assert.equal(reg.failures.length, 1);
   assert.equal(reg.failures[0].file, "tests/a.test.mjs");
-  void regDir;
 });

@@ -63,20 +63,26 @@ test("ensureGeminiProxy writes mcp_config.json inside isolated runnerProfileDir 
   const root = makeTmp("t2e-gemini-iso-");
   const realHome = join(root, "real-home");
   const profileDir = join(root, "runner-profiles/gemini/prof_work");
+  const profileRoot = join(root, "profile-root");
   const proxyFile = join(root, "proxy.mjs");
   mkdirSync(realHome, { recursive: true });
-  writeFileSync(proxyFile, "// dummy proxy\n");
+  writeFileSync(proxyFile, "");
 
-  const prevHome = process.env.HOME;
+  const previous = { HOME: process.env.HOME, T2E_PROFILE_ROOT: process.env.T2E_PROFILE_ROOT };
   process.env.HOME = realHome;
   try {
-    const ok = ensureGeminiProxy({ proxyPath: proxyFile, profileDir });
-    assert.equal(ok, true);
-    const target = join(profileDir, ".gemini/config/mcp_config.json");
-    assert.equal(existsSync(target), true);
+    assert.equal(ensureGeminiProxy({ proxyPath: proxyFile, profileDir }), true);
+    assert.equal(existsSync(join(profileDir, ".gemini/config/mcp_config.json")), true);
+    process.env.T2E_PROFILE_ROOT = profileRoot;
+    assert.equal(ensureGeminiProxy({ proxyPath: proxyFile }), true);
+    const written = JSON.parse(readFileSync(join(profileRoot, "gemini/mcp_config.json"), "utf8"));
+    assert.equal(written.mcpServers.t2e.args[0], proxyFile);
     assert.equal(existsSync(join(realHome, ".gemini/config/mcp_config.json")), false);
   } finally {
-    process.env.HOME = prevHome;
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
+    }
   }
 });
 

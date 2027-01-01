@@ -134,17 +134,16 @@ test("time columns end in _at and hold integers", () => {
   assert.deepEqual(found.timeNames, ["times.created", "times.seen_at"]);
 });
 
-test("a thread column needs a foreign key", () => {
+test("a thread column needs a foreign key, except the runner scratch record that outlives its thread", () => {
   const found = inspectSchema(`${PARENTS}
-    CREATE TABLE loose_refs(id INTEGER PRIMARY KEY, thread TEXT NOT NULL, thread_id TEXT) STRICT;`);
-  assert.deepEqual(found.threadRefWithoutFk, ["loose_refs.thread", "loose_refs.thread_id"]);
-});
-
-test("runner scratch cleanup can retain the disk record after deleting its thread", () => {
-  const found = inspectSchema(`${PARENTS}
+    CREATE TABLE loose_refs(id INTEGER PRIMARY KEY, thread TEXT NOT NULL, thread_id TEXT) STRICT;
     CREATE TABLE runner_scratch(thread_id TEXT PRIMARY KEY, path TEXT) STRICT;
     CREATE TABLE needs_fk(thread TEXT PRIMARY KEY) STRICT;`);
-  assert.deepEqual(found.threadRefWithoutFk, ["needs_fk.thread"]);
+  assert.deepEqual(found.threadRefWithoutFk, [
+    "loose_refs.thread",
+    "loose_refs.thread_id",
+    "needs_fk.thread",
+  ]);
 });
 
 test("one-to-one tables of threads and messages are counted", () => {
@@ -220,36 +219,49 @@ test("an index no query uses and no foreign key needs is reported", () => {
   assert.deepEqual(inspectPlans(schema, files, []).unusedIndexes, ["notes_by_kind"]);
 });
 
-test("schema statements belong to migrations and the frozen baseline", () => {
+test("schema statements outside migrations and the frozen baseline are listed in any case, anywhere in a batch, for every kind of object", () => {
+  const batch = (name, sql) => ({
+    name,
+    text: `fn f(db: &Connection) { db.execute_batch("${sql}"); }`,
+  });
   const ddl = (name) => ({
     name,
     text: `fn f(db: &Connection) { db.execute_batch("CREATE TABLE IF NOT EXISTS a(id); CREATE UNIQUE INDEX b ON a(id)"); }
       fn g(db: &Connection) { db.execute_batch(&format!("ALTER TABLE {t} ADD COLUMN c")); }`,
   });
-  const files = [
+  const everywhere = [
     ddl("notes.rs"),
     ddl("notes_tests.rs"),
     ddl("workspace/migrations/rebuild.rs"),
     ddl("workspace/legacy_baseline/today.rs"),
   ];
-  assert.deepEqual(inspectMigrations(files).ddlOutsideMigrations, [
+  assert.deepEqual(inspectMigrations(everywhere).ddlOutsideMigrations, [
     "notes.rs:1 CREATE TABLE",
     "notes.rs:1 CREATE UNIQUE INDEX",
     "notes.rs:2 ALTER TABLE",
   ]);
-});
-
-test("schema statements are found in any case and at any place in a batch", () => {
-  const files = [
-    {
-      name: "notes.rs",
-      text: `fn f(db: &Connection) { db.execute_batch("DELETE FROM a; create table b(id); Create Index c ON b(id)"); }`,
-    },
-  ];
-  assert.deepEqual(
-    inspectMigrations(files).ddlOutsideMigrations.map((item) => item.toLowerCase()),
-    ["notes.rs:1 create table", "notes.rs:1 create index"],
-  );
+  for (const [sql, listed] of [
+    [
+      "DELETE FROM a; create table b(id); Create Index c ON b(id)",
+      ["notes.rs:1 create table", "notes.rs:1 create index"],
+    ],
+    [
+      "DROP TABLE a; drop index b; DROP TRIGGER c; DROP VIEW d; CREATE VIEW e AS SELECT 1",
+      [
+        "notes.rs:1 drop table",
+        "notes.rs:1 drop index",
+        "notes.rs:1 drop trigger",
+        "notes.rs:1 drop view",
+        "notes.rs:1 create view",
+      ],
+    ],
+  ])
+    assert.deepEqual(
+      inspectMigrations([batch("notes.rs", sql)]).ddlOutsideMigrations.map((item) =>
+        item.toLowerCase(),
+      ),
+      listed,
+    );
 });
 
 test("every statement of a batch is compiled and checked for scans", () => {
@@ -350,16 +362,6 @@ test("a comment in front of a statement does not hide it", () => {
     "feed.rs: DELETE FROM gone",
     "feed.rs: UPDATE messages SET absent=1 WHERE id=1",
   ]);
-});
-
-test("dropping objects and creating views also belongs to migrations", () => {
-  const files = [
-    {
-      name: "notes.rs",
-      text: `fn f(db: &Connection) { db.execute_batch("DROP TABLE a; drop index b; DROP TRIGGER c; DROP VIEW d; CREATE VIEW e AS SELECT 1"); }`,
-    },
-  ];
-  assert.equal(inspectMigrations(files).ddlOutsideMigrations.length, 5);
 });
 
 test("the list of SQL that cannot be compiled names each statement", () => {

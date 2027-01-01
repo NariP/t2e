@@ -42,16 +42,14 @@ test("taskOutcome validates caveats and counts invariants cleanly", () => {
   assert.throws(() => taskOutcome({ ...validCompleted, caveats: Array(11).fill("gap") }));
 });
 
-test("botChat zero-tool direct completion downgrades to inferred without blocking, while non-botChat stays direct", (t) => {
-  t.after(() => showIn(undefined));
-  showIn("ko");
+test("botChat zero-tool direct completion downgrades to inferred without blocking, while non-botChat stays direct", () => {
   const botVerifier = createOutcomeVerifier();
   botVerifier.configure({ botChat: true, prompt: "What is our deployment status?" });
   botVerifier.observeEvent({ type: "app_tool", action: "help", args: {} });
   const checked = botVerifier.verify(taskOutcome(validCompleted));
   assert.equal(checked.ok, true);
   assert.equal(checked.outcome.evidenceKind, "inferred");
-  assert.match(checked.outcome.caveats[0], /직접 조회 도구/);
+  assert.match(checked.outcome.caveats[0], /no lookup tool was called this turn/);
 
   const projectVerifier = createOutcomeVerifier();
   projectVerifier.configure({ botChat: false, prompt: "Summarize" });
@@ -60,9 +58,7 @@ test("botChat zero-tool direct completion downgrades to inferred without blockin
   assert.equal(direct.outcome.evidenceKind, "direct");
 });
 
-test("dev server without visual inspection nudges once then passes unconditionally with caveat", (t) => {
-  t.after(() => showIn(undefined));
-  showIn("ko");
+test("dev server without visual inspection nudges once then passes unconditionally with caveat", () => {
   const verifier = createOutcomeVerifier();
   verifier.configure({ botTask: true, prompt: "Start preview and verify layout" });
   verifier.observeEvent({ type: "app_tool", action: "dev_servers", args: { action: "start" } });
@@ -73,12 +69,10 @@ test("dev server without visual inspection nudges once then passes unconditional
 
   const second = verifier.verify(taskOutcome(validCompleted));
   assert.equal(second.ok, true);
-  assert.deepEqual(second.outcome.caveats, ["브라우저 실화면 미검증"]);
+  assert.deepEqual(second.outcome.caveats, ["The live page was not checked in a browser."]);
 });
 
-test("prompt scope exclusions and rate-limits bypass nudges without hurting usability", (t) => {
-  t.after(() => showIn(undefined));
-  showIn("ko");
+test("prompt scope exclusions and rate-limits bypass nudges without hurting usability", () => {
   const visualExcluded = createOutcomeVerifier();
   visualExcluded.configure({
     botTask: true,
@@ -102,7 +96,9 @@ test("prompt scope exclusions and rate-limits bypass nudges without hurting usab
   limited.observeToolResult({ error: "API rate limit 429" });
   const pass = limited.verify(taskOutcome(validCompleted));
   assert.equal(pass.ok, true);
-  assert.deepEqual(pass.outcome.caveats, ["호출 한도로 변경 후 재조회 생략"]);
+  assert.deepEqual(pass.outcome.caveats, [
+    "Skipped the recheck after the change because of a rate limit.",
+  ]);
 });
 
 test("audio cut truncation in sentence_timing + timeline triggers one nudge then passes with caveat", (t) => {
@@ -135,7 +131,7 @@ test("audio cut truncation in sentence_timing + timeline triggers one nudge then
 test("agent bridge enforces one verification nudge and records caveat on retry", async (t) => {
   const run = launch(t, {
     reply: "allow",
-    config: { botTask: true, prompt: "Run dev server and verify UI", language: "ko" },
+    config: { botTask: true, prompt: "Run dev server and verify UI" },
     steps: [
       { app: { action: "dev_servers", input: { action: "start" } } },
       { app: { action: "task_result", input: validCompleted } },
@@ -145,7 +141,7 @@ test("agent bridge enforces one verification nudge and records caveat on retry",
   const done = await run.done();
   assert.equal(done.status, "completed");
   assert.equal(done.outcome.status, "completed");
-  assert.deepEqual(done.outcome.caveats, ["브라우저 실화면 미검증"]);
+  assert.deepEqual(done.outcome.caveats, ["The live page was not checked in a browser."]);
   const taskCalls = run.records().filter((row) => row.app === "task_result");
   assert.equal(taskCalls.length, 2);
 });

@@ -27,11 +27,7 @@ import {
   toolHelp,
 } from "../../integrations/agent-bridge/app-tools.ts";
 import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
-import {
-  contextPrompt,
-  rulesUpdate,
-  toolNoticeNeeded,
-} from "../../integrations/agent-bridge/context.ts";
+import { rulesUpdate, toolNoticeNeeded } from "../../integrations/agent-bridge/context.ts";
 import { rulesSent } from "../../integrations/agent-bridge/rules-sent.ts";
 import { isolatedEnv } from "../support/isolated-env.mjs";
 import { killGroup } from "../support/processes.mjs";
@@ -199,21 +195,6 @@ test("the tool notice decision follows the stored digests and compaction", () =>
     true,
   );
   assert.equal(toolNoticeNeeded(null, "x"), false);
-  const config = { appTools: true, provider: "codex", resume: "t", prompt: "go" };
-  assert.doesNotMatch(contextPrompt(config), /Current T2E tool notice/);
-  assert.match(contextPrompt(config, { toolNotice: true }), /Current T2E tool notice/);
-  const added = contextPrompt(config, { toolNotice: true }).slice(0, -config.prompt.length);
-  assert.doesNotMatch(added, /[\uac00-\ud7a3]/u);
-  for (const kept of [
-    /session_inquiry operation=notify/u,
-    /open_panel \{panel:"vault-add"\}/u,
-    /envSecrets/u,
-  ])
-    assert.match(added, kept);
-  assert.doesNotMatch(
-    contextPrompt({ ...config, provider: "claude" }, { toolNotice: true }),
-    /Current T2E tool notice/,
-  );
 });
 
 test("a continued conversation gets changed working rules once", (t) => {

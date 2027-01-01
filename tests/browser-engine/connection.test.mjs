@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Cancelled, ValueError, sleep } from "../../integrations/browser-engine/src/runtime.mjs";
+import { Cancelled, ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
 import { Service, limits } from "../../integrations/browser-engine/src/worker.mjs";
 
 const ENDPOINT = "ws://127.0.0.1:9222/devtools/browser/test";
@@ -26,17 +26,10 @@ const tracked = (promise) => {
   );
   return state;
 };
-const patchLimit = async (name, value, fn) => {
-  const original = limits[name];
-  limits[name] = value;
-  try {
-    return await fn();
-  } finally {
-    limits[name] = original;
-  }
-};
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-test("timeout cancel and two sessions reuse one pending approval", async () => {
+test("timeout cancel and two sessions reuse one pending approval", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let approve;
   const approved = new Promise((resolve) => {
     approve = resolve;
@@ -47,32 +40,29 @@ test("timeout cancel and two sessions reuse one pending approval", async () => {
     return browser;
   });
   const service = new Service({ chromium: { connectOverCDP: connect } });
-  await patchLimit("CONNECT_WAIT_SECONDS", 0.03, async () => {
-    const outcomes = await Promise.allSettled([
-      service.connection(ENDPOINT),
-      service.connection(ENDPOINT),
-    ]);
-    assert.ok(
-      outcomes.every(
-        (r) =>
-          r.status === "rejected" &&
-          r.reason instanceof ValueError &&
-          r.reason.message.includes("Keep the existing connection request"),
-      ),
-    );
-    const pending = tracked(service.connectTasks.get(ENDPOINT));
-    await sleep(0);
-    assert.equal(pending.done, false);
-    const caller = service.connection(ENDPOINT);
-    caller.catch(() => {});
-    await sleep(0.005);
-    assert.equal(pending.done, false);
-    assert.deepEqual(await service.handle({ control: "ping" }), { responsive: true });
-    approve();
-    assert.equal(await service.connection(ENDPOINT), browser);
-    assert.equal(await service.connection(ENDPOINT), browser);
-    assert.equal(connect.awaitCount, 1);
-  });
+  const waiting = Promise.allSettled([service.connection(ENDPOINT), service.connection(ENDPOINT)]);
+  t.mock.timers.tick(limits.CONNECT_WAIT_SECONDS * 1000);
+  const outcomes = await waiting;
+  assert.ok(
+    outcomes.every(
+      (r) =>
+        r.status === "rejected" &&
+        r.reason instanceof ValueError &&
+        r.reason.message.includes("Keep the existing connection request"),
+    ),
+  );
+  const pending = tracked(service.connectTasks.get(ENDPOINT));
+  await settled();
+  assert.equal(pending.done, false);
+  const caller = service.connection(ENDPOINT);
+  caller.catch(() => {});
+  await settled();
+  assert.equal(pending.done, false);
+  assert.deepEqual(await service.handle({ control: "ping" }), { responsive: true });
+  approve();
+  assert.equal(await service.connection(ENDPOINT), browser);
+  assert.equal(await service.connection(ENDPOINT), browser);
+  assert.equal(connect.awaitCount, 1);
   await service.close();
 });
 
@@ -89,7 +79,8 @@ test("real disconnect reconnects only once for concurrent callers", async () => 
   await service.close();
 });
 
-test("failed connection can recover and shutdown cancels wait", async () => {
+test("failed connection can recover and shutdown cancels wait", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const connect = connector(async () => {
     throw new Error("private browser data");
   });
@@ -104,9 +95,9 @@ test("failed connection can recover and shutdown cancels wait", async () => {
   await service.close();
   connect.impl = () => new Promise(() => {});
   service.connections.clear();
-  await patchLimit("CONNECT_WAIT_SECONDS", 0.01, async () => {
-    await assert.rejects(service.connection(ENDPOINT), ValueError);
-  });
+  const waited = service.connection(ENDPOINT);
+  t.mock.timers.tick(limits.CONNECT_WAIT_SECONDS * 1000);
+  await assert.rejects(waited, ValueError);
   const pending = service.connectTasks.get(ENDPOINT);
   await service.close();
   await assert.rejects(pending, Cancelled);

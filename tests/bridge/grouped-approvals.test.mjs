@@ -65,7 +65,6 @@ async function run(t, sequence, answer, config = {}) {
     codexPath,
     codexStorageRoot: join(root, "storage"),
     devServerRoot: join(root, "servers"),
-    language: "ko",
     ...config,
   });
   const events = [];
@@ -75,7 +74,10 @@ async function run(t, sequence, answer, config = {}) {
       events.push(event);
       send({ type: "answer", id: event.id, ...answer(event) });
     }
-    if (event.type === "activity" && /자동 허용|계획대로/.test(event.text ?? ""))
+    if (
+      event.type === "activity" &&
+      /^(?:Allowed automatically|Ran as planned) · /.test(event.text ?? "")
+    )
       events.push(event);
     if (event.type === "app_tool") {
       if (["navigate", "evaluate", "execute"].includes(event.args.action)) events.push(event);
@@ -212,14 +214,14 @@ test("a planned batch is approved on one card and only its own steps skip asking
     ["approval", "activity", "app_tool:navigate", "activity", "app_tool:evaluate", "approval"],
   );
   const card = events[0].presentation;
-  assert.equal(card.title, "작업 계획 승인");
+  assert.equal(card.title, "Approve the task plan");
   assert.equal(card.description, "Check the cart and report");
   assert.deepEqual(
     card.steps.map((s) => Boolean(s.caution)),
     [false, false, true, true],
   );
-  assert.match(events[1].text, /계획대로 실행/);
-  assert.match(events[3].text, /계획대로 실행/);
+  assert.match(events[1].text, /^Ran as planned · /);
+  assert.match(events[3].text, /^Ran as planned · /);
   assert.equal(results[0].success, true);
   assert.deepEqual(
     results.slice(1).map((r) => r.decision ?? r.success),

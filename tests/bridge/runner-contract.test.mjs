@@ -331,19 +331,18 @@ const NOT_START = [
   "light",
 ];
 
-for (const type of NOT_START)
-  test(`a first message of type ${type} is ignored and the next start message runs normally`, async (t) => {
-    const run = launch("gemini", { before: [type] });
-    t.after(run.kill);
-    const done = await run.wait((event) => event.type === "done", "done");
-    assert.equal(done.status, "completed", JSON.stringify(run.events));
-    assert.ok(run.events.some((event) => event.type === "message" && event.text === "fake reply"));
-    assert.deepEqual(
-      run.events.filter((event) => NOT_START.includes(event.type)),
-      [],
-    );
-    assert.equal(run.events.filter((event) => event.type === "done").length, 1);
-  });
+test("messages of other types sent before the start are ignored and the start message runs normally", async (t) => {
+  const run = launch("gemini", { before: NOT_START });
+  t.after(run.kill);
+  const done = await run.wait((event) => event.type === "done", "done");
+  assert.equal(done.status, "completed", JSON.stringify(run.events));
+  assert.ok(run.events.some((event) => event.type === "message" && event.text === "fake reply"));
+  assert.deepEqual(
+    run.events.filter((event) => NOT_START.includes(event.type)),
+    [],
+  );
+  assert.equal(run.events.filter((event) => event.type === "done").length, 1);
+});
 
 test("gemini: a message sent during the run continues the same conversation as one run", async (t) => {
   const run = launch("gemini", { hold: true });

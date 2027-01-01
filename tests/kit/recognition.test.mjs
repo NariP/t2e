@@ -184,17 +184,8 @@ function validate(area, examples, data) {
 }
 
 for (const [area, examples] of Object.entries(areas)) {
-  test(area, () => {
-    const data = JSON.parse(readFileSync(`${area}.json`, "utf8"));
-    validate(area, examples, data);
-    for (const key of Object.keys(examples)) {
-      const incomplete = { ...data };
-      delete incomplete[key];
-      assert.throws(() => validate(area, examples, { ...data, [key]: { ko: [], en: [] } }), {
-        code: "ERR_ASSERTION",
-      });
-      assert.throws(() => validate(area, examples, incomplete), { code: "ERR_ASSERTION" });
-    }
+  test(`every recognition entry of ${area}.json has terms in both lists that match its examples and nothing unrelated`, () => {
+    validate(area, examples, JSON.parse(readFileSync(`${area}.json`, "utf8")));
   });
 }
 

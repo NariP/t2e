@@ -23,7 +23,7 @@ import {
   offer,
   toolHelp,
 } from "../../integrations/agent-bridge/app-tools.ts";
-import { contextPrompt } from "../../integrations/agent-bridge/context.ts";
+import { providerBehavioralHint } from "../../integrations/agent-bridge/context.ts";
 import { OutputGuard } from "../../integrations/agent-bridge/output-guard.ts";
 import { isolatedEnv } from "../support/isolated-env.mjs";
 import { killGroup } from "../support/processes.mjs";
@@ -142,11 +142,20 @@ test("a bot task gets only the external MCP servers its bot explicitly allows", 
   assert.doesNotMatch(some.mcp, /private-mcp|missing/);
 });
 
-test("the fixed prefix stays under 6,000 characters with every built-in and browser tool offered", () => {
+test("the fixed prefix with the runner's behavioral hint stays under 6,000 characters with every built-in and browser tool offered", () => {
   for (const extra of [[], ["playwright_browser"]]) {
     offer([...names, ...extra], declared);
-    for (const config of [{}, { botTask: true, provider: "claude" }, { botChat: true }]) {
-      const fixed = [description(), ...Object.values(dedicatedDescriptions()), fixedRules(config)];
+    for (const config of [
+      {},
+      { botChat: true },
+      ...["claude", "codex", "gemini"].map((provider) => ({ botTask: true, provider })),
+    ]) {
+      const fixed = [
+        description(),
+        ...Object.values(dedicatedDescriptions()),
+        fixedRules(config),
+        providerBehavioralHint(config),
+      ];
       const size = fixed.join("\n").length;
       assert.ok(size <= 6000, `${JSON.stringify(config)} ${extra} is ${size}`);
     }
@@ -281,15 +290,6 @@ test("no help answer is long enough to be cut", () => {
     const help = toolHelp(name);
     assert.equal(guard.limit(help), help, name);
   }
-});
-
-test("a context update follows the user's request at the very end of the message", () => {
-  const text = contextPrompt({ prompt: "Fix the check", contextUpdate: "## Scripts\n- build" });
-  assert.ok(text.startsWith("Fix the check"));
-  assert.ok(text.endsWith("## Scripts\n- build"));
-  assert.match(text, /not a new request/);
-  assert.equal(contextPrompt({ prompt: "Fix the check" }), "Fix the check");
-  assert.equal(contextPrompt({ prompt: "/compact", contextUpdate: "x" }), "/compact");
 });
 
 test("a large app tool result is cut to its ends with a file holding the whole text", (t) => {

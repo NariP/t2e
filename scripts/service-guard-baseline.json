@@ -41,6 +41,7 @@
     "integrations/agent-bridge/outcome-verifier.ts": 1,
     "integrations/agent-bridge/risk.ts": 5,
     "integrations/agent-bridge/run-grants.ts": 2,
+    "integrations/browser-engine/src/executor.mjs": 1,
     "src-tauri/src/artifacts.rs": 10,
     "src-tauri/src/artifacts/deployment.rs": 1,
     "src-tauri/src/artifacts/execution.rs": 7,

@@ -10,6 +10,7 @@ import {
   ensureCargoConfig,
   sharedTargetDir,
 } from "../../scripts/cargo-target.mjs";
+import { git } from "../support/git.mjs";
 
 const toolchain = resolve("scripts/toolchain.mjs");
 
@@ -18,12 +19,11 @@ async function checkouts(t) {
   t.after(() => rm(base, { recursive: true, force: true }));
   const main = join(base, "main");
   const worktree = join(base, "trees", "task");
-  const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
   await mkdir(main);
   git(main, "init", "-q", "-b", "main");
   await writeFile(join(main, "README"), "synthetic\n");
   git(main, "add", "README");
-  git(main, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init");
+  git(main, "commit", "-qm", "init");
   git(main, "worktree", "add", "-q", "-b", "task", worktree);
   return { base, main, worktree, shared: join(main, ".out", "cargo-target") };
 }
