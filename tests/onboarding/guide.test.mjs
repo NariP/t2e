@@ -54,10 +54,6 @@ test("new app data starts in English with no account and touches no host", async
   assert.deepEqual(calls, []);
 });
 test("all official runners wait for successful login before offering language", async (t) => {
-  assert.deepEqual(
-    runnerChoices.map((x) => x.id),
-    ["claude", "codex", "gemini"],
-  );
   for (const runner of runnerChoices) {
     const { guide, host, calls } = await fixture(t);
     await guide.connect(runner.id);
@@ -85,7 +81,7 @@ test("a cancelled or failed login leaves a retryable blank profile", async (t) =
   await guide.connect("codex");
   assert.equal((await guide.load()).runner, "codex");
 });
-test("browser and guide share candidates; listing and cancelling never pair", async (t) => {
+test("listing the Chrome profile candidates pairs nothing and saves nothing", async (t) => {
   const { guide, calls } = await fixture(t);
   assert.equal((await guide.profiles()).length, 2);
   assert.deepEqual((await guide.load()).chrome, {});

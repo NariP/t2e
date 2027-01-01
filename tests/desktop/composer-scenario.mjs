@@ -25,7 +25,6 @@ export async function composerScenario(view, box, submissions, shortcut = false)
   assert.deepEqual(await submissions(), []);
   assert.equal(enter(keys), false);
   await waitFor(async () => (await submissions()).length, "the composer submission", {
-    timeout: 15000,
     doc: view.doc,
   });
   assert.deepEqual(await submissions(), [text]);

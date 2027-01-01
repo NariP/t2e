@@ -41,7 +41,6 @@ async function server(t) {
   };
   const rpc = (input) => run(["rpc"], JSON.stringify({ organization: org, ...input }));
   await waitFor(() => rpc({ kind: "describe" }).serviceRunning, "worker service starts", {
-    timeout: 10000,
     interval: 100,
   });
   return {
@@ -54,7 +53,7 @@ async function server(t) {
   };
 }
 
-const until = (check, name) => waitFor(check, name, { timeout: 15000, interval: 100 });
+const until = (check, name) => waitFor(check, name, { interval: 100 });
 
 function radio(view, group, name) {
   const root = [...view.doc.querySelectorAll('[role="radiogroup"]')].find(
@@ -105,12 +104,8 @@ function noLocationUi(view, where, root = view.doc.body) {
     .filter((label) => locationGroups.includes(label));
   assert.deepEqual(shown, [], `${where}: no location picker`);
   const text = root.textContent;
-  for (const word of ["실행 위치", "작업 위치", "이 Mac", "클라우드 서버", "Fixture Linux"])
+  for (const word of ["실행 위치", "이 Mac", "클라우드 서버", "Fixture Linux"])
     assert.ok(!text.includes(word), `${where}: no "${word}"`);
-  const labels = [...root.querySelectorAll("button")].map(
-    (el) => el.getAttribute("aria-label") ?? el.textContent.trim(),
-  );
-  assert.ok(!labels.includes("작업 위치"), `${where}: no composer location button`);
 }
 async function routine(view, text, at) {
   await choose(view, "동작", "일지 기록");

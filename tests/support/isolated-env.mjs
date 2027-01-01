@@ -4,9 +4,9 @@ import { delimiter, dirname } from "node:path";
 import { childNetworkEnv } from "../fixtures/network-guard.mjs";
 import { gitEnv } from "./git.mjs";
 
-export const TEST_TIME_ZONE = "Asia/Seoul";
+const TEST_TIME_ZONE = "Asia/Seoul";
 
-export const cleanPath = [dirname(process.execPath), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(
+const cleanPath = [dirname(process.execPath), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(
   delimiter,
 );
 

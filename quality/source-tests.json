@@ -503,7 +503,7 @@
   {
     "suite": "node",
     "file": "tests/organization-preferences.test.mjs",
-    "name": "the tier table lists all five bot grades and the polish row and stores model and effort per runner",
+    "name": "the tier table stores model and effort per runner for one grade and leaves the other grades alone",
     "ids": [
       "F03-10"
     ]
@@ -514,14 +514,6 @@
     "name": "AC-02 stable organization identity, automatic color, rename and recolor",
     "ids": [
       "AC-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/organizations.test.mjs",
-    "name": "AC-03 all maps to Personal only when creating projects or bots",
-    "ids": [
-      "AC-03"
     ]
   },
   {
@@ -1250,7 +1242,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/onboarding-guide.test.mjs",
-    "name": "deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired",
+    "name": "deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and nothing pairs before a profile is chosen",
     "ids": [
       "AC-35",
       "N-01"
@@ -1277,7 +1269,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/first-run.test.mjs",
-    "name": "first run offers no migration UI or commands and retains only user settings after reopening",
+    "name": "first run walks the connection guide on an empty profile and keeps only the chosen settings after reopening",
     "ids": [
       "AC-31",
       "N-01"
@@ -2360,7 +2352,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/connector-cards.test.mjs",
-    "name": "AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, Register saves one connector in the reviewed scope and a new conversation reads through it",
+    "name": "AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, Register saves one connector in the reviewed scope, a new conversation reads through it, and an unknown draft id says it cannot be found",
     "ids": [
       "F08-07",
       "AC-28",
@@ -2384,14 +2376,6 @@
     "ids": [
       "F08-07",
       "F08-16"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/connector-cards.test.mjs",
-    "name": "an unknown connector draft id says it cannot be found and a block with extra fields stays plain code",
-    "ids": [
-      "F08-07"
     ]
   },
   {
@@ -2487,7 +2471,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/creative-conversation-media.test.mjs",
-    "name": "pictures, a video and audio in a conversation answer open full-window in screen order, zoom up to 8x and back to fit, move left and right, and Keep in panel shows the item in the work panel",
+    "name": "pictures, a video and audio in a conversation answer open full-window in screen order, zoom up to 8x and back to fit, move left and right, and offer no Keep in panel there",
     "ids": [
       "F09-05",
       "F15-08",
@@ -2540,7 +2524,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/hide-mode.test.mjs",
-    "name": "hiding chosen organizations from Settings > General removes their projects and conversations everywhere without a visible indicator, work keeps landing while hidden, and Cmd+Shift+H brings them back",
+    "name": "hiding chosen organizations from Settings > General removes their projects, conversations and unsent drafts everywhere without a visible indicator, work keeps landing while hidden, and Cmd+Shift+H brings them back with the open project and its draft",
     "ids": [
       "F15-07"
     ]
@@ -2768,7 +2752,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/workbench-panels.test.mjs",
-    "name": "open_panel opens built-in panels like vault-add and installed addon panels in the workbench",
+    "name": "open_panel opens the built-in key, import, transfer and Figma panels and an installed add-on panel as workbench tabs",
     "ids": [
       "F15-06"
     ]
@@ -2807,26 +2791,10 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/hide-mode.test.mjs",
-    "name": "toggling hide mode on and off preserves hidden organization tabs and unsent drafts",
-    "ids": [
-      "F15-07"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/desktop/inbox.test.mjs",
     "name": "Gmail notice cards show distinct relation labels for important and normal mail",
     "ids": [
       "F05-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/workbench-panels.test.mjs",
-    "name": "open_panel tool events open vault-import, vault-transfer and figma-login panels in the workbench",
-    "ids": [
-      "F15-06"
     ]
   },
   {
@@ -2873,7 +2841,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/dev-deployments.test.mjs",
-    "name": "F13-08 Vercel release lists deployments from a local loopback API and promotes only after explicit confirmation",
+    "name": "F13-08 Vercel reads its inventory and deployments from a local loopback API without reaching the internet and promotes only after explicit confirmation",
     "ids": [
       "F13-08"
     ]
@@ -2923,7 +2891,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/addon-draft-cards.test.mjs",
-    "name": "AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, Save makes one original, Export writes the package and a later change shows what differs before it is saved",
+    "name": "AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, Save makes one original, Export writes the package, a later change shows what differs before it is saved, and an unknown draft id says it cannot be found",
     "ids": [
       "AC-23",
       "AC-26"
@@ -2940,17 +2908,9 @@
   {
     "suite": "node",
     "file": "tests/desktop/addon-draft-cards.test.mjs",
-    "name": "AC-48 a personal workflow is shared with a company project only after Share on the confirmation card, that project then edits the same original, and a project outside the shared scope is refused",
+    "name": "AC-48 a company project that a personal workflow was shared with edits the same original, and a project outside the shared scope is refused",
     "ids": [
       "AC-48"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/addon-draft-cards.test.mjs",
-    "name": "an unknown draft id says it cannot be found and a block with extra fields stays plain code",
-    "ids": [
-      "AC-23"
     ]
   },
   {
@@ -2965,7 +2925,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/browser-autofill.test.mjs",
-    "name": "F07-03 the saved-login dialog lists only accounts saved for exactly this site and organization, fills the chosen one once and leaves signing in to the user (page and vault stood in at the browser_login boundary)",
+    "name": "F07-03 the saved-login dialog lists the accounts the host returns for the open tab, fills the chosen one once and leaves signing in to the user (page and vault stood in at the browser_login boundary)",
     "ids": [
       "F07-03"
     ]
@@ -3013,7 +2973,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/provider-check.test.mjs",
-    "name": "stored local generation connections stay visible without a submission form or server check",
+    "name": "a stored local generation connection is listed among the connectors after reopening",
     "ids": [
       "F08-15"
     ]
@@ -3029,7 +2989,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/conversation-details.test.mjs",
-    "name": "a second reaction on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run",
+    "name": "switching to a negative rating on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run",
     "ids": [
       "F01-19"
     ]

@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { waitScale } from "../desktop/wait-scale.mjs";
 
 test("opening the simulator and reading sessions never requires the agent handoff socket", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "t2e-sim-host-"));
@@ -19,7 +20,7 @@ test("opening the simulator and reading sessions never requires the agent handof
     env: { TMPDIR: blocked, TMP: blocked, TEMP: blocked, HOME: directory, PATH: "/usr/bin:/bin" },
     input: `${commands.map((command, index) => JSON.stringify({ ...command, callId: String(index) })).join("\n")}\n`,
     encoding: "utf8",
-    timeout: 8000,
+    timeout: 30000 * waitScale,
   });
   assert.equal(run.status, 0, run.stderr);
   const [before, denied, after] = run.stdout

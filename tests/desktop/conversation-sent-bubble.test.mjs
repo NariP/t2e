@@ -44,7 +44,7 @@ test("a sent message appears once: its placeholder leaves when the conversation 
       () => mine(text).filter((el) => !el.hasAttribute("data-submitted-message")).length === count,
       `${text} stored ${count} time(s)`,
     );
-    await until(() => placeholders().length === 0, `${text} placeholder cleared`, 5000);
+    await until(() => placeholders().length === 0, `${text} placeholder cleared`);
     await settledRender(view);
     assert.equal(mine(text).length, count, `${text} shows ${count} time(s)`);
   };
@@ -81,7 +81,7 @@ test("a sent message appears once: its placeholder leaves when the conversation 
     () => ui.all(".followup-message .followup-text").some((el) => el.textContent === "Queued note"),
     "queued note waits",
   );
-  await until(() => placeholders().length === 0, "queued placeholder cleared", 5000);
+  await until(() => placeholders().length === 0, "queued placeholder cleared");
   assert.equal(mine("Queued note").length, 0, "a waiting message is shown only in the queue");
   await release(app);
   await until(async () => (await runs(app)).some((row) => row.text === "Queued note"), "sent");

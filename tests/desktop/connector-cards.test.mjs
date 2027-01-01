@@ -69,7 +69,7 @@ async function openProject(app) {
   return { view, ui };
 }
 
-test("AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, Register saves one connector in the reviewed scope and a new conversation reads through it", async (t) => {
+test("AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, Register saves one connector in the reviewed scope, a new conversation reads through it, and an unknown draft id says it cannot be found", async (t) => {
   const api = await standIn(t);
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
@@ -84,6 +84,12 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
     actions: [{ id: "list", title: "상품 목록", operation: "read", path: "/products" }],
   };
   await plan(app, { "이 API 연결해줘": [{ action: "connector_draft", args: { manifest } }] });
+  await writeFile(
+    join(app.root, "fixture-replies.json"),
+    JSON.stringify({
+      "Show the missing draft": '```t2e-connector-draft\n{"id":"missing-draft"}\n```',
+    }),
+  );
   const { view, ui } = await openProject(app);
 
   await ui.send("이 API 연결해줘");
@@ -122,6 +128,15 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
   assert.equal(saved[0].origin, null);
   assert.deepEqual(await connectors(app, { organization: "company" }), []);
   assert.deepEqual(await sends(app), [], "registering sends nothing");
+  assert.deepEqual(problems(app), []);
+
+  await ui.send("Show the missing draft");
+  const missing = await card(view, 2, '[role="alert"]');
+  assert.equal(
+    missing.querySelector('[role="alert"]').textContent,
+    "커넥터 미리보기를 불러오지 못했어요. 커넥터 초안을 찾을 수 없어요. 커넥터를 다시 요청해 주세요.",
+  );
+  assert.ok(!button(missing, "등록"));
 
   await plan(app, {
     "상품 목록 보여 줘": [
@@ -152,7 +167,11 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
   for (const shown of again) assert.ok(!button(shown, "등록"));
   assert.equal(decisions(app, "register").length, 0, "reopening decides nothing");
   assert.equal(api.seen.connections, 0, "nothing reached the stand-in address by another route");
-  assert.deepEqual(problems(app), []);
+  assert.deepEqual(
+    [...new Set(problems(app).map(([command]) => command))],
+    ["connector_draft_review"],
+    "only the unknown draft failed to load",
+  );
 });
 
 test("AC-51 a connector's four actions show their classification, a bot's send is held by its approval and goes once only when allowed, and an ask-mode project conversation sends only after its own approval", async (t) => {
@@ -342,32 +361,6 @@ test("a generation engine's card says where it sends, what it sends and whether 
   assert.equal(engine.paid, false);
   assert.deepEqual(await sends(app), []);
   assert.deepEqual(problems(app), []);
-});
-
-test("an unknown connector draft id says it cannot be found and a block with extra fields stays plain code", async (t) => {
-  const app = await conversationApp(t);
-  await projectWith(app);
-  await writeFile(
-    join(app.root, "fixture-replies.json"),
-    JSON.stringify({
-      "없는 초안 보여 줘": '```t2e-connector-draft\n{"id":"missing-draft"}\n```',
-      "이상한 초안 보여 줘": '```t2e-connector-draft\n{"id":"missing-draft","name":"x"}\n```',
-    }),
-  );
-  const { view, ui } = await openProject(app);
-  await ui.send("없는 초안 보여 줘");
-  const missing = await card(view, 0, '[role="alert"]');
-  assert.equal(
-    missing.querySelector('[role="alert"]').textContent,
-    "커넥터 미리보기를 불러오지 못했어요. 커넥터 초안을 찾을 수 없어요. 커넥터를 다시 요청해 주세요.",
-  );
-  assert.ok(!button(missing, "등록"));
-  await ui.send("이상한 초안 보여 줘");
-  await until(
-    () => [...view.doc.querySelectorAll("pre")].find((el) => el.textContent.includes('"name":"x"')),
-    "plain code block",
-  );
-  assert.equal(cards(view).length, 1);
 });
 
 test("AC-43 the connector list shows where each connector came from: made here, Git with its address or a folder with its path", async (t) => {

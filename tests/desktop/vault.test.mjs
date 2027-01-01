@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cp, readFile, writeFile } from "node:fs/promises";
+import { cp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { ui as h, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
-import { conversationApp, dom, projectWith, until } from "./conversation-helpers.mjs";
+import { conversationApp, dom, projectWith } from "./conversation-helpers.mjs";
 import { makeWorkspaceHost } from "./fixture-host.mjs";
 
 const orgs = [
@@ -430,5 +430,4 @@ test("F08-02 vault transfer previews only transferable key and password accounts
     [saved[0].id, saved[0].owner, saved[0].kind, saved[0].label],
     [applied.args.ids[0], "company-a", "password", "Legacy Login"],
   );
-  await until(() => true, "settled");
 });

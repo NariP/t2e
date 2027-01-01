@@ -41,7 +41,6 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
       ["Image pass", ["s1"]],
     ],
   );
-  assert.ok(!s.doc().querySelector(".plan-card"));
   const plan = () =>
     [...s.doc().querySelectorAll(".bot-board .bot-tasklist-section")].find((el) =>
       el.textContent.includes("Site refresh"),
@@ -155,8 +154,7 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
     null,
   );
   assert.equal((await replies()).filter((m) => m.text === "Copy summary").length, 1);
-  const again = await s.openBot("Builder");
-  assert.ok(again);
+  await s.openBot("Builder");
   await until(
     () =>
       board()?.textContent.includes("Extra one") && !board().textContent.includes("Copy pass work"),

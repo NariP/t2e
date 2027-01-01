@@ -296,6 +296,7 @@ test("the AI · Profiles settings tab supports add, in-app login with code, rena
   ];
   let failActivateBusy = false;
   const submittedCodes = [];
+  const renames = [];
 
   const view = mountDesktop(
     code,
@@ -336,6 +337,7 @@ test("the AI · Profiles settings tab supports add, in-app login with code, rena
           return { ...profiles.find((p) => p.id === args.profileId) };
         }
         if (command === "runner_profile_update") {
+          renames.push({ ...args });
           const target = profiles.find((p) => p.id === args.profileId);
           target.label = args.label;
           target.orgId = args.orgId;
@@ -457,6 +459,22 @@ test("the AI · Profiles settings tab supports add, in-app login with code, rena
       "connected account hint shown after login",
     );
 
+    const rowButton = (name) =>
+      [...extraRow.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
+    rowButton("편집").click();
+    const labelInput = await view.find(
+      () => extraRow.querySelector('input[aria-label="프로필 이름"]'),
+      "profile name editor",
+    );
+    h.type(labelInput, "Reviewer");
+    rowButton("저장").click();
+    await view.find(
+      () => extraRow.querySelector(".runner-profile-info strong")?.textContent === "Reviewer",
+      "renamed profile shown",
+    );
+    assert.deepEqual(renames, [{ profileId: "prof_claude_extra", label: "Reviewer", orgId: null }]);
+    assert.ok(extraRow.textContent.includes("extra@example.test"), "the rename keeps the sign-in");
+
     const logoutBtn = [...extraRow.querySelectorAll("button")].find(
       (b) => b.textContent.trim() === "로그아웃",
     );
@@ -467,11 +485,11 @@ test("the AI · Profiles settings tab supports add, in-app login with code, rena
     );
 
     const deleteBtn = [...extraRow.querySelectorAll("button")].find(
-      (b) => b.getAttribute("aria-label") === "보조 삭제",
+      (b) => b.getAttribute("aria-label") === "Reviewer 삭제",
     );
     deleteBtn.click();
     await view.find(
-      () => !claudeSection.textContent.includes("보조"),
+      () => !claudeSection.textContent.includes("Reviewer"),
       "deleted profile removed from list",
     );
   } finally {

@@ -31,7 +31,7 @@ export async function botApp(t, extra = {}) {
 }
 
 const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
-export const until = (read, name, timeout) => waitFor(read, name, { timeout });
+export const until = (read, name) => waitFor(read, name);
 
 export function taskFinishedAt(app, id) {
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), {

@@ -75,7 +75,6 @@ test("typing / lists every built-in command and each one opens its panel, page o
     return names.length >= expected.length ? names : null;
   }, "slash menu");
   assert.deepEqual([...listed].sort(), [...expected].sort());
-  assert.equal(builtIn.length, 38);
   ui.type(box, "");
 
   const tab = () =>

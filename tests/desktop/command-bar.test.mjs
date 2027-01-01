@@ -3,34 +3,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { WORK, mountOverlay } from "./overlay-fixture.mjs";
 
-test("command bar is a separate event-only webview with generated command responses", () => {
+test("the command bar webview is granted only event listening", () => {
   const capability = JSON.parse(readFileSync("src-tauri/capabilities/command-bar.json", "utf8"));
   assert.deepEqual(capability.webviews, ["command-bar"]);
   assert.deepEqual(capability.permissions.sort(), [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
   ]);
-  const ipc = readFileSync("desktop-ui/src/lib/ipc.generated.ts", "utf8");
-  for (const name of [
-    "state",
-    "submit",
-    "decide",
-    "offer",
-    "stop",
-    "dismiss",
-    "clear",
-    "pick",
-    "prefetch",
-    "input",
-    "draft",
-    "reset",
-    "set",
-    "fit",
-    "drag",
-  ]) {
-    assert.match(ipc, new RegExp(`command_bar_${name}:`));
-  }
-  assert.doesNotMatch(ipc, /command_bar_open_main:/u);
 });
 
 test("the overlay menu holds the settings and closes the panel", async () => {

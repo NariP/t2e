@@ -121,22 +121,35 @@ test("Next in the enlarged view follows the on-screen order and Keep in panel cl
   assert.equal(h.tabs().at(-1), "생성 현황");
 });
 
-test("old studio links open the results panel on home without an installed package", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations }, path: "/#studio" });
-  const { view } = app;
-  await view.find(
-    () => view.doc.querySelector("main.page-home") && view.doc.querySelector(".generation-panel"),
-    "legacy link",
-  );
-  assert.equal(view.doc.defaultView.location.hash, "#today");
-  await view.find(
-    () => asked(app, "creative_index") && asked(app, "creative_action"),
-    "results and progress read by the panel",
-  );
-  await answeredSoFar(app);
-  assert.ok(view.doc.querySelector(".generation-panel"));
-  assert.ok(!view.doc.body.textContent.includes("크리에이티브"));
-  assert.ok(!view.doc.querySelector(".generation-panel textarea"));
+test("an old studio link opens the generation panel on Today without an installed package, at launch and from another page", async (t) => {
+  const arrivals = {
+    "at launch": () =>
+      openApp(t, { language: "ko", sections: { organizations }, path: "/#studio" }),
+    "from another page": async () => {
+      const app = await openApp(t, { language: "ko", sections: { organizations } });
+      const { view } = app;
+      view.doc.defaultView.location.hash = "skills";
+      await view.find(() => view.doc.querySelector("main.page-skills"), "skills page");
+      view.doc.defaultView.location.hash = "studio";
+      return app;
+    },
+  };
+  for (const [arrival, open] of Object.entries(arrivals)) {
+    const app = await open();
+    const { view } = app;
+    await view.find(
+      () => view.doc.querySelector("main.page-home") && view.doc.querySelector(".generation-panel"),
+      `legacy link ${arrival}`,
+    );
+    assert.equal(view.doc.defaultView.location.hash, "#today", arrival);
+    assert.ok(ui(view).tabs().includes("생성 현황"), arrival);
+    await view.find(
+      () => asked(app, "creative_index") && asked(app, "creative_action"),
+      `results and progress read by the panel ${arrival}`,
+    );
+    await answeredSoFar(app);
+    assert.ok(view.doc.querySelector(".generation-panel"), arrival);
+  }
 });
 
 test("the active bot can ask for progress and sees only its own jobs first", async (t) => {

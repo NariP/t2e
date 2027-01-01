@@ -56,7 +56,7 @@ async function choose(view, h, label, option) {
   );
 }
 
-const poll = (read, name) => waitFor(read, name, { timeout: 5000, interval: 15 });
+const poll = (read, name) => waitFor(read, name, { interval: 15 });
 
 async function openJournal(view, h) {
   h.key(await view.button("더 보기"), "Enter");

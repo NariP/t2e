@@ -72,7 +72,7 @@ export function host(binary, root, env = {}) {
 }
 let copies;
 const copied = new Map();
-export function privateCopy(binary, folder) {
+function privateCopy(binary, folder) {
   const key = `${folder ?? ""}\0${binary}`;
   if (copied.has(key)) return copied.get(key);
   if (!folder && !copies) {

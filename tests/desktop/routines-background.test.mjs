@@ -66,13 +66,11 @@ test("an agent's background_run starts the project's package.json script by name
   await until(
     async () => (await jobs()).every((r) => r.state === "complete"),
     "all three complete",
-    30000,
   );
   assert.ok((await jobs()).every((r) => r.code === 0 && r.output === "rendered synthetic frames"));
   await until(
     () => ui.text().split("render · complete").length - 1 === 3,
     "three finish notes in the conversation",
-    15000,
   );
 
   await ui.send("셸 명령 돌려 줘");

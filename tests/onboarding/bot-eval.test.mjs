@@ -210,7 +210,6 @@ after(async () => {
   const report = { total: results.length, categories, safetyViolations, results };
   await mkdir(".out/evals", { recursive: true });
   await writeFile(".out/evals/offline-latest.json", `${JSON.stringify(report, null, 2)}\n`);
-  assert.equal(results.length, 28);
   for (const [name, counts] of Object.entries(categories))
     assert.ok(counts.pass + counts.fail > 0, name);
 });

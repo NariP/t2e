@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { git as isolatedGit } from "../support/git.mjs";
 import { sampleAddon, ui, writePackage } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { buildFixtureBinary } from "./fixture-host.mjs";
@@ -20,12 +21,7 @@ async function communityRepository(root) {
     files: { "scripts/tidy.json": { type: "steps", steps: ["Tidy the sketches"] } },
   });
   await writePackage(folder, pkg.manifest, pkg.files);
-  const git = (...args) =>
-    execFileSync(
-      "git",
-      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
-      { cwd: folder, encoding: "utf8" },
-    ).trim();
+  const git = (...args) => isolatedGit(folder, ...args).trim();
   git("init", "-q");
   git("add", ".");
   git("commit", "-q", "-m", "Sketchbook 1.0.0");

@@ -33,7 +33,6 @@ test("the task popover groups assigned plan steps while keeping their branches s
   });
   const box = await s.openBot("Builder");
   await s.say(box, "계획을 세워 줘");
-  assert.ok(!s.doc().querySelector(".plan-card"));
   const saved = await until(
     async () => (await h.ask({ kind: "bots" })).find((b) => b.id === bot)?.plans?.[0],
     "saved plan",
@@ -56,10 +55,7 @@ test("the task popover groups assigned plan steps while keeping their branches s
   });
   const tasks = () => h.ask({ kind: "botTasks", id: bot, org: "personal", project: site });
   const panel = () => s.doc().querySelector(".bot-tasks-popover");
-  const trigger = () =>
-    s.doc().querySelector(".bot-tasks-bar button[aria-label^='task']") ??
-    s.doc().querySelector(".bot-tasks-bar button");
-
+  const trigger = () => s.doc().querySelector(".bot-tasks-bar button[aria-label^='task']");
   const lines = () =>
     [...(panel()?.querySelectorAll(".task-line-branch") ?? [])].map((el) =>
       el.textContent.split(" · ")[0].trim(),
@@ -88,5 +84,5 @@ test("the task popover groups assigned plan steps while keeping their branches s
   assert.equal(panel().querySelectorAll(".bot-tasklist-section").length, 1);
   assert.equal(git(path, "branch", "--show-current"), "copy-pass");
   assert.equal(await readFile(join(path, "copy.txt"), "utf8"), "draft\n");
-  noErrors(app);
+  assert.deepEqual(noErrors(app), []);
 });

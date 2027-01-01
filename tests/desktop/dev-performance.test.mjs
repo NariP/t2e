@@ -34,14 +34,10 @@ function probeClock() {
   return { ...clock, attach, freeze };
 }
 const recorded = (app, clock, isComplete) =>
-  until(
-    async () => {
-      await clock.advance(10000);
-      return saved(app, "jank-probe").find(isComplete);
-    },
-    "stall record",
-    15000,
-  );
+  until(async () => {
+    await clock.advance(10000);
+    return saved(app, "jank-probe").find(isComplete);
+  }, "stall record");
 
 test("turning on the stall meter in settings records a frozen screen and typing delay to the profile, keeps the choice after a restart and stops recording when turned off", async (t) => {
   const clock = probeClock();

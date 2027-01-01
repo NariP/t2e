@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { act, folder, organizations } from "./conversation-helpers.mjs";
 
 export const ACCOUNT = "6f1c2a7e-0b3d-4e59-8a21-7c4d9e0f1a2b";
-export const OTHER = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+const OTHER = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 export const TOKEN = "synthetic-git-token";
 export const header = (token) =>
   `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;

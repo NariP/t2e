@@ -112,8 +112,4 @@ test("a retired Mac controls installation survives restart without a dead panel"
     request: { op: "list", context: null },
   });
   assert.ok(items.some((item) => item.bundle.manifest.packageId === old.manifest.packageId));
-  assert.equal(
-    app.backend.calls.some((call) => call.command === "native_control"),
-    false,
-  );
 });

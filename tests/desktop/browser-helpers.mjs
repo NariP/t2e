@@ -6,7 +6,7 @@ const orgs = [
   { id: "company-a", name: "Company A", color: "#5971a7" },
   { id: "company-b", name: "Company B", color: "#ad714c" },
 ];
-export const directory = (current) => ({
+const directory = (current) => ({
   current,
   organizations: orgs,
   accounts: [],

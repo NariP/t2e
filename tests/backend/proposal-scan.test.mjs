@@ -9,7 +9,7 @@ test("daily review reads actual saved requests, announces suggestions in briefin
   const host = await makeWorkspaceHost(t);
   const organization = "personal";
   const { id } = await host.invoke("workspace_mutate", {
-    request: { kind: "newThread", space: "today:personal", title: "Weekly review" },
+    request: { kind: "newThread", space: "today", title: "Weekly review" },
   });
   const year = 2026;
   const month = 11;

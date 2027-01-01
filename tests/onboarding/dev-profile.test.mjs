@@ -83,7 +83,7 @@ test("cloned development SQLite strips runner_profiles.account_hint without chan
   t.after(() => db.close());
   db.exec(
     "CREATE TABLE runner_profiles(id TEXT PRIMARY KEY, runner TEXT NOT NULL, label TEXT NOT NULL, account_hint TEXT NOT NULL DEFAULT '', org TEXT, is_active INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);" +
-      "INSERT INTO runner_profiles VALUES('prof_claude_work','claude','회사','real-user@work.example','company',1,100,100);",
+      "INSERT INTO runner_profiles VALUES('prof_claude_work','claude','Work','real-user@work.example','company',1,100,100);",
   );
   await withDevProfile(source, async (env) => {
     const copy = new DatabaseSync(join(env.T2E_PROFILE_ROOT, "workspace.sqlite3"));
@@ -91,7 +91,7 @@ test("cloned development SQLite strips runner_profiles.account_hint without chan
       const row = copy
         .prepare("SELECT label, account_hint FROM runner_profiles WHERE id=?")
         .get("prof_claude_work");
-      assert.equal(row.label, "회사");
+      assert.equal(row.label, "Work");
       assert.equal(row.account_hint, "");
     } finally {
       copy.close();

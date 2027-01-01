@@ -104,9 +104,6 @@ async function writeRunnerLogs(root) {
 function recordAppRun(root) {
   const db = new DatabaseSync(join(root, "workspace.sqlite3"), { timeout: 5000 });
   try {
-    db.exec(
-      "CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event))",
-    );
     db.prepare(
       "INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES(?,?,?,?,?,?,?,?)",
     ).run(
@@ -288,7 +285,6 @@ test("a service balance can be recorded by hand, then linked to a read connector
   const page = await usagePage(app);
   await view.find(() => page.textContent.includes("API 서비스 사용량"), "unified usage card title");
   await view.find(() => page.textContent.includes("기록된 잔액이 없어요."), "empty balances");
-  assert.ok(!page.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'));
   assert.ok(!page.querySelector(".provider-balances form"));
   await view.click("직접 추가하기");
   type(view, "서비스", "Sample Cloud");

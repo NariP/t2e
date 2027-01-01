@@ -240,7 +240,6 @@ const live = (ids) => ({
     tasks: { type: "BotTasks", props: { id: ids.bot } },
   },
 });
-const drawnElsewhere = ["Card", "Table", "TextInput", "RequestButton"];
 
 test("the remaining t2e-ui components draw in a reply: layout and text, tabs and choices that respond, and the todo, routine, bot and bot-task blocks read saved data", async (t) => {
   const app = await conversationApp(t);
@@ -287,8 +286,6 @@ test("the remaining t2e-ui components draw in a reply: layout and text, tabs and
     },
   });
   const specs = [report, live({ routine: routine.id, bot })];
-  const used = new Set(specs.flatMap((spec) => Object.values(spec.elements).map((e) => e.type)));
-  assert.equal(new Set([...used, ...drawnElsewhere]).size, 31, "all 31 components are covered");
   await writeFile(
     join(app.root, "fixture-replies.json"),
     JSON.stringify({

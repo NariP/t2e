@@ -153,7 +153,6 @@ test("clicking the pet bubble opens the waiting conversation, hidden organizatio
   await until(
     () => bubble()?.textContent === "확인이 필요해요Fixture approval request",
     "only the visible organization's conversation",
-    8000,
   );
   assert.ok(!pet.view.doc.body.textContent.includes("2건"));
 

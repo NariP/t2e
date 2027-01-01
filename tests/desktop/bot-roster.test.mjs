@@ -124,9 +124,10 @@ test("bot proposals called from Today show creation cards that create or hide th
   moving.releasePointerCapture ??= () => {};
   moving.hasPointerCapture ??= () => true;
   fire("pointerdown", 100);
-  await until(() => true, "pointer down");
-  fire("pointermove", 60);
-  await until(() => moving.hasAttribute("data-dragging"), "row picked up");
+  await until(() => {
+    fire("pointermove", 60);
+    return moving.hasAttribute("data-dragging");
+  }, "row picked up");
   fire("pointermove", 40);
   await until(() => moving.style.transform.includes("-60px"), "row follows the pointer");
   fire("pointerup", 40);

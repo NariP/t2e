@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { cp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { git as isolatedGit } from "../support/git.mjs";
 import { ui as panels } from "./addon-helpers.mjs";
 import {
   conversationApp,
@@ -104,12 +104,7 @@ async function pickFolder(app, view, folder) {
 
 function standIn(app) {
   const folder = join(app.root, "fixture-private-repository");
-  const git = (...args) =>
-    execFileSync(
-      "git",
-      ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
-      { cwd: folder, encoding: "utf8" },
-    ).trim();
+  const git = (...args) => isolatedGit(folder, ...args).trim();
   return {
     folder,
     async publish(message, change) {

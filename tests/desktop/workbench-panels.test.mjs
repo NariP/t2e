@@ -7,7 +7,6 @@ import {
   act,
   conversationApp,
   dom,
-  organizations,
   problems,
   projectWith,
   until,
@@ -97,81 +96,58 @@ test("panels open as tabs beside each conversation, each conversation keeps its 
   await until(() => account() === "Company", "company account again");
 });
 
-test("open_panel opens built-in panels like vault-add and installed addon panels in the workbench", async (t) => {
+test("open_panel opens the built-in key, import, transfer and Figma panels and an installed add-on panel as workbench tabs", async (t) => {
   const app = await conversationApp(t);
   const installed = await installDirect(app, sampleAddon());
   await projectWith(app);
+  const opened = [
+    { ask: "Open key entry", panel: "vault-add", tab: "키 등록" },
+    { ask: "Open the board add-on", panel: `addon:${installed.id}:board`, tab: "Sample board" },
+    {
+      ask: "Open the import panel",
+      panel: "vault-import",
+      tab: "키·비밀번호 가져오기",
+      texts: [".env 가져오기…", "비밀번호 CSV 가져오기…"],
+    },
+    {
+      ask: "Open the vault transfer",
+      panel: "vault-transfer",
+      tab: "금고 이전",
+      texts: ["다른 티투이 프로필에서 계정 이전…"],
+    },
+    {
+      ask: "Open the Figma sign-in",
+      panel: "figma-login",
+      tab: "Figma 로그인",
+      texts: ["연결 상태 확인"],
+      selector: ".figma-connection",
+    },
+  ];
   await writeFile(
     join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "키 등록 열어줘": [{ action: "open_panel", args: { panel: "vault-add" } }],
-      "보드 애드온 열어줘": [
-        { action: "open_panel", args: { panel: `addon:${installed.id}:board` } },
-      ],
-    }),
+    JSON.stringify(
+      Object.fromEntries(
+        opened.map(({ ask, panel }) => [ask, [{ action: "open_panel", args: { panel } }]]),
+      ),
+    ),
   );
   const view = await app.restart();
   const ui = dom(view);
+  const workbench = () => view.doc.getElementById("workbench-panel");
   const tabs = () =>
-    [...(view.doc.getElementById("workbench-panel")?.querySelectorAll('[role="tab"]') ?? [])].map(
-      (el) => el.textContent.trim(),
+    [...(workbench()?.querySelectorAll('[role="tab"]') ?? [])].map((el) => el.textContent.trim());
+
+  await ui.openProjects();
+  await ui.click("sample-app");
+  for (const { ask, panel, tab, texts = [], selector } of opened) {
+    await ui.send(ask);
+    await until(
+      () =>
+        tabs().includes(tab) &&
+        texts.every((text) => workbench().textContent.includes(text)) &&
+        (!selector || workbench().querySelector(selector)),
+      `${panel} panel opened`,
     );
-
-  await ui.openProjects();
-  await ui.click("sample-app");
-  await ui.send("키 등록 열어줘");
-  await until(() => tabs().includes("키 등록"), "vault-add tab opened");
-
-  await ui.send("보드 애드온 열어줘");
-  await until(() => tabs().includes("Sample board"), "addon panel tab opened");
-  assert.deepEqual(problems(app), []);
-});
-
-test("open_panel tool events open vault-import, vault-transfer and figma-login panels in the workbench", async (t) => {
-  const app = await conversationApp(t);
-  await projectWith(app);
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "가져오기 패널 열어줘": [{ action: "open_panel", args: { panel: "vault-import" } }],
-      "금고 이전 열어줘": [{ action: "open_panel", args: { panel: "vault-transfer" } }],
-      "Figma 로그인 열어줘": [{ action: "open_panel", args: { panel: "figma-login" } }],
-    }),
-  );
-
-  const view = await app.restart();
-  const ui = dom(view);
-  const panel = () => view.doc.getElementById("workbench-panel");
-  const tabs = () =>
-    [...(panel()?.querySelectorAll('[role="tab"]') ?? [])].map((el) => el.textContent.trim());
-
-  await ui.openProjects();
-  await ui.click("sample-app");
-
-  await ui.send("가져오기 패널 열어줘");
-  await until(
-    () =>
-      tabs().includes("키·비밀번호 가져오기") &&
-      panel()?.textContent.includes(".env 가져오기…") &&
-      panel()?.textContent.includes("비밀번호 CSV 가져오기…"),
-    "vault-import panel opened",
-  );
-
-  await ui.send("금고 이전 열어줘");
-  await until(
-    () =>
-      tabs().includes("금고 이전") &&
-      panel()?.textContent.includes("다른 티투이 프로필에서 계정 이전…"),
-    "vault-transfer panel opened",
-  );
-
-  await ui.send("Figma 로그인 열어줘");
-  await until(
-    () =>
-      tabs().includes("Figma 로그인") &&
-      panel()?.querySelector(".figma-connection") &&
-      panel()?.textContent.includes("연결 상태 확인"),
-    "figma-login panel opened",
-  );
+  }
   assert.deepEqual(problems(app), []);
 });

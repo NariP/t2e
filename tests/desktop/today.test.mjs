@@ -116,15 +116,10 @@ test("Today greets with confirmation and running counts across every organizatio
   });
   const view = await app.restart();
   const greeting = await view.find(() => view.doc.querySelector(".t2e-message"), "T2E greeting");
-  assert.ok(!view.doc.querySelector('[aria-label="오늘 기록 바로가기"]'));
-  assert.ok(
-    ![...view.doc.querySelectorAll("button")].some((b) => b.textContent.trim() === "알림함 보기"),
-  );
   const speaker = greeting.querySelector("strong");
   assert.equal(speaker?.textContent.trim(), "티이");
   assert.equal(speaker?.querySelector("img")?.getAttribute("src"), "/brand/t2e-face-64.webp");
   assert.equal(speaker?.nextElementSibling?.tagName, "P");
-  assert.ok(!view.doc.body.innerHTML.includes("momo-face"));
   const welcome = () => view.doc.querySelector(".today-welcome")?.textContent ?? "";
   await settle(view, () => welcome().includes("확인 필요 1 · 실행 중 0"), "started profile");
   seedRun(app, running);

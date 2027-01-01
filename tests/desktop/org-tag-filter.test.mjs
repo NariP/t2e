@@ -116,7 +116,6 @@ test("API service usage card shows all visible organizations with badges, multi-
     "usage balances card",
   );
   await view.find(() => card.textContent.includes("API 서비스 사용량"), "card title");
-  assert.ok(!view.doc.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'));
   await view.find(
     () => card.textContent.includes("OpenAI") && card.textContent.includes("Anthropic"),
     "all visible org balances loaded",

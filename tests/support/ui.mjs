@@ -5,15 +5,7 @@ import { userEvent } from "@testing-library/user-event";
 import { JSDOM } from "jsdom";
 import { buildUi, mountDesktop } from "../desktop/dom-fixture.mjs";
 
-export {
-  buildDesktop,
-  buildUi,
-  mountDesktop,
-  transformUi,
-  waitFor,
-} from "../desktop/dom-fixture.mjs";
-export { botApp, helpers as botFixtures } from "../desktop/bot-helpers.mjs";
-export { conversationApp, folder as projectFolder } from "../desktop/conversation-helpers.mjs";
+export { buildUi, mountDesktop, transformUi, waitFor } from "../desktop/dom-fixture.mjs";
 
 const src = fileURLToPath(new URL("../../desktop-ui/src", import.meta.url));
 

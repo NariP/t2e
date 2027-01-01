@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright-core";
+import { waitScale } from "./wait-scale.mjs";
 
 const origin = "http://127.0.0.1";
 const dist = resolve(process.env.T2E_TEST_WEB_DIST ?? "dist");
@@ -83,7 +84,7 @@ async function openHome(t) {
     return socket.close();
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30000 * waitScale);
   await page.goto(origin);
   await checkPage(page, "today", composer(page));
   return page;
@@ -128,8 +129,9 @@ async function typeText(input, text) {
   assert.equal(await input.inputValue(), text);
 }
 
-test("home, projects, bots, usage and settings stay usable through sidebar and keyboard navigation", async (t) => {
+test("home, projects, bots, usage and settings stay usable through sidebar and keyboard navigation, and the header has no empty overflow menu", async (t) => {
   const page = await openHome(t);
+  assert.equal(await page.getByRole("button", { name: "화면 도구 더 보기" }).count(), 0);
   const search = page.getByRole("textbox", { name: "프로젝트·대화 검색" });
   await navigate(page, "프로젝트", "projects", search);
   await typeText(search, "qa-project");
@@ -153,11 +155,6 @@ test("home, projects, bots, usage and settings stay usable through sidebar and k
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await checkPage(page, "today", composer(page));
-});
-
-test("the header omits empty overflow menu and retired run status shortcuts", async (t) => {
-  const page = await openHome(t);
-  assert.equal(await page.getByRole("button", { name: "화면 도구 더 보기" }).count(), 0);
 });
 
 test("the collapsed rail and narrow menu open settings with display language and, before setup is finished, the guide", async (t) => {

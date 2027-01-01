@@ -97,7 +97,6 @@ test("the composer shows the remaining context and cache hit rate the runner rep
   await ui.buttonStarting("컨텍스트 잔여량 미확인");
   await ui.send("Fixture context report");
   const indicator = await ui.buttonStarting("컨텍스트 75% 남음 · 캐시 적중 90%");
-  assert.doesNotMatch(indicator.getAttribute("aria-label"), /X-Ray/);
   assert.match(indicator.getAttribute("aria-label"), /자세히 보기/);
   indicator.click();
   await ui.shows("컨텍스트 사용량");

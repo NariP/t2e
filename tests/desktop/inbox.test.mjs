@@ -856,7 +856,6 @@ test("all organizations keeps the inbox global while connections and sources fol
   const picker = panel.querySelector('[aria-label="설정할 조직"]');
   assert.ok(picker, "inline organization picker");
   assert.equal(picker.textContent, "Personal");
-  assert.ok(!panel.textContent.includes("조직을 선택하면 수집 계정을 추가할 수 있어요."));
   const h = ui(view);
   await view.button("Gmail 커넥터 연결");
   await view.button("Telegram 커넥터 연결");

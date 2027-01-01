@@ -33,8 +33,7 @@ test("the packaged Mermaid engine renders a local flowchart, rejects invalid inp
       new w.MessageEvent("message", { source: sender, data: { type: "t2e-diagram", source } }),
     );
   }
-  const wait = (read, name) =>
-    waitFor(read, name, { timeout: 5000, interval: 15, doc: w.document });
+  const wait = (read, name) => waitFor(read, name, { interval: 15, doc: w.document });
   send("flowchart LR\nA[Queue] --> B[Done]", w.parent);
   await wait(() => w.document.querySelector("#figure svg"), "the rendered flowchart");
   const fig = w.document.querySelector("#figure");

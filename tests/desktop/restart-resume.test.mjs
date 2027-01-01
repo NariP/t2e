@@ -65,7 +65,7 @@ test("a resumed run that cannot start says why", async (t) => {
       return rows.some((x) => x.startsWith("이어서 시작하지")) ? rows : null;
     },
     "the reason the resumed run could not start",
-    { timeout: 5000, interval: 50 },
+    { interval: 50 },
   );
   assert.ok(texts.includes("이어서 시작하지 못했어요: runner missing"));
 });
