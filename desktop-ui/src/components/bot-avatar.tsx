@@ -184,8 +184,6 @@ type Props = {
   suggestion?: boolean;
   alerts?: number;
 };
-export const botAvatarStats = { draws: 0 };
-
 function stateOf(p: Props): SpiritState {
   switch (p.mood) {
     case "work":
@@ -311,7 +309,6 @@ class Avatar {
   drawAt(t: number) {
     const ctx = this.ctx;
     if (!ctx) return;
-    botAvatarStats.draws++;
     const dpr = Math.max(2, (typeof window !== "undefined" && window.devicePixelRatio) || 1);
     const n = Math.max(8, Math.round(this.p.size * dpr));
     if (this.cv.width !== n || this.cv.height !== n) {

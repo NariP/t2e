@@ -139,7 +139,8 @@ test("the title of a new pane", (t) => {
   assert.deepEqual(run(), "New chat");
 });
 
-test("a new panel starts on the runner connected in the guide and on Claude Code when there is none", () => {
+test("a new panel starts on the runner connected in the guide and on Claude Code when there is none", (t) => {
+  t.after(() => rememberGuideRunner(null));
   rememberGuideRunner(null);
   assert.equal(newPane().provider, "claude");
   assert.equal(
@@ -153,5 +154,4 @@ test("a new panel starts on the runner connected in the guide and on Claude Code
   assert.equal(newPane({ provider: "gemini" }).provider, "gemini");
   rememberGuideRunner("not a runner");
   assert.equal(newPane().provider, "claude");
-  rememberGuideRunner(null);
 });

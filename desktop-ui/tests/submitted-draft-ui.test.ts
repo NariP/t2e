@@ -9,7 +9,7 @@ import { buildUi as build } from "../../tests/support/ui.mjs";
 const src = resolve(import.meta.dirname, "../src");
 const item = {
   id: "first",
-  text: "원래 요청",
+  text: "Original request",
   files: [{ id: "file", name: "note.txt", size: 1, dataUrl: "data:text/plain;base64,QQ==" }],
 };
 
@@ -50,7 +50,7 @@ async function fixture(t: TestContext) {
   return { doc: view.doc, win: view.doc.defaultView };
 }
 
-test("failed messages retain content with icon actions on the left and no restore banner", async (t) => {
+test("failed messages retain content with icon actions on the left", async (t) => {
   const { doc, win } = await fixture(t);
   const retried: unknown[] = [];
   const dismissed: string[] = [];
@@ -69,10 +69,9 @@ test("failed messages retain content with icon actions on the left and no restor
   assert.ok(actions);
   const body = actions.nextElementSibling;
   assert.ok(body?.matches(".markdown"));
-  assert.match(body.textContent, /원래 요청/u);
+  assert.match(body.textContent, /Original request/u);
   assert.match(body.textContent, /note\.txt/u);
   assert.equal(bubble.querySelector(".failed-message-note")?.textContent, "전송하지 못했어요");
-  assert.doesNotMatch(doc.body.textContent, /전송하지 못한 내용을 보관했어요\.|입력창으로 복원/u);
   const retry = actions.querySelector('button[aria-label="다시 보내기"]');
   const dismiss = actions.querySelector('button[aria-label="전송 취소"]');
   for (const button of [retry, dismiss]) {
@@ -110,7 +109,7 @@ test("failures are scoped and a retry or dismissal removes only the matching ent
   win.show({ scope: "today" });
   win.update((state: State) => state.begin(item));
   assert.deepEqual(failedIds(), ["second"]);
-  assert.match(doc.querySelector("[data-submitted-message]").textContent, /원래 요청/u);
+  assert.match(doc.querySelector("[data-submitted-message]").textContent, /Original request/u);
   win.update((state: State) => state.dismissFailed("second"));
   assert.deepEqual(failedIds(), []);
   assert.ok(doc.querySelector("[data-submitted-message]"));

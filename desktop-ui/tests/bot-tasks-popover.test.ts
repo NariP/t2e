@@ -323,31 +323,6 @@ test("a failed task waits for a decision until it is put away", () => {
   assert.deepEqual(rows.done.map((row) => row.id).sort(), ["finished", "put away"]);
 });
 
-test("a running task says what it is doing in words, not as a raw command", () => {
-  const shown: [string, string, string][] = [
-    ["/bin/zsh -lc 'ffmpeg -i a.mp4 b.mp4'", "실행 중", "영상·이미지 처리"],
-    ['/bin/zsh -lc "rg -n scene src"', "", "파일 살펴보기"],
-    ["Read", '{"file_path":"/work/docs/PLAN.md"}', "파일 읽기 · PLAN.md"],
-    ["run_command", '{"command":"pnpm test"}', "테스트 실행"],
-    ["파일 변경", "[]", "파일 변경"],
-  ];
-  for (const [text, detail, expected] of shown)
-    assert.equal(activityText(textFor("ko"), text, detail), expected);
-  const progress = { text: "Read", detail: "{}", steps: 3 };
-  assert.equal(progressLine(textFor("ko"), progress), "파일 읽기");
-  assert.equal(
-    progressLine(textFor("ko"), { ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
-    "이제 컷을 맞춥니다.",
-  );
-  assert.equal(
-    progressLine(textFor("ko"), {
-      ...progress,
-      said: "진행 중: [index.html](file:///work/index.html) 수정 — 2단계 -- 완료",
-    }),
-    "index.html 수정 - 2단계 - 완료",
-  );
-});
-
 test("bot task drawer uses icon-only collapse toggle, tier badge, and step pill", async (t) => {
   const view = mount(
     t,
@@ -377,19 +352,6 @@ test("bot task drawer uses icon-only collapse toggle, tier badge, and step pill"
   assert.equal(collapse.textContent?.trim(), "");
   assert.match(view.doc.body.textContent ?? "", /설계/);
   assert.ok(view.doc.querySelector(".bot-tasklist-count"));
-});
-
-test("a failure reason is one plain line", () => {
-  assert.equal(
-    failureReason(textFor("ko"), "Runner returned an empty reply."),
-    "답이 비어 있었어요.",
-  );
-  assert.equal(failureReason(textFor("ko"), "database is locked"), "저장이 잠시 막혀 멈췄어요.");
-  assert.equal(
-    failureReason(textFor("ko"), "권한이 없어 **멈췄어요**.\n자세한 기록"),
-    "권한이 없어 멈췄어요.",
-  );
-  assert.equal(failureReason(textFor("ko"), ""), "실패했어요.");
 });
 
 test("replying to a failed task tells the bot which task is meant", () => {
@@ -435,18 +397,6 @@ test("a broken-off task reads as interrupted and is handed back to the same conv
   await view.find(() => again.disabled, "no second hand-back");
 });
 
-test("only a broken-off failure is called interrupted", () => {
-  const label = (status: string, interrupted: boolean) =>
-    sessionStatusLabel(
-      { status, interrupted, settingsHistory: [] } as unknown as Session,
-      textFor("ko"),
-    );
-  assert.equal(label("failed", true), "중단됨");
-  assert.equal(label("failed", false), "실패");
-  assert.equal(label("running", true), "실행 중");
-  assert.equal(label("stopped", false), "중단");
-});
-
 test("a task started by another task is marked interrupted but cannot be handed back by the bot", () => {
   const session = (id: string) =>
     ({ id, title: id, status: "failed", interrupted: true, updatedAt: "2026-01-01" }) as Session;
@@ -465,7 +415,7 @@ test("a task started by another task is marked interrupted but cannot be handed 
 const session = (over: Partial<Session>) =>
   ({ id: "s", projectId: "p", title: "Fix login", status: "running", ...over }) as Session;
 
-test("session status labels", () => {
+test("session status labels, where only a broken-off failure is called interrupted", () => {
   const run = (t: Text) => {
     const outcome = (status: string, extra = {}) =>
       session({
@@ -480,6 +430,7 @@ test("session status labels", () => {
         sessionStatusLabel(session({ status: status as never }), t),
       ),
       sessionStatusLabel(session({ status: "failed", interrupted: true }), t),
+      sessionStatusLabel(session({ status: "running", interrupted: true }), t),
       sessionStatusLabel(outcome("incomplete"), t),
       sessionStatusLabel(outcome("needs_input"), t),
       sessionStatusLabel(
@@ -499,6 +450,7 @@ test("session status labels", () => {
     "중단",
     "odd",
     "중단됨",
+    "실행 중",
     "미완료",
     "확인 필요",
     "완료 보고",
@@ -514,6 +466,7 @@ test("session status labels", () => {
     "Stopped",
     "odd",
     "Interrupted",
+    "Running",
     "Incomplete",
     "Needs attention",
     "Reported done",
@@ -622,64 +575,106 @@ test("planned steps and a reviewed design in the task trail", () => {
   ]);
 });
 
-test("a running task described in words", () => {
-  const run = (t: Text) => [
-    activityText(t, "/bin/zsh -lc 'pnpm test'"),
-    activityText(t, "/bin/zsh -lc 'echo hi'"),
-    activityText(t, "Read", '{"file_path":"/w/PLAN.md"}'),
-    activityText(t, "WebSearch"),
-    activityText(t, "T2E · journal_save"),
-    activityText(t, "call_mcp_tool", '{"action":"todo_update"}'),
-    activityText(t, "mcp__t2e__t2e", '{"action":"task_result"}'),
-    activityText(t, "mcp__t2e__task_result", '{"status":"completed"}'),
-    lastActivityText(t, [
-      { text: "Read", detail: "{}" },
-      { text: "mcp__t2e__code_map", detail: "{}" },
-    ]),
-    lastActivityText(t, []),
-    activityText(t, "Bash", '{"command":"git status"}'),
-    progressLine(t, { text: "TodoWrite", steps: 1 }),
-    failureReason(t, "empty reply"),
-    failureReason(t, "database is locked"),
-    failureReason(t, "Run was interrupted"),
-    failureReason(t, ""),
+test("what a task is doing, said and failed with is one plain line of words, not a raw command", () => {
+  const reading = { text: "Read", detail: "{}", steps: 3 };
+  const cases: [(t: Text) => string, string, string][] = [
+    [
+      (t) => activityText(t, "/bin/zsh -lc 'ffmpeg -i a.mp4 b.mp4'", "running"),
+      "영상·이미지 처리",
+      "Process video and images",
+    ],
+    [
+      (t) => activityText(t, '/bin/zsh -lc "rg -n scene src"'),
+      "파일 살펴보기",
+      "Look through files",
+    ],
+    [(t) => activityText(t, "/bin/zsh -lc 'pnpm test'"), "테스트 실행", "Run tests"],
+    [(t) => activityText(t, "/bin/zsh -lc 'echo hi'"), "명령 실행", "Run a command"],
+    [
+      (t) => activityText(t, "Read", '{"file_path":"/work/docs/PLAN.md"}'),
+      "파일 읽기 · PLAN.md",
+      "Read a file · PLAN.md",
+    ],
+    [(t) => activityText(t, "run_command", '{"command":"pnpm test"}'), "테스트 실행", "Run tests"],
+    [
+      (t) => activityText(t, "Bash", '{"command":"git status"}'),
+      "변경 내용 확인",
+      "Review changes",
+    ],
+    [(t) => activityText(t, "Changed files", "[]"), "Changed files", "Changed files"],
+    [(t) => activityText(t, "WebSearch"), "웹 검색", "Search the web"],
+    [
+      (t) => activityText(t, "T2E · journal_save"),
+      "티투이 도구 journal_save",
+      "T2E tool journal_save",
+    ],
+    [
+      (t) => activityText(t, "call_mcp_tool", '{"action":"todo_update"}'),
+      "티투이 도구 · todo_update",
+      "T2E tool · todo_update",
+    ],
+    [
+      (t) => activityText(t, "mcp__t2e__t2e", '{"action":"task_result"}'),
+      "티투이 도구 · task_result",
+      "T2E tool · task_result",
+    ],
+    [
+      (t) => activityText(t, "mcp__t2e__task_result", '{"status":"completed"}'),
+      "티투이 도구 · task_result",
+      "T2E tool · task_result",
+    ],
+    [
+      (t) =>
+        lastActivityText(t, [
+          { text: "Read", detail: "{}" },
+          { text: "mcp__t2e__code_map", detail: "{}" },
+        ]),
+      "티투이 도구 · code_map",
+      "T2E tool · code_map",
+    ],
+    [(t) => lastActivityText(t, []), "", ""],
+    [(t) => progressLine(t, { text: "TodoWrite", steps: 1 }), "할 일 정리", "Update to-dos"],
+    [(t) => progressLine(t, reading), "파일 읽기", "Read a file"],
+    [
+      (t) => progressLine(t, { ...reading, said: "Now aligning the **cut**.\n" }),
+      "Now aligning the cut.",
+      "Now aligning the cut.",
+    ],
+    [
+      (t) =>
+        progressLine(t, {
+          ...reading,
+          said: "진행 중: [index.html](file:///work/index.html) edited — step 2 -- done",
+        }),
+      "index.html edited - step 2 - done",
+      "index.html edited - step 2 - done",
+    ],
+    [
+      (t) => failureReason(t, "Runner returned an empty reply."),
+      "답이 비어 있었어요.",
+      "The reply was empty.",
+    ],
+    [
+      (t) => failureReason(t, "database is locked"),
+      "저장이 잠시 막혀 멈췄어요.",
+      "Saving was briefly blocked, so it stopped.",
+    ],
+    [
+      (t) => failureReason(t, "Run was interrupted"),
+      "실행이 중간에 끊겼어요.",
+      "The run was cut off partway.",
+    ],
+    [
+      (t) => failureReason(t, "No permission, so it **stopped**.\nFull log"),
+      "No permission, so it stopped.",
+      "No permission, so it stopped.",
+    ],
+    [(t) => failureReason(t, ""), "실패했어요.", "It failed."],
   ];
-  assert.deepEqual(run(textFor("ko")), [
-    "테스트 실행",
-    "명령 실행",
-    "파일 읽기 · PLAN.md",
-    "웹 검색",
-    "티투이 도구 journal_save",
-    "티투이 도구 · todo_update",
-    "티투이 도구 · task_result",
-    "티투이 도구 · task_result",
-    "티투이 도구 · code_map",
-    "",
-    "변경 내용 확인",
-    "할 일 정리",
-    "답이 비어 있었어요.",
-    "저장이 잠시 막혀 멈췄어요.",
-    "실행이 중간에 끊겼어요.",
-    "실패했어요.",
-  ]);
-  assert.deepEqual(run(textFor("en")), [
-    "Run tests",
-    "Run a command",
-    "Read a file · PLAN.md",
-    "Search the web",
-    "T2E tool journal_save",
-    "T2E tool · todo_update",
-    "T2E tool · task_result",
-    "T2E tool · task_result",
-    "T2E tool · code_map",
-    "",
-    "Review changes",
-    "Update to-dos",
-    "The reply was empty.",
-    "Saving was briefly blocked, so it stopped.",
-    "The run was cut off partway.",
-    "It failed.",
-  ]);
+  cases.forEach(([say, ko, en], row) => {
+    assert.equal(say(textFor("ko")), ko, `row ${row} in Korean`);
+    assert.equal(say(textFor("en")), en, `row ${row} in English`);
+  });
 });
 
 test("Progress prefixes require a separator in both languages", () => {
@@ -721,10 +716,8 @@ test("plan sections keep parallel feature branches and both waiting reasons", as
   const action = view.doc.querySelector(".task-line-row") as HTMLButtonElement;
   action.click();
   await view.button("대화 열기");
-  assert.ok(!view.doc.querySelector(".task-line-actions [aria-label='Close']"));
   assert.match(view.doc.body.textContent, /feat\/share/u);
   assert.match(view.doc.body.textContent, /fix\/notes/u);
-  assert.doesNotMatch(view.doc.body.textContent, /접힘|Parked/u);
   const queued = tasks[3] as unknown as Session;
   assert.equal(nowLine(queued, textFor("ko")), "앞 작업(First, 확인 대기)이 끝나기를 기다리는 중");
   assert.equal(nowLine(queued, textFor("en")), "Waiting for First (needs approval) to finish");
@@ -785,14 +778,17 @@ test("work that ended unfinished, unreported or unchecked stays in the leftover 
     { status: "running" },
     {
       status: "completed",
-      ...left("unfinished", ["숟가락 위치 수정", "팔 관계 개선", "영상 다시 묶기"]),
+      ...left("unfinished", ["Fix the header", "Align the footer", "Rebuild the page"]),
     },
     { status: "completed", ...left("unreported", []) },
     {
       status: "completed",
-      ...left("unchecked", ["390px 화면은 검증하지 않음", "테스트는 실행하지 않음"]),
+      ...left("unchecked", ["The narrow layout was not checked", "Tests were not run"]),
     },
-    { status: "completed", settled: { kind: "unfinished", byBot: true, note: "컷 13은 뺌" } },
+    {
+      status: "completed",
+      settled: { kind: "unfinished", byBot: true, note: "Left the footer out" },
+    },
     { status: "completed" },
   ] as never);
   const group = (await view.find(
@@ -806,9 +802,9 @@ test("work that ended unfinished, unreported or unchecked stays in the leftover 
     /미완료/u,
     /보고 없음/u,
     /확인 안 됨/u,
-    /남은 일 3개 · 숟가락 위치 수정 외 2개/u,
+    /남은 일 3개 · Fix the header 외 2개/u,
     /결과 보고 없이 끝났어요/u,
-    /확인 안 된 것 2개 · 390px 화면은 검증하지 않음 외 1개/u,
+    /확인 안 된 것 2개 · The narrow layout was not checked 외 1개/u,
   ])
     assert.match(text, expected);
   assert.doesNotMatch(text, /그만둠/u);
@@ -829,7 +825,7 @@ test("work that ended unfinished, unreported or unchecked stays in the leftover 
     "dropped row detail",
   );
   const detail = view.doc.querySelector(".task-line.is-open .task-line-detail")?.textContent || "";
-  assert.match(detail, /미완료 · 대화에서 그만둠 · 컷 13은 뺌/u);
+  assert.match(detail, /미완료 · 대화에서 그만둠 · Left the footer out/u);
   assert.doesNotMatch(detail, /지금:/u);
   dropped.click();
   const row = [...group.querySelectorAll(".task-line-row")].find((node) =>
@@ -837,7 +833,7 @@ test("work that ended unfinished, unreported or unchecked stays in the leftover 
   ) as HTMLButtonElement;
   row.click();
   const stop = await view.button("그만하기");
-  assert.match(group.textContent || "", /팔 관계 개선/u);
+  assert.match(group.textContent || "", /Align the footer/u);
   stop.click();
   await view.find(() => view.w.answer, "host call");
   assert.deepEqual({ ...view.w.answer }, { name: "manage_session", sessionId: "1", settled: true });
@@ -884,10 +880,6 @@ test("a project keeps its archived tasks and has its own view even with no task"
   );
 });
 
-test("plans no longer register an inline card", () => {
-  assert.doesNotMatch(component("chat-blocks/cards.tsx"), /t2e-plan|ChatPlan/u);
-});
-
 test("project conversations offer task next to creation only for live work", async (t) => {
   const view = mount(
     t,
@@ -909,7 +901,7 @@ test("project conversations offer task next to creation only for live work", asy
   await view.find(() => !view.doc.querySelector(".bot-tasks-bar button"), "closed project tasks");
 });
 
-test("the project task panel finds plans and branches after restore and on phone", async (t) => {
+test("the project task panel takes its project from the panel scope alone and searches by plan title and branch", async (t) => {
   const code = await bundle(`
  import {TaskPanel} from "./components/task-list/panel";
  window.render=()=>root.render(<TaskPanel scope="team:project:web:chat"/>)

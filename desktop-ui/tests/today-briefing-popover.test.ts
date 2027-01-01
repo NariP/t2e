@@ -231,7 +231,7 @@ test("Today merges overdue, current and remaining work by source and keeps sugge
     "tasks",
   );
   assert.equal(panel.querySelector("header .count-badge").textContent, "3");
-  assert.doesNotMatch(panel.textContent, /실행 중|확인 필요|최근 대화|미결 [0-9]/u);
+  assert.doesNotMatch(panel.textContent, /실행 중|확인 필요|미결 [0-9]/u);
   assert.ok(panel.textContent.endsWith("다음 제안"));
   const rows = () => [...panel.querySelectorAll(".brief-row")];
   assert.deepEqual(

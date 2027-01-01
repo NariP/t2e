@@ -16,30 +16,42 @@ const attachment = {
   attachmentId: "d",
 };
 const web = { id: "u", name: "c.png", kind: "image" as const, url: "https://example.com/c.png" };
-test("the Mac app saves a disk file to Downloads and can show it in Finder", () => {
-  assert.deepEqual(mediaActions(file, { remote: false, canShare: false }), {
-    download: "mac",
-    reveal: true,
-    share: false,
-  });
-});
-test("an attachment has no place in Finder but still downloads", () => {
-  assert.deepEqual(mediaActions(attachment, { remote: false, canShare: false }), {
-    download: "mac",
-    reveal: false,
-    share: false,
-  });
-});
-test("a phone downloads through the browser, never shows Finder, and shares when it can", () => {
-  assert.deepEqual(mediaActions(file, { remote: true, canShare: true }), {
-    download: "browser",
-    reveal: false,
-    share: true,
-  });
-});
-test("a web-only item has no download button in the Mac app", () => {
-  assert.equal(mediaActions(web, { remote: false, canShare: false }).download, null);
-  assert.equal(mediaActions(web, { remote: true, canShare: false }).download, "browser");
+test("download, Finder and share follow where the item lives and which device shows it", () => {
+  const mac = { remote: false, canShare: false };
+  const cases = [
+    {
+      name: "the Mac app saves a disk file to Downloads and can show it in Finder",
+      item: file,
+      host: mac,
+      actions: { download: "mac", reveal: true, share: false },
+    },
+    {
+      name: "an attachment has no place in Finder but still downloads",
+      item: attachment,
+      host: mac,
+      actions: { download: "mac", reveal: false, share: false },
+    },
+    {
+      name: "a phone downloads through the browser, never shows Finder, and shares when it can",
+      item: file,
+      host: { remote: true, canShare: true },
+      actions: { download: "browser", reveal: false, share: true },
+    },
+    {
+      name: "a web-only item has no download button in the Mac app",
+      item: web,
+      host: mac,
+      actions: { download: null, reveal: false, share: false },
+    },
+    {
+      name: "a web-only item downloads through the browser on a phone",
+      item: web,
+      host: { remote: true, canShare: false },
+      actions: { download: "browser", reveal: false, share: false },
+    },
+  ];
+  for (const { name, item, host, actions } of cases)
+    assert.deepEqual(mediaActions(item, host), actions, name);
 });
 test("sharing hands over the file the viewer already holds instead of reading its address again", async () => {
   const video = new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], {

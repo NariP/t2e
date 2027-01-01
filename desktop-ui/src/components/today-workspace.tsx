@@ -74,7 +74,6 @@ import { useFailureToast } from "./ui/toast";
 import { useTodayOverview } from "./use-today-overview";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { useWorkbench } from "./workbench";
-export { classifyOpenThreadDue };
 type Launch = (text: string, projectId?: string, sessionId?: string, provider?: Provider) => void;
 const briefing = perWorkspace((data) => {
   const scope = orgScope("all", data);

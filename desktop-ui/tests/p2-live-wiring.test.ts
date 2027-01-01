@@ -247,15 +247,11 @@ test("registry loads native providers, checks capabilities and saves aliases in 
   });
 });
 
-test("profile switch keeps pinned selection and shows the backend session count", async (t) => {
+test("a profile switch selects the new default and shows the backend session count", async (t) => {
   const { ui, win, calls, text } = await setup(t);
-  await ui.render(ui.MultiProfileSwitcher, {
-    runner: "Local",
-    providerId: "local",
-    orgId: "alpha",
-    pinnedProfileId: "first",
-  });
-  assert.deepEqual(calls[0]?.args, { providerId: "local", orgId: "alpha" });
+  await ui.render(ui.MultiProfileSwitcher, { runner: "Local", providerId: "local" });
+  assert.deepEqual(calls[0]?.args, { providerId: "local", orgId: null });
+  assert.match(text(), /전역 기본: first/);
   const select = win.document.querySelector("select");
   assert.ok(select);
   await ui.act(async () => {
@@ -265,10 +261,10 @@ test("profile switch keeps pinned selection and shows the backend session count"
   assert.deepEqual(calls.find((c) => c.name === "custom_provider_profile_switch")?.args, {
     providerId: "local",
     profileId: "next",
-    orgId: "alpha",
+    orgId: null,
   });
   assert.equal(select.value, "next");
-  assert.match(text(), /고정 적용.*first/);
+  assert.match(text(), /전역 기본: next/);
   assert.match(text(), /새 실행부터.*4개/);
 });
 
@@ -279,17 +275,13 @@ test("the build lock banner reads the lock for its conversation", async (t) => {
   assert.deepEqual(calls.at(-1)?.args, { thread: "t" });
 });
 
-test("standalone and injected controls do not issue native requests", async (t) => {
-  const { ui, calls, win } = await setup(t, false);
+test("a registry and a profile switcher outside the desktop app issue no native requests", async (t) => {
+  const { ui, calls, text } = await setup(t, false);
   await ui.render(ui.CustomProviderRegistry, {});
+  assert.match(text(), /등록된 커스텀 제공자가 없어요\./);
   await ui.p2.customProvidersList();
-  Object.assign(globalThis, { isTauri: true });
-  await ui.render(ui.CustomProviderRegistry, { providers: [], onChange: () => {} });
-  await ui.render(ui.MultiProfileSwitcher, {
-    runner: "codex",
-    profiles: [],
-    onSelectGlobal: () => {},
-  });
+  await ui.render(ui.MultiProfileSwitcher, { runner: "Local", providerId: "local" });
+  assert.equal(text(), "");
   assert.deepEqual(calls, []);
 });
 

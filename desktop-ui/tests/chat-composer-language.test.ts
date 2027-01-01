@@ -150,32 +150,42 @@ for (const item of cases)
       for (const label of words.labels ?? []) assert.ok(labels.includes(label), label);
     });
 
-for (const [keys, positive] of [
-  [["good"], true],
-  [["sharp"], true],
-  [["useful"], true],
-  [["wrong"], false],
-  [["long"], false],
-  [["confusing"], false],
-  [["numbers"], false],
-  [["offtopic"], false],
-  [["bad"], false],
-  [["good", "long"], false],
-] as const) {
-  test(`saved reaction ${keys} displays its polarity (${positive})`, async (t) => {
-    const view = await renderComponent(t, {
-      setup: 'import { MessageFeedback } from "./components/message-feedback";',
-      component: `<MessageFeedback sessionId="s" messageId="m" text="hi" onUpdate={() => {}}
-        feedback={{messageId:"m",keys:${JSON.stringify(keys)},note:"",score:${positive ? 1 : -1},excerpt:"hi"}} />`,
-      invoke: () => null,
-      language: "en",
-    });
+test("a saved reaction displays its polarity, on the message and pressed in the rating panel", async (t) => {
+  const view = await renderComponent(t, {
+    setup: `import { useState } from "react";
+      import { MessageFeedback } from "./components/message-feedback";
+      function Saved() {
+        const [saved, setSaved] = useState(null);
+        window.showSaved = setSaved;
+        return saved && <MessageFeedback key={saved.keys.join()} sessionId="s" messageId="m" text="hi"
+          onUpdate={() => {}} feedback={{ messageId: "m", note: "", excerpt: "hi", ...saved }} />;
+      }`,
+    component: "<Saved />",
+    invoke: () => null,
+    language: "en",
+  });
+  const w = view.doc.defaultView;
+  const cases = [
+    [["good"], true],
+    [["sharp"], true],
+    [["useful"], true],
+    [["wrong"], false],
+    [["long"], false],
+    [["confusing"], false],
+    [["numbers"], false],
+    [["offtopic"], false],
+    [["bad"], false],
+    [["good", "long"], false],
+  ] as const;
+  for (const [keys, positive] of cases) {
+    await w.flush(async () => w.showSaved({ keys, score: positive ? 1 : -1 }));
     const chips = view.doc.querySelectorAll(
       '.message-feedback-actions button[aria-label^="Remove"]',
     );
     assert.deepEqual(
       Array.from(chips, (b) => [b.textContent, b.getAttribute("title")]),
       [positive ? ["👍1", "Good"] : ["👎1", "Not good"]],
+      `saved ${keys}`,
     );
     await view.user.click(view.screen.getByRole("button", { name: "Rate answer" }));
     const panel = view.screen.getByRole("dialog", { name: "Choose a rating" });
@@ -189,6 +199,7 @@ for (const [keys, positive] of [
         ["👍", "Good", String(positive)],
         ["👎", "Not good", String(!positive)],
       ],
+      `rating panel for ${keys}`,
     );
     assert.equal(
       panel.querySelector("input")?.getAttribute("placeholder"),
@@ -202,5 +213,5 @@ for (const [keys, positive] of [
     assert.deepEqual(saveLook(), [["Save", "ghost"]]);
     await view.user.type(view.screen.getByPlaceholderText("How should it be fixed?"), "x");
     assert.deepEqual(saveLook(), [["Save", "secondary"]]);
-  });
-}
+  }
+});

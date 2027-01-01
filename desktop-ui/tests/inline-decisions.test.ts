@@ -10,7 +10,7 @@ import {
   outcomeText,
   placeDecisions,
 } from "../src/lib/decision-timeline.ts";
-import { type Text, textFor } from "../src/lib/translation.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Approval, DecisionRecord } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -34,27 +34,54 @@ const approval = (id = "d"): Approval => ({
 });
 
 test("an answered card says what happened", () => {
-  const cases: [Partial<DecisionRecord>, string][] = [
-    [{}, "✓ 실행됨 · 이번만 허용"],
-    [{ answer: "approve_run" }, "✓ 실행됨 · 이 작업 동안 허용"],
-    [{ plan: true, prompt: "Publish plan\nsteps" }, "✓ 계획 승인"],
-    [{ state: "denied", answer: "deny" }, "✕ 거절됨"],
-    [{ state: "denied", answer: "expired" }, "만료됨"],
-    [{ kind: "loginCode", state: "expired", answer: "", prompt: "Code" }, "만료됨"],
-    [{ kind: "question", prompt: "Which tone?", answer: "Friendly" }, "답변: Friendly"],
+  const cases: [Partial<DecisionRecord>, string, string][] = [
+    [{}, "✓ 실행됨 · 이번만 허용", "✓ Ran · allowed this once"],
+    [{ answer: "approve_run" }, "✓ 실행됨 · 이 작업 동안 허용", "✓ Ran · allowed for this task"],
+    [{ plan: true, prompt: "Publish plan\nsteps" }, "✓ 계획 승인", "✓ Plan approved"],
+    [{ state: "denied", answer: "deny" }, "✕ 거절됨", "✕ Denied"],
+    [{ answer: "deny" }, "✕ 거절됨", "✕ Denied"],
+    [{ state: "denied", answer: "expired" }, "만료됨", "Expired"],
+    [{ state: "expired", answer: "" }, "만료됨", "Expired"],
+    [{ kind: "loginCode", state: "expired", answer: "", prompt: "Code" }, "만료됨", "Expired"],
+    [
+      { kind: "question", prompt: "Which tone?", answer: "Friendly" },
+      "답변: Friendly",
+      "Answer: Friendly",
+    ],
+    [
+      { kind: "question", prompt: "Pick", answer: '{"Tone?":"Calm"}' },
+      "답변: Calm",
+      "Answer: Calm",
+    ],
     [
       { kind: "question", prompt: "Pick", answer: '{"Tone?":"Calm","Size?":"Short"}' },
       "답변: Calm, Short",
+      "Answer: Calm, Short",
     ],
-    [{ kind: "question", prompt: "Pick", answer: "deny" }, "✕ 거절됨"],
-    [{ kind: "loginCode", state: "filled", answer: "", prompt: "Sign in" }, "✓ 입력됨"],
-    [{ kind: "gitConnection", prompt: "Connect GitHub", answer: "" }, "✓ GitHub 연결됨"],
+    [{ kind: "question", prompt: "Pick", answer: "deny" }, "✕ 거절됨", "✕ Denied"],
+    [
+      { kind: "loginCode", state: "filled", answer: "", prompt: "Sign in" },
+      "✓ 입력됨",
+      "✓ Entered",
+    ],
+    [
+      { kind: "loginCode", state: "changed", answer: "", prompt: "Sign in" },
+      "입력칸이 바뀜",
+      "Input field changed",
+    ],
+    [
+      { kind: "gitConnection", prompt: "Connect GitHub", answer: "" },
+      "✓ GitHub 연결됨",
+      "✓ GitHub connected",
+    ],
   ];
-  for (const [over, text] of cases) assert.equal(outcomeText(record(over), textFor("ko")), text);
-  assert.equal(
-    outcomeText(record({ kind: "question", answer: "x".repeat(200) }), textFor("ko")).length,
-    "답변: ".length + 80,
-  );
+  for (const [over, ko, en] of cases) {
+    assert.equal(outcomeText(record(over), textFor("ko")), ko);
+    assert.equal(outcomeText(record(over), textFor("en")), en);
+  }
+  const long = record({ kind: "question", answer: "x".repeat(200) });
+  assert.equal(outcomeText(long, textFor("ko")).length, "답변: ".length + 80);
+  assert.equal(outcomeText(long, textFor("en")).length, "Answer: ".length + 80);
 });
 
 test("the last closed private input card of a conversation is a card that opens again", () => {
@@ -334,7 +361,7 @@ const positions = (page: Page) =>
     return { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, m29: top(29), m26: top(26) };
   });
 
-test("a new card follows at the bottom and answering it keeps the scroll and messages still", async (t) => {
+test("a new card follows at the bottom, and answering it keeps its content and the bottom without reserving a height", async (t) => {
   const page = await open(t);
   await step(page, "phase", "pending");
   const pending = await page.evaluate(() => {
@@ -345,7 +372,6 @@ test("a new card follows at the bottom and answering it keeps the scroll and mes
     };
   });
   assert.deepEqual(pending, { gap: 0, card: true });
-  const before = await positions(page);
   await step(page, "phase", "answered");
   assert.equal(await page.locator(".approval-card").count(), 0);
   assert.match(
@@ -392,40 +418,4 @@ test("the waiting line breathes, and holds still for readers who reduce motion",
   assert.equal(await motion(), "none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   assert.equal(await motion(), "t2e-breathe");
-});
-
-const receipt = (over: object) =>
-  ({ id: "d", kind: "command", state: "answered", prompt: "Run it", answer: "", ...over }) as never;
-
-test("decision receipts", () => {
-  const run = (t: Text) => [
-    outcomeText(receipt({ state: "expired" }), t),
-    outcomeText(receipt({ answer: "deny" }), t),
-    outcomeText(receipt({ kind: "question", answer: '{"a":"Blue"}' }), t),
-    outcomeText(receipt({ kind: "loginCode", state: "filled" }), t),
-    outcomeText(receipt({ kind: "loginCode", state: "changed" }), t),
-    outcomeText(receipt({ plan: {} }), t),
-    outcomeText(receipt({ answer: "approve_run" }), t),
-    outcomeText(receipt({ answer: "approve" }), t),
-  ];
-  assert.deepEqual(run(textFor("ko")), [
-    "만료됨",
-    "✕ 거절됨",
-    "답변: Blue",
-    "✓ 입력됨",
-    "입력칸이 바뀜",
-    "✓ 계획 승인",
-    "✓ 실행됨 · 이 작업 동안 허용",
-    "✓ 실행됨 · 이번만 허용",
-  ]);
-  assert.deepEqual(run(textFor("en")), [
-    "Expired",
-    "✕ Denied",
-    "Answer: Blue",
-    "✓ Entered",
-    "Input field changed",
-    "✓ Plan approved",
-    "✓ Ran · allowed for this task",
-    "✓ Ran · allowed this once",
-  ]);
 });

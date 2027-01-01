@@ -19,9 +19,9 @@ test("coalesces typing and never restores an already sent draft", (t) => {
       },
     },
   });
-  for (let i = 0; i < 60; i++) saveDraft("session-a", "안녕".repeat(i + 1));
+  for (let i = 0; i < 60; i++) saveDraft("session-a", "hi".repeat(i + 1));
   assert.equal(writes, 0);
-  assert.equal(readDraft("session-a"), "안녕".repeat(60));
+  assert.equal(readDraft("session-a"), "hi".repeat(60));
   flushDrafts();
   assert.equal(writes, 1);
   saveDraft("session-a", "must not reappear");
@@ -73,11 +73,13 @@ test("draft subscriptions isolate keys and trimmed presence", async (t) => {
       createElement(Presence, { key: "has" }),
     ]),
   );
+  await act(() => saveDraft("a", "  "));
+  assert.deepEqual(presence, [false]);
   await act(() => saveDraft("a", "x"));
   await act(() => store.updateDraft("a", (v) => `${v}y`));
   await act(() => saveDraft("a", "xy"));
   await act(() => saveDraft("a", "z".repeat(50)));
   await act(() => clearDraft("a"));
-  assert.deepEqual(seen, ["a", "b", "ax", "axy", `a${"z".repeat(50)}`, "a"]);
+  assert.deepEqual(seen, ["a", "b", "a  ", "ax", "axy", `a${"z".repeat(50)}`, "a"]);
   assert.deepEqual(presence, [false, true, false]);
 });

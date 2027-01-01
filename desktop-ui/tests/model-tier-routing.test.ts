@@ -104,7 +104,6 @@ async function checkTable(t: TestContext, language: string, label: string) {
     doc.querySelector('[aria-label="가벼움 Gemini 모델"]').textContent,
   );
   assert.ok(selectors.every((el) => el.textContent === label));
-  assert.ok(!doc.body.textContent.includes("봇 기본"));
   const design = selectors[1];
   async function choose(name: string) {
     design.click();

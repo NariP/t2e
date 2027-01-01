@@ -1120,6 +1120,30 @@
   {
     "suite": "node",
     "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "icon buttons have names, take an icon size and leave glyph and cell sizes to the shared stylesheet",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "screen stylesheets leave icon button sizes and strokes to the shared stylesheet",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "a signal sent right after a host command belongs in the command table and an allowed send must still exist",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
     "name": "moved parts use only class names a stylesheet rule or Tailwind defines",
     "ids": [
       "static-checks"
@@ -1137,22 +1161,6 @@
     "suite": "node",
     "file": "tests/factory/desktop-ui-guards.test.mjs",
     "name": "the desktop UI has no guard problems",
-    "ids": [
-      "static-checks"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/factory/desktop-ui-guards.test.mjs",
-    "name": "notice tooltips and action menus are drawn on the popover surface and highlight items with the accent tokens",
-    "ids": [
-      "static-checks"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/factory/desktop-ui-guards.test.mjs",
-    "name": "the cloud release stage box sits on the muted surface token rather than a text color",
     "ids": [
       "static-checks"
     ]

@@ -381,13 +381,178 @@ export function inspectColors(file, code) {
   return file.endsWith(".css") ? inspectStyles(file, code) : inspectScript(file, code);
 }
 
-export function themeBlocks(code) {
+function themeBlocks(code) {
   const blocks = new Map();
   for (const m of code.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
     const names = new Set([...m[2].matchAll(/(--[\w-]+)\s*:/gu)].map((d) => d[1]));
-    if (names.size) blocks.set(m[1].trim(), names);
+    if (names.size)
+      blocks.set(m[1].trim(), { names, line: lineAt(code, m.index + m[0].search(/\S/u)) });
   }
   return blocks;
+}
+
+const THEME_INDEX = "index.css";
+const THEME_TOKENS = [
+  ..."background foreground card card-foreground popover popover-foreground primary primary-foreground secondary secondary-foreground muted muted-foreground accent accent-foreground destructive destructive-foreground border input ring chart-1 chart-2 chart-3 chart-4 chart-5 sidebar sidebar-foreground sidebar-primary sidebar-primary-foreground sidebar-accent sidebar-accent-foreground sidebar-border sidebar-ring brand brand-foreground".split(
+    " ",
+  ),
+  ...["success", "warning", "info", "error", "neutral"].flatMap((tone) =>
+    ["", "-surface", "-fill"].map((suffix) => `status-${tone}${suffix}`),
+  ),
+].map((name) => `--${name}`);
+const THEME_COLOR_NAME = /^--(?:green|mint|pink|red|blue|white|black)(?:-|$)/u;
+const THEME_MAPPED =
+  /^--(?:background|foreground|card|popover|primary|secondary|muted|accent|destructive|border|input|ring|chart-\d|sidebar|brand|status-)/u;
+
+export function inspectTheme(theme, index, required = THEME_TOKENS) {
+  const problems = [];
+  const report = (file, line, message) => problems.push({ file, line, message });
+  const blocks = themeBlocks(theme);
+  for (const selector of [":root", ".dark"])
+    if (!blocks.has(selector))
+      report(THEME_FILE, 1, `the theme has no ${selector} block that sets tokens`);
+  const base = blocks.get(":root");
+  if (!base) return problems;
+  for (const [selector, { names, line }] of blocks) {
+    for (const name of base.names)
+      if (!names.has(name))
+        report(THEME_FILE, line, `${selector} does not set ${name}, which :root sets`);
+    for (const name of names)
+      if (!base.names.has(name))
+        report(THEME_FILE, line, `${selector} sets ${name}, which :root does not set`);
+  }
+  for (const name of required)
+    if (!base.names.has(name)) report(THEME_FILE, base.line, `the theme is missing ${name}`);
+  for (const name of base.names) {
+    if (THEME_COLOR_NAME.test(name))
+      report(
+        THEME_FILE,
+        base.line,
+        `${name} is named after a color: name a token after what it is used for`,
+      );
+    const mapped = `--color-${name.slice(2)}: var(${name});`;
+    if (!name.startsWith("--shadow-") && THEME_MAPPED.test(name) && !index.includes(mapped))
+      report(THEME_INDEX, 1, `Tailwind does not map ${name}: add "${mapped}" to @theme`);
+  }
+  return problems;
+}
+
+const ICON_STYLES = "components/ui/icon-buttons.css";
+const ICON_SIZE = /\bsize=(?:"icon(?:-xs|-sm|-lg)?"|\{[^}]*"icon[^"]*")/u;
+const ICON_OWN_SIZE = [
+  (tag, contents) => /\b(?:size|strokeWidth)=/u.test(contents),
+  (tag) => /\b(?:w|h|size)-\d/u.test(tag),
+  (tag) => /style=\{[^}]*\b(?:width|height):/u.test(tag),
+];
+
+export function inspectIconButtons(file, code) {
+  if (!file.endsWith(".tsx") || !code.includes("<Button")) return [];
+  const problems = [];
+  const icons = new Set();
+  const ast = parseSync(code, {
+    configFile: false,
+    babelrc: false,
+    parserOpts: { plugins: ["typescript", "jsx"] },
+  });
+  traverse(ast, {
+    ImportDeclaration({ node }) {
+      if (node.source.value === "lucide-react")
+        for (const item of node.specifiers) icons.add(item.local.name);
+    },
+    JSXElement({ node }) {
+      const opening = node.openingElement;
+      const tag = code.slice(opening.start, opening.end);
+      if (!/^<Button\s/u.test(tag)) return;
+      const contents = code.slice(opening.end, node.end);
+      const report = (message) => problems.push({ file, line: opening.loc.start.line, message });
+      if (!ICON_SIZE.test(tag)) {
+        const only = contents.match(/^\s*<(\w+)[^<>]*\/>\s*<\/Button>$/u)?.[1];
+        if (only && icons.has(only))
+          report(`<Button> that holds only <${only}> needs an icon size such as size="icon"`);
+        return;
+      }
+      if (!tag.includes("aria-label=")) report("icon button without aria-label: name what it does");
+      if (ICON_OWN_SIZE.some((sets) => sets(tag, contents)))
+        report(`icon button sets its own glyph or cell size: sizes come from ${ICON_STYLES}`);
+    },
+  });
+  return problems;
+}
+
+const ICON_SELECTOR =
+  /\[data-icon-button|\[data-size=["']icon|\.(?:app-history|topbar-right|session-pane-heading|bot-pane-actions|message-feedback-actions|notice-card-actions|browser-toolbar|workbench-tabs|compact-composebar|failed-message-actions)\b[^,]*\bbutton(?:\b[^,]*)?$|\.(?:energy-trigger|context-indicator|composer-tools-trigger|voice-input-trigger|panel-reopen|project-nav-toggle|attachment-remove|journal-brief-remove)\b/u;
+const ICON_DIMENSION =
+  /(?:^|;)\s*(?:(?:min-|max-)?(?:height|width)|stroke-width|inline-size|block-size)\s*:\s*[0-9.]/u;
+
+export function inspectIconStyles(file, code) {
+  if (!file.endsWith(".css") || file === ICON_STYLES) return [];
+  const problems = [];
+  for (const rule of code.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    const selectors = rule[1].trim();
+    if (!ICON_SELECTOR.test(selectors) || !ICON_DIMENSION.test(rule[2])) continue;
+    problems.push({
+      file,
+      line: lineAt(code, rule.index + rule[1].search(/\S/u)),
+      message: `${selectors} sets an icon button's size or stroke: they come from ${ICON_STYLES}`,
+    });
+  }
+  return problems;
+}
+
+const COMMAND_SIGNALS = "lib/command-signals.ts";
+const UI_ONLY_SIGNALS = new Set(
+  "warning openBot openBrowser openRoutine settingsTab assistantResume captureSource captureOpen botHandoff uiRequest addonRequest terminalFocus navigate botSeen openChatLink remoteSettings compactionStart compactionEnd closeActiveTab openGuide browserOpen language".split(
+    " ",
+  ),
+);
+const SENDS_NOT_AFTER_COMMAND = {
+  "features/onboarding/bridge.ts guideChange":
+    "guide.write tells the guide screens after its own profile write in both browser and app modes",
+  "lib/language-packs.ts guideChange":
+    "choosing a language changes the guide's profile section in the core; this tells the guide screens, as guide.write does",
+  "lib/settings.ts profileSync": "profile sync finished after reads; no command changed data",
+  "components/followup-composer.tsx workspaceChange":
+    "refreshes after a failed hold so the queue drops its optimistic state",
+  "lib/use-live-reply.ts workspaceChange": "a streamed reply finished; no command was called",
+};
+const HOST_CALL = /\b(?:call|invoke|poll|hostCommand)\s*(?:<[^>]*>)?\s*\(/u;
+const SIGNAL_SEND = /signals\.([A-Za-z]+)\.send\(/gu;
+const SEND_SPAN = 12;
+
+export function signalSends(file, code) {
+  const lines = code.split("\n");
+  const found = [];
+  lines.forEach((text, index) => {
+    for (const [, topic] of text.matchAll(SIGNAL_SEND)) {
+      if (UI_ONLY_SIGNALS.has(topic)) continue;
+      const before = lines.slice(Math.max(0, index - SEND_SPAN), index + 1).join("\n");
+      found.push({ file, topic, line: index + 1, afterHost: HOST_CALL.test(before) });
+    }
+  });
+  return found;
+}
+
+export function signalSendProblems(sends, allowed = SENDS_NOT_AFTER_COMMAND) {
+  const problems = [];
+  const used = new Set();
+  for (const { file, topic, line, afterHost } of sends) {
+    const key = `${file} ${topic}`;
+    if (Object.hasOwn(allowed, key)) used.add(key);
+    else if (afterHost)
+      problems.push({
+        file,
+        line,
+        message: `signals.${topic}.send right after a host command: list the command in ${COMMAND_SIGNALS} so it publishes once it succeeds`,
+      });
+  }
+  for (const key of Object.keys(allowed))
+    if (!used.has(key))
+      problems.push({
+        file: key.split(" ")[0],
+        line: 0,
+        message: `${key} is allowed as a send that follows no command, but the send is gone: remove it from SENDS_NOT_AFTER_COMMAND`,
+      });
+  return problems;
 }
 
 const CLASS_CALLS = new Set(["cn", "clsx", "cx"]);
@@ -589,7 +754,7 @@ export const MAX_TSX_LINES = 400;
 export const LEGACY_TSX_LINE_BUDGET = {
   "../../addons/youtube-player/ui/panel.tsx": 1059,
   "App.tsx": 948,
-  "components/bot-avatar.tsx": 418,
+  "components/bot-avatar.tsx": 413,
   "components/bot-roster.tsx": 401,
   "components/bot-settings.tsx": 595,
   "components/browser-workspace.tsx": 590,
@@ -597,10 +762,9 @@ export const LEGACY_TSX_LINE_BUDGET = {
   "components/chat-blocks/agent-ui.tsx": 418,
   "components/cloud-build-approvals.tsx": 549,
   "components/cloud-releases.tsx": 641,
-  "components/custom-provider-registry.tsx": 468,
+  "components/custom-provider-registry.tsx": 403,
   "components/deployment-dashboard.tsx": 849,
   "components/github-actions.tsx": 756,
-  "components/insights-panel.tsx": 411,
   "components/journal-panel.tsx": 758,
   "components/model-settings.tsx": 547,
   "components/project-desk.tsx": 438,
@@ -612,9 +776,8 @@ export const LEGACY_TSX_LINE_BUDGET = {
   "components/session-banners.tsx": 412,
   "components/settings-panel.tsx": 407,
   "components/simulator-panel.tsx": 522,
-  "components/suggestions-panel.tsx": 413,
   "components/swarm-board-panel.tsx": 631,
-  "components/today-workspace.tsx": 852,
+  "components/today-workspace.tsx": 851,
   "components/vault-panel.tsx": 680,
   "components/virtual-messages.tsx": 580,
   "features/inbox/InboxPanel.tsx": 732,
@@ -643,6 +806,7 @@ export async function inspectDesktopUi(root = ROOT) {
   const styled = new Set();
   const cssFiles = new Map();
   const scoped = [];
+  const sends = [];
   const totals = { alert: 0, locale: 0, clipboard: 0 };
   for (const entry of entries) {
     if (!entry.isFile() || /\.(test|d)\.tsx?$/u.test(entry.name)) continue;
@@ -651,11 +815,17 @@ export async function inspectDesktopUi(root = ROOT) {
     const script = /\.tsx?$/u.test(entry.name);
     if (!script && !entry.name.endsWith(".css")) continue;
     const code = await readFile(path, "utf8");
+    const core = !file.startsWith("../");
     if (script) problems.push(...inspectSource(file, code, totals), ...inspectFileSize(file, code));
     else {
-      if (!file.startsWith("../")) cssFiles.set(file, code);
+      if (core) cssFiles.set(file, code);
       for (const name of stylesheetClasses(code)) styled.add(name);
     }
+    if (core && script) {
+      problems.push(...inspectIconButtons(file, code));
+      sends.push(...signalSends(file, code));
+    }
+    if (core) problems.push(...inspectIconStyles(file, code));
     if (classScope(file)) scoped.push([file, code]);
     problems.push(...inspectColors(file, code), ...inspectAddonNames(file, code));
   }
@@ -664,6 +834,8 @@ export async function inspectDesktopUi(root = ROOT) {
     problems.push(...inspectClasses(file, code, styled, utilities), ...inspectLayout(file, code));
   problems.push(
     ...cssProblems(cssFiles),
+    ...inspectTheme(cssFiles.get(THEME_FILE) ?? "", cssFiles.get(THEME_INDEX) ?? ""),
+    ...signalSendProblems(sends),
     ...errorBudgetProblems(await errorTallyOf(root)),
     ...sharedUiBudgetProblems(totals),
   );

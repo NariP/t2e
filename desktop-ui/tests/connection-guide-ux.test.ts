@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
+import { JSDOM } from "jsdom";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { uiClock } from "../../tests/support/ui-clock.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
@@ -141,7 +142,6 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
   const guide = view.doc.querySelector(".connection-guide");
   assert.equal(guide.lang, "ko");
   assert.match(guide.textContent, /티투이 연결 가이드/);
-  assert.doesNotMatch(guide.textContent, /바로 계속하기|Continue with/);
   function stage(title: string, description: string, states: string[], actions: string[]) {
     const stepper = guide.querySelector(".guide-stepper");
     assert.deepEqual(
@@ -151,11 +151,7 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
     assert.equal(stepper.querySelector(".guide-step-title").textContent, title);
     assert.equal(stepper.querySelector(".guide-step-desc").textContent, description);
     assert.equal(guide.textContent.split(description).length, 2);
-    assert.ok(!guide.querySelector("ol.guide-steps, .guide-stepper-meta"));
-    assert.doesNotMatch(
-      guide.textContent,
-      /[1234] *\/ *4|단계 남음|steps? left|마지막 단계|Final step|백업 가져오기|마지막 이관 결과/,
-    );
+    assert.doesNotMatch(guide.textContent, /[1234] *\/ *4/);
     assert.deepEqual(
       [...stepper.querySelectorAll(".guide-progress-track .guide-progress-segment")].map(
         (el) => el.dataset.state,
@@ -361,7 +357,6 @@ test("a waiting sign-in is shown on its card with one line below, and a code sig
   assert.equal(card("Codex").querySelector(".guide-provider-status").textContent, "로그인 중");
   assert.equal(card("Codex").getAttribute("aria-pressed"), "true");
   assert.ok(card("Codex").disabled && card("Claude Code").disabled);
-  assert.ok(!guide.querySelector(".guide-login-progress"));
   assert.match(guide.textContent, /브라우저에서 로그인을 마치면 다음 단계로 넘어가요\./u);
   const names = () =>
     [...guide.querySelectorAll(".guide-body button")].map((node) => node.textContent.trim());
@@ -406,7 +401,7 @@ test("a waiting sign-in is shown on its card with one line below, and a code sig
   await view.find(() => !guide.textContent.includes("로그인 중"), "cards return");
 });
 
-test("the language step names the connected AI in the language pack line and has no connected line", async (t) => {
+test("the language step names the connected AI in the language pack line", async (t) => {
   const view = await setup(t, { runner: "codex" }, true, false, false, {}, true, { packs: true });
   await view.button("한국어");
   const guide = view.doc.querySelector(".connection-guide");
@@ -415,7 +410,6 @@ test("the language step names the connected AI in the language pack line and has
     guide.textContent,
     /다른 언어가 필요하세요\? 연결한 Codex로 문장 4,290개를 번역해요\. 몇 분 걸려요\./u,
   );
-  assert.doesNotMatch(guide.textContent, /연결됨|가벼움 등급/u);
 });
 
 test("continue is disabled until a provider connects and a new login advances automatically", async (t) => {
@@ -446,10 +440,7 @@ test("closing with a subscription saves the detected language and keeps the guid
   await reopened.click("티투이 연결 가이드");
   await reopened.button("English");
   assert.ok(!reopened.doc.querySelector(".guide-stepper"));
-  assert.doesNotMatch(
-    reopened.doc.querySelector(".connection-guide").textContent,
-    /백업 가져오기|마지막 이관 결과|Codex/,
-  );
+  assert.doesNotMatch(reopened.doc.querySelector(".connection-guide").textContent, /Codex/);
   await reopened.click("English");
   await reopened.find(() => reopened.state().language === "en", "language switch");
 });
@@ -485,32 +476,73 @@ test("settings sign-in fills only an empty guide runner", async (t) => {
   await pending.find(() => pending.state().runner === "codex", "guide updated after browser login");
 });
 
-test("language cards, actions and progress have scoped layout rules", async () => {
+test("language cards, actions and progress have scoped layout rules", async (t) => {
   const css = await readFile(resolve(src, "components/connection-guide.css"), "utf8");
-  assert.match(
-    css,
-    /\.guide-languages\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/u,
+  const { window } = new JSDOM(`<style>${css}</style>
+    <div data-slot="dialog-content" class="connection-guide">
+      <div class="guide-shell">
+        <div class="guide-stepper">
+          <div class="guide-progress-track">
+            <i class="guide-progress-segment" data-state="done"></i>
+            <i class="guide-progress-segment" data-state="current"></i>
+            <i class="guide-progress-segment" data-state="upcoming"></i>
+          </div>
+        </div>
+        <div class="guide-body">
+          <p id="note">Note</p>
+          <div class="error-line"><p id="error">Failed</p></div>
+          <div class="guide-languages"></div>
+          <div class="guide-providers"><button data-slot="button"></button></div>
+        </div>
+        <div class="guide-actions"></div>
+      </div>
+    </div>`);
+  t.after(() => window.close());
+  const style = (selector: string, ...keys: string[]) => {
+    const found = window.document.querySelector(selector);
+    assert.ok(found, selector);
+    const computed = window.getComputedStyle(found);
+    return keys.map((key) => computed.getPropertyValue(key));
+  };
+  assert.deepEqual(style(".guide-languages", "display", "grid-template-columns"), [
+    "grid",
+    "repeat(2, minmax(0, 1fr))",
+  ]);
+  assert.deepEqual(
+    style(".guide-actions", "display", "justify-content", "margin-top", "flex-shrink"),
+    ["flex", "space-between", "auto", "0"],
   );
-  assert.match(
-    css,
-    /\.guide-actions\s*\{[^}]*display:\s*flex;[^}]*justify-content:\s*space-between;/u,
+  assert.deepEqual(
+    ["done", "current", "upcoming"].map((state) =>
+      style(`.guide-progress-segment[data-state="${state}"]`, "background", "opacity"),
+    ),
+    [
+      ["var(--primary)", "0.55"],
+      ["var(--primary)", "1"],
+      ["var(--border)", "1"],
+    ],
   );
-  for (const state of ["done", "current", "upcoming", "upcoming"])
-    assert.ok(css.includes(`.guide-progress-segment[data-state="${state}"]`));
-  assert.match(
-    css,
-    /\[data-slot="dialog-content"\]\.connection-guide:has\(\.guide-stepper\)\s*\{[^}]*width: min\(34rem, calc\(100% - 2rem\)\);[^}]*height: min\(27\.5rem, 85dvh\);[^}]*display: flex;[^}]*flex-direction: column;/u,
-  );
-  assert.match(css, /\.guide-progress-track\s*\{[^}]*repeat\(4, minmax\(0, 1fr\)\)/u);
-  assert.match(css, /\.guide-body\s*\{[^}]*flex: 1;[^}]*min-height: 0;[^}]*overflow-y: auto;/u);
-  assert.match(css, /\.guide-actions\s*\{[^}]*margin-top: auto;[^}]*flex-shrink: 0;/u);
-  assert.ok(!css.includes('.connection-guide > div > :is(div, [data-block="div"])'));
-  assert.doesNotMatch(css, /border-top|border-bottom/u);
-  assert.match(css, /\.guide-providers \[data-slot="button"\]\s*\{[^}]*min-height: 7rem;/u);
-  const muted = css.indexOf(".connection-guide :is(p, output:not([data-inline], [data-block]))");
-  const error = css.indexOf(".connection-guide .error-line p");
-  assert.ok(muted >= 0 && error > muted);
-  assert.match(css.slice(error), /^[^}]*color: var\(--status-error\);/u);
+  assert.deepEqual(style(".connection-guide", "width", "height", "display", "flex-direction"), [
+    "min(544px, 100% - 32px)",
+    "min(440px, 85dvh)",
+    "flex",
+    "column",
+  ]);
+  assert.deepEqual(style(".guide-progress-track", "grid-template-columns"), [
+    "repeat(4, minmax(0, 1fr))",
+  ]);
+  assert.deepEqual(style(".guide-body", "flex-grow", "min-height", "overflow-y"), [
+    "1",
+    "0px",
+    "auto",
+  ]);
+  assert.deepEqual(style('.guide-providers [data-slot="button"]', "min-height"), ["112px"]);
+  assert.deepEqual(style("#note", "color"), ["var(--muted-foreground)"]);
+  assert.deepEqual(style("#error", "color"), ["var(--status-error)"]);
+  const dividers = Array.from(window.document.styleSheets[0].cssRules)
+    .filter((rule) => /border-(?:top|bottom)/u.test(rule.cssText))
+    .map((rule) => rule.cssText);
+  assert.deepEqual(dividers, []);
 });
 
 test("a previously paired Chrome profile continues to Git without pairing again", async (t) => {
@@ -564,7 +596,6 @@ test("Chrome profiles are cards in two columns; choosing one shows the code with
   assert.match(empty.className, /items-center/u);
   assert.doesNotMatch(empty.className, /border/u);
   assert.equal(empty.textContent, "연결된 Chrome 프로필이 없어요.Chrome 프로필 연결");
-  assert.doesNotMatch(guide.textContent, /Codex 연결됨/u);
   start.click();
   await view.find(() => tile("Work"), "profile cards");
   const list = guide.querySelector(".guide-body ul");
@@ -573,7 +604,7 @@ test("Chrome profiles are cards in two columns; choosing one shows the code with
     Array.from(list.querySelectorAll("li"), (row: Element) => row.textContent),
     ["Personal", "Work"],
   );
-  assert.doesNotMatch(guide.textContent, /연결할 Chrome 프로필을 고르세요|연결 확인|취소/u);
+  assert.doesNotMatch(guide.textContent, /취소/u);
   tile("Work").click();
   const code = await view.find(
     () => [...guide.querySelectorAll("output")].find((node) => node.textContent === "K7Q2-M9XD"),

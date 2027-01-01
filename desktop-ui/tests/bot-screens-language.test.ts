@@ -24,7 +24,7 @@ async function screens(t: TestContext, language: Language) {
       import { BotWorkLog } from "./components/bot-work-log";
       import { BotPermissionsFields } from "./components/bot-permissions-fields";
       import { SoulDiffCard } from "./components/bot-settings";
-      import { BeforeAfterVerificationCard } from "./components/suggestions-panel";
+      import { BeforeAfterVerificationCard } from "./components/before-after-card";
       import { SwarmBoardPanel } from "./components/swarm-board-panel";
       import { TaskOutcomeCard } from "./components/task-outcome-card";
       import { TaskResults } from "./components/task-results";

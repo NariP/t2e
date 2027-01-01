@@ -10,28 +10,20 @@ import {
 } from "@/lib/usage";
 import { useOrgSessions, useWorkspaceProjects } from "@/lib/use-workspace";
 import { useMemo } from "react";
-import { type LocalInsightsSummary, buildLocalInsights, insightCounts } from "./insights-policy";
+import { buildLocalInsights, insightCounts } from "./insights-policy";
 import type { WorkSeed } from "./project-workspace";
 import { Button } from "./ui/button";
 import { StatusBadge } from "./ui/status-badge";
 import "./insights-panel.css";
 
-export {
-  buildLocalInsights,
-  type InsightHotspot,
-  type LocalInsightsSummary,
-} from "./insights-policy";
-
 export function InsightsPanel({
   org,
   report,
   onOpenSession,
-  overrideData,
 }: {
   org: string;
   report?: UsageReport | null;
   onOpenSession?: (seed: WorkSeed) => void;
-  overrideData?: LocalInsightsSummary;
 }) {
   const t = useText();
   const { allProjects } = useWorkspaceProjects(org);
@@ -40,7 +32,6 @@ export function InsightsPanel({
 
   const computed = useMemo(
     () =>
-      overrideData ??
       buildLocalInsights(
         {
           org,
@@ -50,7 +41,7 @@ export function InsightsPanel({
         },
         t,
       ),
-    [overrideData, org, allProjects, bots, sessions, t],
+    [org, allProjects, bots, sessions, t],
   );
 
   const reportTotals = report?.rows.length ? summarizeUsage(report.rows) : null;

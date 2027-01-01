@@ -20,7 +20,7 @@ export type CustomLlmProvider = {
   capabilities: ProviderCapability[];
 };
 
-export const PROTOCOL_DEFAULT_CAPABILITIES: Record<ProviderProtocol, ProviderCapability[]> = {
+const PROTOCOL_DEFAULT_CAPABILITIES: Record<ProviderProtocol, ProviderCapability[]> = {
   "openai-compatible": ["tools", "vision"],
   "anthropic-api": ["tools", "vision", "codeMode"],
   "ollama-lmstudio": ["local"],

@@ -1,5 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { type Text, useText } from "@/features/organizations/language";
+import { useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import {
   type ProviderProfile,
@@ -17,60 +17,31 @@ import { Select } from "./ui/select";
 import { StatusBadge } from "./ui/status-badge";
 import "./custom-provider-registry.css";
 
-type ProfileOption = Pick<RunnerProfile, "id" | "label" | "isActive" | "accountHint" | "connected">;
+type ProfileOption = Pick<RunnerProfile, "id" | "label" | "isActive" | "accountHint">;
 
-export { resolveEffectiveProfile };
-
-function formatProfileOption(t: Text, profile: ProfileOption): string {
+function formatProfileOption(profile: ProfileOption): string {
   const hint = profile.accountHint ? ` (${profile.accountHint})` : "";
-  const status = profile.connected ? "" : ` · ${t("Sign-in needed", "로그인 필요")}`;
-  return `${profile.label}${hint}${status}`;
+  return `${profile.label}${hint}`;
 }
 
-type SwitchProps = {
-  runner: string;
-  profiles?: ProfileOption[];
-  providerId?: string;
-  orgId?: string | null;
-  globalDefaultId?: string | null;
-  pinnedProfileId?: string | null;
-  scopeKind?: "bot" | "session";
-  runningCount?: number;
-  disabled?: boolean;
-  onSelectGlobal?: (profileId: string) => void;
-  onSelectPinned?: (profileId: string | null) => void;
-};
+type SwitchProps = { runner: string; providerId: string; disabled?: boolean };
 
 export function MultiProfileSwitcher(props: SwitchProps) {
-  if (
-    !p2Available() ||
-    props.onSelectGlobal ||
-    props.onSelectPinned ||
-    (!props.providerId && props.profiles)
-  ) {
-    return <ProfileControls {...props} />;
-  }
-  const providerId = props.providerId ?? props.runner;
-  return (
-    <LiveProfiles
-      {...props}
-      key={JSON.stringify([providerId, props.orgId])}
-      providerId={providerId}
-    />
-  );
+  if (!p2Available()) return null;
+  return <LiveProfiles {...props} key={props.providerId} />;
 }
 
-function LiveProfiles(props: SwitchProps & { providerId: string }) {
+function LiveProfiles(props: SwitchProps) {
   const t = useText();
-  const { providerId, orgId = null } = props;
+  const { providerId } = props;
   const [rows, setRows] = useState<ProviderProfile[]>();
   const { busy, error, run: execute, setError } = useAction("");
-  const [count, setCount] = useState(props.runningCount);
+  const [count, setCount] = useState<number>();
   const [label, setLabel] = useState("");
   const [alias, setAlias] = useState("");
   useEffect(() => {
     let live = true;
-    void p2.customProviderProfilesList(providerId, orgId).then(
+    void p2.customProviderProfilesList(providerId).then(
       (list) => {
         if (live) setRows(list);
       },
@@ -87,7 +58,7 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
     return () => {
       live = false;
     };
-  }, [setError, providerId, orgId]);
+  }, [setError, providerId]);
 
   const update = (work: () => Promise<void>) => {
     if (busy || props.disabled) return;
@@ -97,14 +68,13 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
   };
   const switchDefault = (id: string) =>
     update(async () => {
-      const result = requireP2(await p2.customProviderProfileSwitch(providerId, id, orgId));
+      const result = requireP2(await p2.customProviderProfileSwitch(providerId, id));
       setRows((current) =>
         current?.map((item) => ({ ...item, isActive: item.id === result.activeProfileId })),
       );
       setCount(result.runningSessionsUnaffected);
     });
-  const reload = async () =>
-    setRows(requireP2(await p2.customProviderProfilesList(providerId, orgId)));
+  const reload = async () => setRows(requireP2(await p2.customProviderProfilesList(providerId)));
   const add = () =>
     update(async () => {
       if (alias.trim() && !validVaultAlias(alias.trim())) {
@@ -119,7 +89,7 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
       requireP2(
         await p2.customProviderProfileAdd({
           providerId,
-          orgId,
+          orgId: null,
           id: crypto.randomUUID(),
           label: label.trim(),
           vaultKeyAlias: alias.trim(),
@@ -131,7 +101,7 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
     });
   const remove = (id: string) =>
     update(async () => {
-      requireP2(await p2.customProviderProfileDelete(providerId, id, orgId));
+      requireP2(await p2.customProviderProfileDelete(providerId, id));
       await reload();
     });
   const disabled = busy || props.disabled;
@@ -139,8 +109,8 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
   return (
     <>
       <ProfileControls
-        {...props}
-        profiles={rows.map((row) => ({ ...row, accountHint: row.vaultKeyAlias, connected: true }))}
+        runner={props.runner}
+        profiles={rows.map((row) => ({ ...row, accountHint: row.vaultKeyAlias }))}
         globalDefaultId={rows.find((row) => row.isActive)?.id ?? null}
         onSelectGlobal={switchDefault}
         disabled={disabled}
@@ -190,31 +160,24 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
 
 function ProfileControls({
   runner,
-  profiles = [],
+  profiles,
   globalDefaultId,
-  pinnedProfileId,
-  scopeKind = "session",
   runningCount = 0,
   disabled = false,
   onSelectGlobal,
-  onSelectPinned,
-}: SwitchProps) {
+}: {
+  runner: string;
+  profiles: ProfileOption[];
+  globalDefaultId: string | null;
+  runningCount?: number;
+  disabled?: boolean;
+  onSelectGlobal: (profileId: string) => void;
+}) {
   const t = useText();
   if (!profiles.length) return null;
 
-  const resolution = resolveEffectiveProfile({ profiles, globalDefaultId, pinnedProfileId });
-  const isBot = scopeKind === "bot";
-  const pinnedLabel = isBot
-    ? t("Pinned bot profile", "봇 고정 프로필")
-    : t("Pinned session profile", "세션 고정 프로필");
-  const pinnedSelectLabel = isBot
-    ? t("{runner} pinned bot profile", "{runner} 봇 고정 프로필", { runner })
-    : t("{runner} pinned session profile", "{runner} 세션 고정 프로필", { runner });
-  const effectiveLabel = resolution.effectiveProfile
-    ? resolution.effectiveProfile.label
-    : t("Not chosen", "미선택");
-  const sourceLabel =
-    resolution.source === "pinned" ? t("Pinned", "고정 적용") : t("Global default", "전역 기본");
+  const effective = resolveEffectiveProfile({ profiles, globalDefaultId }).effectiveProfile;
+  const effectiveLabel = effective ? effective.label : t("Not chosen", "미선택");
 
   return (
     <section
@@ -229,38 +192,19 @@ function ProfileControls({
             value={
               globalDefaultId ?? profiles.find((item) => item.isActive)?.id ?? profiles[0]?.id ?? ""
             }
-            disabled={disabled || !onSelectGlobal}
-            onValueChange={(value) => onSelectGlobal?.(value)}
+            disabled={disabled}
+            onValueChange={onSelectGlobal}
             options={profiles.map((item) => ({
               value: item.id,
-              label: formatProfileOption(t, item),
+              label: formatProfileOption(item),
             }))}
           />
         </div>
-
-        {onSelectPinned && (
-          <div className="multi-profile-field">
-            <span>{pinnedLabel}</span>
-            <Select
-              label={pinnedSelectLabel}
-              value={pinnedProfileId ?? ""}
-              disabled={disabled}
-              onValueChange={(value) => onSelectPinned(value || null)}
-              options={[
-                { value: "", label: t("Follow global default", "전역 기본 따름") },
-                ...profiles.map((item) => ({
-                  value: item.id,
-                  label: formatProfileOption(t, item),
-                })),
-              ]}
-            />
-          </div>
-        )}
       </div>
 
       <div className="multi-profile-footer">
-        <StatusBadge tone={resolution.source === "pinned" ? "info" : "neutral"}>
-          {sourceLabel}: {effectiveLabel}
+        <StatusBadge tone="neutral">
+          {t("Global default", "전역 기본")}: {effectiveLabel}
         </StatusBadge>
         <span>
           {runningCount === 1

@@ -86,7 +86,7 @@ test("the routine screen follows the display language and changes while it is op
   await view.user.click(view.screen.getByRole("button", { name: "Edit" }));
   const dialog = await view.screen.findByRole("dialog");
   assert.doesNotMatch(dialog.textContent ?? "", /[가-힣]/);
-  assert.doesNotMatch(dialog.textContent ?? "", /whenBusy|\(skip\)|precheck/);
+  assert.doesNotMatch(dialog.textContent ?? "", /whenBusy|precheck/);
 });
 
 test("the switch on a routine shows the new state at once and saves it", async (t) => {

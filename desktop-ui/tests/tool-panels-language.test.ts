@@ -49,26 +49,30 @@ const report = {
   pricingDate: "2026-12-01",
 };
 
-const insights = {
-  totalSessions: 1,
-  totalTokens: 82000,
-  avgCacheHitRate: 90,
-  totalPendingFollowUps: 1,
-  hotspots: [
+const workspace = {
+  projects: [{ id: "p-1", name: "CoreApp", org: "personal", path: "/synthetic/core" }],
+  bots: [],
+  sessions: [
     {
-      sessionId: "s-1",
+      id: "s-1",
       projectId: "p-1",
-      projectName: "CoreApp",
-      title: "Fix flaky test",
       provider: "claude",
-      tokens: 82000,
-      cacheHitRate: 90,
-      pendingFollowUps: 1,
+      title: "Fix flaky test",
       status: "completed",
+      archived: false,
+      updatedAt: "2026-12-12T00:00:00Z",
+      usage: {
+        context: { usedTokens: 82000, windowTokens: 200000 },
+        cache_read_input_tokens: 72000,
+        input_tokens: 8000,
+      },
+      followUps: [{ text: "one" }],
+      settingsHistory: [],
+      messages: [],
+      activities: [],
+      approvals: [],
     },
   ],
-  byProject: [{ projectId: "p-1", name: "CoreApp", tokens: 82000, sessions: 1 }],
-  byBot: [],
 };
 
 const cases: Case[] = [
@@ -188,8 +192,9 @@ const cases: Case[] = [
   {
     name: "insights panel",
     setup: `import { InsightsPanel } from "./components/insights-panel";
-      const data = ${JSON.stringify(insights)};`,
-    component: '<InsightsPanel org="all" overrideData={data} onOpenSession={() => {}} />',
+      import { workspaceStore } from "./lib/workspace-store";
+      workspaceStore.setState({ data: ${JSON.stringify(workspace)}, error: "" });`,
+    component: '<InsightsPanel org="all" onOpenSession={() => {}} />',
     en: {
       text: [
         "Local insights",

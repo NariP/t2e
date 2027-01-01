@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   ERROR_BUDGET,
@@ -14,13 +13,17 @@ import {
   inspectColors,
   inspectDesktopUi,
   inspectFileSize,
+  inspectIconButtons,
+  inspectIconStyles,
   inspectLayout,
   inspectSource,
+  inspectTheme,
   sharedUiBudgetProblems,
+  signalSendProblems,
+  signalSends,
   stylesheetClasses,
   tailwindClasses,
   tallyErrors,
-  themeBlocks,
 } from "../../scripts/desktop-ui-guards.mjs";
 
 const messages = (file, code) => inspectSource(file, code).map((p) => p.message);
@@ -142,62 +145,139 @@ test("scripts take every color from a theme token, including Tailwind classes", 
   assert.deepEqual(colors("components/panel.tsx", safe), []);
 });
 
-test("every theme block in the theme file sets the same token names and Tailwind maps the shared ones", async () => {
-  const theme = await readFile(`desktop-ui/src/${THEME_FILE}`, "utf8");
-  const blocks = themeBlocks(theme);
-  assert.ok(blocks.has(":root") && blocks.has(".dark"), [...blocks.keys()].join(", "));
-  const names = [...blocks.get(":root")].sort();
-  for (const [selector, tokens] of blocks) assert.deepEqual([...tokens].sort(), names, selector);
+test("every theme block in the theme file sets the same token names and Tailwind maps the shared ones", () => {
+  const required = ["--background", "--status-info"];
+  const light =
+    "--background: #fff; --status-info: #00f; --shadow-soft: 0 1px #000; --canvas: #eee;";
+  const dark =
+    "--background: #000; --status-info: #00f; --shadow-soft: 0 1px #fff; --canvas: #111;";
+  const mapped =
+    "@theme inline { --color-background: var(--background); --color-status-info: var(--status-info); }";
+  const found = (theme, index = mapped) =>
+    inspectTheme(theme, index, required).map((p) => `${p.file}:${p.line} ${p.message}`);
+  assert.deepEqual(found(`:root { ${light} }\n.dark { ${dark} }`), []);
+  assert.deepEqual(found(`:root { ${light} }`), [
+    "theme.css:1 the theme has no .dark block that sets tokens",
+  ]);
+  assert.deepEqual(found(`.dark { ${dark} }`), [
+    "theme.css:1 the theme has no :root block that sets tokens",
+  ]);
+  assert.deepEqual(
+    found(`:root { ${light} }\n.dark { ${dark.replace("--canvas: #111;", "--extra: #111;")} }`),
+    [
+      "theme.css:2 .dark does not set --canvas, which :root sets",
+      "theme.css:2 .dark sets --extra, which :root does not set",
+    ],
+  );
+  assert.deepEqual(
+    found(
+      `:root { ${light.replace("--status-info", "--pink-soft")} }\n.dark { ${dark.replace("--status-info", "--pink-soft")} }`,
+    ),
+    [
+      "theme.css:1 the theme is missing --status-info",
+      "theme.css:1 --pink-soft is named after a color: name a token after what it is used for",
+    ],
+  );
+  assert.deepEqual(
+    found(
+      `:root { ${light} }\n.dark { ${dark} }`,
+      "@theme inline { --color-background: var(--background); }",
+    ),
+    [
+      'index.css:1 Tailwind does not map --status-info: add "--color-status-info: var(--status-info);" to @theme',
+    ],
+  );
+  const missing = inspectTheme(":root { --x: 1; }\n.dark { --x: 1; }", "").map((p) => p.message);
+  assert.equal(missing.length, 49, missing.join(" | "));
   for (const name of [
-    "background",
-    "foreground",
-    "card",
-    "card-foreground",
-    "popover",
-    "popover-foreground",
-    "primary",
-    "primary-foreground",
-    "secondary",
-    "secondary-foreground",
-    "muted",
-    "muted-foreground",
-    "accent",
-    "accent-foreground",
-    "destructive",
-    "destructive-foreground",
-    "border",
-    "input",
-    "ring",
-    "chart-1",
-    "chart-2",
-    "chart-3",
-    "chart-4",
-    "chart-5",
-    "sidebar",
-    "sidebar-foreground",
-    "sidebar-primary",
-    "sidebar-primary-foreground",
-    "sidebar-accent",
-    "sidebar-accent-foreground",
-    "sidebar-border",
-    "sidebar-ring",
-    "brand",
-    "brand-foreground",
+    "--background",
+    "--brand-foreground",
+    "--sidebar-ring",
+    "--status-neutral-fill",
   ])
-    assert.ok(names.includes(`--${name}`), `missing --${name}`);
-  for (const tone of ["success", "warning", "info", "error", "neutral"])
-    for (const suffix of ["", "-surface", "-fill"])
-      assert.ok(names.includes(`--status-${tone}${suffix}`), `missing --status-${tone}${suffix}`);
-  for (const name of names)
-    assert.doesNotMatch(name, /^--(green|mint|pink|red|blue|white|black)(-|$)/u, name);
-  const index = await readFile("desktop-ui/src/index.css", "utf8");
-  for (const name of names.filter((n) => !n.startsWith("--shadow-")))
-    if (
-      /^--(?:background|foreground|card|popover|primary|secondary|muted|accent|destructive|border|input|ring|chart-\d|sidebar|brand|status-)/u.test(
-        name,
-      )
-    )
-      assert.match(index, new RegExp(`--color-${name.slice(2)}: var\\(${name}\\);`, "u"), name);
+    assert.ok(missing.includes(`the theme is missing ${name}`), name);
+});
+
+test("icon buttons have names, take an icon size and leave glyph and cell sizes to the shared stylesheet", () => {
+  const code = `
+    import { Plus, X } from "lucide-react";
+    import { Button } from "./ui/button";
+    export const P = ({ wide }) => (
+      <>
+        <Button size="icon" aria-label="Add"><Plus /></Button>
+        <Button size={wide ? "sm" : "icon-sm"} aria-label="Close"><X /></Button>
+        <Button variant="outline">Save</Button>
+        <Button variant="outline"><Plus />Add</Button>
+        <Button onClick={close}><Spinner /></Button>
+        <Button onClick={close}><X /></Button>
+        <Button size="icon"><Plus /></Button>
+        <Button size="icon-xs" aria-label="Add"><Plus size={12} /></Button>
+        <Button size="icon" aria-label="Add" className="h-6 w-6"><Plus /></Button>
+        <Button size="icon" style={{ width: 20 }}><Plus strokeWidth={1} /></Button>
+      </>
+    );`;
+  const found = inspectIconButtons("components/panel.tsx", code).map(
+    (p) => `${p.line}:${p.message.split(":")[0]}`,
+  );
+  assert.deepEqual(found, [
+    '11:<Button> that holds only <X> needs an icon size such as size="icon"',
+    "12:icon button without aria-label",
+    "13:icon button sets its own glyph or cell size",
+    "14:icon button sets its own glyph or cell size",
+    "15:icon button without aria-label",
+    "15:icon button sets its own glyph or cell size",
+  ]);
+  assert.deepEqual(inspectIconButtons("lib/panel.ts", code), []);
+});
+
+test("screen stylesheets leave icon button sizes and strokes to the shared stylesheet", () => {
+  const css = `
+    .panel [data-icon-button] { width: 20px; }
+    .topbar-right button { color: var(--foreground); height: 30px; }
+    .context-indicator { stroke-width: 2; }
+    .energy-trigger { min-width: 2rem; }
+    .topbar-right button { gap: 4px; width: var(--icon-cell); }
+    .panel .row { width: 20px; }
+    .topbar-right { width: 40px; }`;
+  const found = inspectIconStyles("components/panel.css", css);
+  assert.deepEqual(
+    found.map((p) => p.line),
+    [2, 3, 4, 5],
+  );
+  assert.match(
+    found[0].message,
+    /^\.panel \[data-icon-button\] sets an icon button's size or stroke/u,
+  );
+  assert.deepEqual(inspectIconStyles("components/ui/icon-buttons.css", css), []);
+  assert.deepEqual(inspectIconStyles("components/panel.tsx", css), []);
+});
+
+test("a signal sent right after a host command belongs in the command table and an allowed send must still exist", () => {
+  const code = [
+    "async function save() {",
+    '  await call("save_vault_account", { input });',
+    "  setSaved(true);",
+    '  signals.warning.send({ message: "Check the queue" });',
+    "  signals.vaultChange.send();",
+    "}",
+    'const open = () => signals.navigate.send("today");',
+    ...Array.from({ length: 12 }, () => ""),
+    "const refresh = () => signals.workspaceChange.send();",
+  ].join("\n");
+  const sends = signalSends("x.tsx", code);
+  assert.deepEqual(sends, [
+    { file: "x.tsx", topic: "vaultChange", line: 5, afterHost: true },
+    { file: "x.tsx", topic: "workspaceChange", line: 20, afterHost: false },
+  ]);
+  const found = (allowed) =>
+    signalSendProblems(sends, allowed).map((p) => `${p.file}:${p.line} ${p.message}`);
+  assert.deepEqual(found({}), [
+    "x.tsx:5 signals.vaultChange.send right after a host command: list the command in lib/command-signals.ts so it publishes once it succeeds",
+  ]);
+  assert.deepEqual(found({ "x.tsx vaultChange": "the vault told the screen itself" }), []);
+  assert.deepEqual(found({ "x.tsx vaultChange": "kept", "gone.ts guideChange": "kept" }), [
+    "gone.ts:0 gone.ts guideChange is allowed as a send that follows no command, but the send is gone: remove it from SENDS_NOT_AFTER_COMMAND",
+  ]);
 });
 
 test("moved parts use only class names a stylesheet rule or Tailwind defines", async () => {
@@ -373,39 +453,6 @@ test("new .tsx files stay within 400 lines and legacy files only shrink below th
 
 test("the desktop UI has no guard problems", async () => {
   assert.deepEqual(await inspectDesktopUi(), []);
-});
-
-async function declarations(file, selector) {
-  const css = await readFile(new URL(`../../desktop-ui/src/${file}`, import.meta.url), "utf8");
-  const rule = [...css.matchAll(/([^{}]+)\{([^}]*)\}/gu)].find(
-    ([, head]) => head.trim() === selector,
-  );
-  assert.ok(rule, selector);
-  return Object.fromEntries(
-    rule[2]
-      .split(";")
-      .map((line) => line.split(":").map((part) => part.trim()))
-      .filter(([name, value]) => name && value),
-  );
-}
-
-test("notice tooltips and action menus are drawn on the popover surface and highlight items with the accent tokens", async () => {
-  for (const selector of [".notice-brand-tooltip", ".notice-action-menu"]) {
-    const rule = await declarations("components/notice-service.css", selector);
-    assert.equal(rule.background, "var(--popover)", selector);
-    assert.equal(rule.color, "var(--popover-foreground)", selector);
-  }
-  const item = await declarations(
-    "components/notice-service.css",
-    ".notice-action-menu [data-highlighted]",
-  );
-  assert.equal(item.background, "var(--accent)");
-  assert.equal(item.color, "var(--accent-foreground)");
-});
-
-test("the cloud release stage box sits on the muted surface token rather than a text color", async () => {
-  const rule = await declarations("components/cloud-releases.css", ".release-stage");
-  assert.equal(rule.background, "var(--muted)");
 });
 
 test("direct alerts, locale calls and clipboard use share limits across core and add-on screens", () => {

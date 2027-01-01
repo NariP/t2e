@@ -14,23 +14,23 @@ const fenced = (heading: string, payload: object) =>
 describe("early-answer parser", () => {
   it("parses structured numbered items, modification plan, and direct evidence", () => {
     const raw =
-      "먼저 답 · rust-horror-engine EP01 엔진 구현 원인 5건: " +
-      "1) 효과음 기계음 = mix_audio.py:26-36 절차 합성음 -- 고정 파형. " +
-      "2) 반복 지루함 = 카메라 프리셋 5개뿐 — 대체 컷 렌더. " +
-      "수정 계획: v5 별도 버전에서 효과음 교체와 변형. " +
-      "근거: 직접 확인 · 직접 작성한 v4 진단 문서 -- 코드 줄 측정";
+      "먼저 답 · Sample task with two causes: " +
+      "1) Slow start = loader.ts:26-36 blocks the page -- fixed order. " +
+      "2) Repeated work = only five presets — render another. " +
+      "수정 계획: Replace the loader in a separate version. " +
+      "근거: 직접 확인 · The diagnosis note -- measured lines";
     const parsed = parseEarlyAnswer(raw);
     assert.ok(parsed);
-    assert.equal(parsed.task, "rust-horror-engine EP01 엔진 구현 원인 5건");
+    assert.equal(parsed.task, "Sample task with two causes");
     assert.equal(parsed.items.length, 2);
     assert.equal(parsed.items[0].index, "1");
-    assert.equal(parsed.items[0].label, "효과음 기계음");
-    assert.equal(parsed.items[0].description, "mix_audio.py:26-36 절차 합성음 - 고정 파형.");
-    assert.equal(parsed.items[1].label, "반복 지루함");
-    assert.equal(parsed.items[1].description, "카메라 프리셋 5개뿐 - 대체 컷 렌더.");
-    assert.equal(parsed.plan, "v5 별도 버전에서 효과음 교체와 변형.");
+    assert.equal(parsed.items[0].label, "Slow start");
+    assert.equal(parsed.items[0].description, "loader.ts:26-36 blocks the page - fixed order.");
+    assert.equal(parsed.items[1].label, "Repeated work");
+    assert.equal(parsed.items[1].description, "only five presets - render another.");
+    assert.equal(parsed.plan, "Replace the loader in a separate version.");
     assert.equal(parsed.confidence, "직접 확인");
-    assert.equal(parsed.basis, "직접 작성한 v4 진단 문서 - 코드 줄 측정");
+    assert.equal(parsed.basis, "The diagnosis note - measured lines");
   });
 
   it("parses newline-separated backend format with inferred evidence", () => {
@@ -47,60 +47,65 @@ describe("early-answer parser", () => {
 
   it("parses structured t2e-early-answer JSON block with lead, items, plan, evidence, and caveats", () => {
     const payload = {
-      task: "파로: 못 올라간 광고 목록",
-      lead: "지시서에 예산과 기존 테스트 종료 기준이 빠져 있어요.",
+      task: "Sample: items that were not uploaded",
+      lead: "The brief leaves out the budget and the end rule.",
       items: [
-        { label: "DB 기록 기준", detail: "원본 하루 6,000, 관찰 4,000" },
-        { label: "여성 세트", detail: "하루 예산 14,000, 진행 중 테스트 없음" },
+        { label: "Stored record", detail: "source 6,000 a day, watch 4,000" },
+        { label: "Second set", detail: "14,000 a day, no test running" },
       ],
-      plan: "부족한 값을 확인한 뒤 수동 업로드 자료를 다시 뽑아요.",
+      plan: "Confirm the missing values, then export the upload sheet again.",
       confidence: "직접 확인",
-      basis: "운영 DB 읽기 전용 조회",
-      caveats: ["메타 실시간 상태는 미조회"],
+      basis: "Read-only query of the sample database",
+      caveats: ["The live state was not queried"],
     };
-    const raw = `먼저 답 · 파로: 못 올라간 광고 목록\n\`\`\`t2e-early-answer\n${JSON.stringify(payload)}\n\`\`\``;
-    const parsed = parseEarlyAnswer(raw);
+    const parsed = parseEarlyAnswer(
+      fenced("먼저 답 · Sample: items that were not uploaded", payload),
+    );
     assert.ok(parsed);
-    assert.equal(parsed.task, "파로: 못 올라간 광고 목록");
-    assert.equal(parsed.intro, "지시서에 예산과 기존 테스트 종료 기준이 빠져 있어요.");
+    assert.equal(parsed.task, "Sample: items that were not uploaded");
+    assert.equal(parsed.intro, "The brief leaves out the budget and the end rule.");
     assert.equal(parsed.items.length, 2);
     assert.deepEqual(parsed.items[0], {
       index: "1",
-      label: "DB 기록 기준",
-      description: "원본 하루 6,000, 관찰 4,000",
+      label: "Stored record",
+      description: "source 6,000 a day, watch 4,000",
     });
     assert.deepEqual(parsed.items[1], {
       index: "2",
-      label: "여성 세트",
-      description: "하루 예산 14,000, 진행 중 테스트 없음",
+      label: "Second set",
+      description: "14,000 a day, no test running",
     });
-    assert.equal(parsed.plan, "부족한 값을 확인한 뒤 수동 업로드 자료를 다시 뽑아요.");
+    assert.equal(parsed.plan, "Confirm the missing values, then export the upload sheet again.");
     assert.equal(parsed.confidence, "직접 확인");
-    assert.equal(parsed.basis, "운영 DB 읽기 전용 조회");
-    assert.deepEqual(parsed.caveats, ["메타 실시간 상태는 미조회"]);
+    assert.equal(parsed.basis, "Read-only query of the sample database");
+    assert.deepEqual(parsed.caveats, ["The live state was not queried"]);
   });
 
   it("splits legacy prose wall-of-text label-colon sentences into structured items", () => {
     const raw =
-      "먼저 답 · 파로: 못 올라간 광고 목록과 수동 업로드 자료 뽑기(조회만)\n" +
-      "맞습니다. 지금 지시서는 광고를 꺼짐으로 만드는 것까지만 있고 예산·기간·기존 테스트 종료·원본이 빠져 있습니다. " +
-      "DB 기록 기준: 설정은 기본값과 같음(원본 하루 6,000·관찰 4,000). " +
-      "여성 세트: 하루 예산 14,000, 진행 중 테스트 없음. " +
-      "짝사랑 세트: 예산 20,000, 원본 테스트C. " +
-      "남성 세트: 예산 16,000, 사용자 확인 필요.\n" +
-      "근거: 직접 확인 · 운영 DB 읽기 전용 조회이며 메타 실시간 상태가 아닌 기록입니다.";
+      "먼저 답 · Sample: list what was not uploaded (read only)\n" +
+      "Right. The brief only turns the items off and leaves out the budget, period and source. " +
+      "Stored record: same as the defaults (source 6,000, watch 4,000). " +
+      "Second set: 14,000 a day, no test running. " +
+      "Third set: budget 20,000, source test C. " +
+      "Fourth set: budget 16,000, needs confirmation.\n" +
+      "근거: 직접 확인 · Read-only query of the sample database, a record and not the live state.";
     const parsed = parseEarlyAnswer(raw);
     assert.ok(parsed);
+    assert.equal(parsed.task, "Sample: list what was not uploaded (read only)");
     assert.equal(
       parsed.intro,
-      "맞습니다. 지금 지시서는 광고를 꺼짐으로 만드는 것까지만 있고 예산·기간·기존 테스트 종료·원본이 빠져 있습니다.",
+      "Right. The brief only turns the items off and leaves out the budget, period and source.",
     );
     assert.deepEqual(
       parsed.items.map((item) => item.label),
-      ["DB 기록 기준", "여성 세트", "짝사랑 세트", "남성 세트"],
+      ["Stored record", "Second set", "Third set", "Fourth set"],
     );
     assert.equal(parsed.confidence, "직접 확인");
-    assert.equal(parsed.basis, "운영 DB 읽기 전용 조회이며 메타 실시간 상태가 아닌 기록입니다.");
+    assert.equal(
+      parsed.basis,
+      "Read-only query of the sample database, a record and not the live state.",
+    );
   });
 
   it("recognises the card by its fenced block whatever language heads it", () => {
@@ -123,8 +128,8 @@ describe("early-answer parser", () => {
   });
 
   it("returns null for normal assistant messages", () => {
-    assert.equal(parseEarlyAnswer("일반 응답입니다."), null);
-    assert.equal(cleanEarlyDashes("하나 — 둘 -- 셋"), "하나 - 둘 - 셋");
+    assert.equal(parseEarlyAnswer("An ordinary reply."), null);
+    assert.equal(cleanEarlyDashes("one — two -- three"), "one - two - three");
   });
 });
 

@@ -7,7 +7,7 @@ import {
   mergeTarget,
   prLabel,
 } from "../src/lib/session-git-format.ts";
-import { type Text, textFor } from "../src/lib/translation.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 const base: SessionGit = {
   repo: "repo",
@@ -25,72 +25,22 @@ const base: SessionGit = {
   pr: null,
 };
 
-test("prLabel formats open, draft, merged, closed and empty PR states", () => {
-  assert.equal(prLabel(base, textFor("ko")), null);
-  assert.equal(
-    prLabel(
-      {
-        ...base,
-        pr: {
-          number: 12,
-          url: "https://github.com/org/repo/pull/12",
-          state: "OPEN",
-          base: "main",
-          draft: false,
-        },
-      },
-      textFor("ko"),
-    ),
-    "PR #12 열림",
-  );
-  assert.equal(
-    prLabel(
-      {
-        ...base,
-        pr: {
-          number: 12,
-          url: "https://github.com/org/repo/pull/12",
-          state: "OPEN",
-          base: "main",
-          draft: true,
-        },
-      },
-      textFor("ko"),
-    ),
-    "PR #12 초안",
-  );
-  assert.equal(
-    prLabel(
-      {
-        ...base,
-        pr: {
-          number: 12,
-          url: "https://github.com/org/repo/pull/12",
-          state: "MERGED",
-          base: "main",
-          draft: false,
-        },
-      },
-      textFor("ko"),
-    ),
-    "PR #12 머지됨",
-  );
-  assert.equal(
-    prLabel(
-      {
-        ...base,
-        pr: {
-          number: 12,
-          url: "https://github.com/org/repo/pull/12",
-          state: "CLOSED",
-          base: "main",
-          draft: false,
-        },
-      },
-      textFor("ko"),
-    ),
-    "PR #12 닫힘",
-  );
+test("prLabel names the open, draft, merged and closed states and is empty without a PR", () => {
+  const withPr = (state: "OPEN" | "MERGED" | "CLOSED", draft: boolean): SessionGit => ({
+    ...base,
+    pr: { number: 12, url: "https://github.com/org/repo/pull/12", state, base: "main", draft },
+  });
+  const cases = [
+    { git: base, ko: null, en: null },
+    { git: withPr("OPEN", false), ko: "PR #12 열림", en: "PR #12 open" },
+    { git: withPr("OPEN", true), ko: "PR #12 초안", en: "PR #12 draft" },
+    { git: withPr("MERGED", false), ko: "PR #12 머지됨", en: "PR #12 merged" },
+    { git: withPr("CLOSED", false), ko: "PR #12 닫힘", en: "PR #12 closed" },
+  ];
+  for (const { git, ko, en } of cases) {
+    assert.equal(prLabel(git, textFor("ko")), ko);
+    assert.equal(prLabel(git, textFor("en")), en);
+  }
 });
 
 test("mergeTarget prefers PR base over local mergeInto and upstream branch", () => {
@@ -109,23 +59,6 @@ test("mergeTarget prefers PR base over local mergeInto and upstream branch", () 
   );
   assert.equal(mergeTarget(base), "main");
   assert.equal(mergeTarget({ ...base, mergeInto: null }), "feat/demo");
-});
-
-test("pull request states", () => {
-  const run = (t: Text) =>
-    [
-      { state: "MERGED" },
-      { state: "CLOSED" },
-      { state: "OPEN", draft: true },
-      { state: "OPEN", draft: false },
-    ].map((pr) => prLabel({ pr: { number: 7, ...pr } } as never, t));
-  assert.deepEqual(run(textFor("ko")), ["PR #7 머지됨", "PR #7 닫힘", "PR #7 초안", "PR #7 열림"]);
-  assert.deepEqual(run(textFor("en")), [
-    "PR #7 merged",
-    "PR #7 closed",
-    "PR #7 draft",
-    "PR #7 open",
-  ]);
 });
 
 test("the Git confirmation", (t) => {

@@ -48,11 +48,10 @@ async function loadPart2() {
           export {
             BeforeAfterVerificationCard,
             isVerificationRegressed,
-          } from "./src/components/suggestions-panel.tsx";
-          export {
-            InsightsPanel,
-            buildLocalInsights,
-          } from "./src/components/insights-panel.tsx";
+          } from "./src/components/before-after-card.tsx";
+          export { InsightsPanel } from "./src/components/insights-panel.tsx";
+          export { buildLocalInsights } from "./src/components/insights-policy.ts";
+          export { workspaceStore } from "./src/lib/workspace-store.ts";
           export { UsageOverview } from "./src/components/usage-panel.tsx";
           const roots = [];
           export function renderInto(target, Component, props) {
@@ -62,6 +61,11 @@ async function loadPart2() {
               root.render(React.createElement(Component, props));
             });
             return root;
+          }
+          export function press(button) {
+            act(() => {
+              button.click();
+            });
           }
           export function unmountAll() {
             act(() => {
@@ -168,37 +172,40 @@ test("BeforeAfterVerificationCard surfaces metrics, diff preview, and rollback w
   }
 });
 
-test("buildLocalInsights and Continue in Project prompt builder compute hotspots and context handoff", async () => {
+test("local insights total the open sessions, list the hotspot that opens its session, and fall back to the reported cache rate", async () => {
   const { mod, dom, close } = await loadPart2();
   try {
-    const summary = mod.buildLocalInsights({
-      org: "all",
-      projects: [{ id: "p-1", name: "CoreApp", org: "personal", path: "/tmp/core" }],
+    const session = {
+      id: "s-1",
+      projectId: "p-1",
+      provider: "claude",
+      title: "Fix flaky test",
+      botId: "b-1",
+      status: "completed",
+      archived: false,
+      updatedAt: "2026-12-12T00:00:00Z",
+      usage: {
+        context: { usedTokens: 82000, windowTokens: 200000 },
+        cache_read_input_tokens: 72000,
+        input_tokens: 8000,
+      },
+      followUps: [{ text: "one" }, { text: "two" }],
+      settingsHistory: [],
+      activities: [],
+      approvals: [],
+      messages: [{ id: "m-1", role: "user", text: "Fix timing bug in worker pool" }],
+    };
+    const workspace = {
+      projects: [{ id: "p-1", name: "CoreApp", org: "personal", path: "/synthetic/core" }],
       bots: [{ id: "b-1", name: "ReleaseBot", org: "personal", sessionIds: ["s-1"] }],
-      sessions: [
-        {
-          id: "s-1",
-          projectId: "p-1",
-          provider: "claude",
-          title: "Fix flaky test",
-          botId: "b-1",
-          status: "completed",
-          archived: false,
-          usage: {
-            context: { usedTokens: 82000, windowTokens: 200000 },
-            cache_read_input_tokens: 72000,
-            input_tokens: 8000,
-          },
-          followUps: [{ text: "one" }, { text: "two" }],
-          settingsHistory: [],
-          messages: [{ id: "m-1", role: "user", text: "Fix timing bug in worker pool" }],
-        },
-      ],
-    });
+      sessions: [session],
+    };
+    const summary = mod.buildLocalInsights({ org: "all", ...workspace });
     assert.equal(summary.totalSessions, 1);
     assert.equal(summary.totalTokens, 82000);
     assert.equal(summary.avgCacheHitRate, 90);
     assert.equal(summary.totalPendingFollowUps, 2);
+    assert.equal(summary.hotspots[0]?.title, "Fix flaky test");
     const active = mod.buildLocalInsights({
       org: "all",
       projects: [],
@@ -211,29 +218,41 @@ test("buildLocalInsights and Continue in Project prompt builder compute hotspots
     });
     assert.equal(active.totalTokens, 75);
     assert.equal(active.totalPendingFollowUps, 1);
-    assert.equal(summary.hotspots[0]?.title, "Fix flaky test");
 
+    const opened: Record<string, unknown>[] = [];
+    mod.workspaceStore.setState({ data: workspace, error: "" });
     const rootEl = dom.window.document.getElementById("root")!;
     mod.renderInto(rootEl, mod.InsightsPanel, {
       org: "all",
-      onOpenSession: () => {},
-      overrideData: summary,
+      onOpenSession: (seed: Record<string, unknown>) => opened.push(seed),
     });
     const text = rootEl.textContent ?? "";
     assert.match(text, /Fix flaky test/);
+    assert.match(text, /ReleaseBot/);
     assert.match(text, /현재 컨텍스트 합계82K/);
     assert.match(text, /대기 중인 후속 요청2건/);
     assert.match(text, /대기 2건/);
-    assert.doesNotMatch(text, /반복 수정|수정·재시도|누적 컨텍스트/);
     assert.match(text, /90%/);
+    const open = [...rootEl.querySelectorAll("button")].find((b) => b.textContent === "열기");
+    assert.ok(open);
+    mod.press(open);
+    assert.equal(opened.length, 1);
+    const { nonce, ...seed } = opened[0] ?? {};
+    assert.equal(typeof nonce, "number");
+    assert.deepEqual(seed, { projectId: "p-1", sessionId: "s-1", prompt: "", provider: "claude" });
 
+    mod.workspaceStore.setState({
+      data: {
+        ...workspace,
+        sessions: [{ ...session, usage: { context: { usedTokens: 82000, windowTokens: 200000 } } }],
+      },
+      error: "",
+    });
     const diagEl = dom.window.document.createElement("div");
     dom.window.document.body.appendChild(diagEl);
-    const noClientCacheSummary = { ...summary, avgCacheHitRate: null };
     mod.renderInto(diagEl, mod.InsightsPanel, {
       org: "all",
       onOpenSession: () => {},
-      overrideData: noClientCacheSummary,
       report: {
         collectedAt: "2026-12-12T12:00:00Z",
         startDate: "2026-12-05",
@@ -269,18 +288,18 @@ test("buildLocalInsights and Continue in Project prompt builder compute hotspots
               severity: "warning",
               category: "turn1Bloat",
               targetId: "bot-alpha",
-              message: "첫 턴의 공통 지침을 줄이고 필요한 기억만 뒤로 보내세요.",
+              message: "Trim the shared first-turn instructions.",
             },
           ],
         },
       },
     });
     const diagText = diagEl.textContent ?? "";
-    assert.match(diagText, /42%/);
+    assert.match(diagText, /평균 캐시 히트율42%/);
     assert.match(diagText, /Turn-1 비대화/);
     assert.match(diagText, /bot-alpha/);
     assert.match(diagText, /캐시 스래싱/);
-    assert.match(diagText, /첫 턴의 공통 지침을 줄이고/);
+    assert.match(diagText, /Trim the shared first-turn instructions\./);
   } finally {
     close();
   }

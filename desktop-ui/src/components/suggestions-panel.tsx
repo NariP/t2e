@@ -27,12 +27,6 @@ import { StatusBadge } from "./ui/status-badge";
 import "./bots.css";
 
 import { BeforeAfterVerificationCard, type PatchVerificationData } from "./before-after-card";
-export {
-  BeforeAfterVerificationCard,
-  isVerificationRegressed,
-  type PatchVerificationData,
-  type VerificationMetrics,
-} from "./before-after-card";
 type Suggestion = WorkspaceSuggestion | BotSuggestion;
 const alternateResult = z.looseObject({
   open: z.string().optional(),

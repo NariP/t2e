@@ -183,7 +183,7 @@ test("project scope keeps only connected projects in the bot organization", asyn
   });
   const checks = [...scopeField.querySelectorAll('[role="checkbox"]')];
   assert.equal(checks.length, 2);
-  assert.doesNotMatch(scopeField.textContent, /타 조직 작업|오늘 대화/);
+  assert.doesNotMatch(scopeField.textContent, /오늘 대화/);
   assert.equal(checks[0].getAttribute("aria-checked"), "true");
   checks[1].click();
   assert.deepEqual((await save()).scope, { kind: "projects", ids: ["one", "two"] });

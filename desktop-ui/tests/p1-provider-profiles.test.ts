@@ -71,15 +71,12 @@ async function loadPart3() {
         contents: `
           import React, { act } from "react";
           import { createRoot } from "react-dom/client";
+          export { CustomProviderRegistry } from "./src/components/custom-provider-registry.tsx";
           export {
-            CustomProviderRegistry,
             resolveCapabilitiesForProtocol,
             validateCustomProvider,
-          } from "./src/components/custom-provider-registry.tsx";
-          export {
-            MultiProfileSwitcher,
-            resolveEffectiveProfile,
-          } from "./src/components/multi-profile-switcher.tsx";
+          } from "./src/components/custom-provider-policy.ts";
+          export { resolveEffectiveProfile } from "./src/lib/runner-profiles.ts";
           const roots = [];
           export function renderInto(target, Component, props) {
             const root = createRoot(target);
@@ -154,9 +151,9 @@ test("CustomProviderRegistry validates endpoints and renders Guardrail 7 capabil
     assert.deepEqual(mod.resolveCapabilitiesForProtocol("ollama-lmstudio"), ["local"]);
     assert.ok(mod.resolveCapabilitiesForProtocol("openai-compatible").includes("tools"));
 
-    const rootEl = dom.window.document.getElementById("root")!;
-    mod.renderInto(rootEl, mod.CustomProviderRegistry, {
-      providers: [
+    dom.window.localStorage.setItem(
+      "t2e.custom-llm-providers",
+      JSON.stringify([
         {
           id: "cp-1",
           name: "Local Ollama",
@@ -175,8 +172,10 @@ test("CustomProviderRegistry validates endpoints and renders Guardrail 7 capabil
           apiKeyVaultAlias: "vault:anthropic-key",
           capabilities: ["tools", "vision", "codeMode"],
         },
-      ],
-    });
+      ]),
+    );
+    const rootEl = dom.window.document.getElementById("root")!;
+    mod.renderInto(rootEl, mod.CustomProviderRegistry, {});
     const text = rootEl.textContent ?? "";
     assert.match(text, /Local Ollama/);
     assert.match(text, /Anthropic Direct/);
@@ -190,61 +189,43 @@ test("CustomProviderRegistry validates endpoints and renders Guardrail 7 capabil
   }
 });
 
-test("MultiProfileSwitcher separates global default vs pinned profile and shows non-interruption notice", async () => {
-  const { mod, dom, close } = await loadPart3();
+test("a pinned profile wins over the global default, which wins over the active one", async () => {
+  const { mod, close } = await loadPart3();
   try {
     const profiles = [
-      {
-        id: "prof-global",
-        runner: "claude",
-        label: "Personal",
-        accountHint: "acct-personal",
-        orgId: "personal",
-        isActive: true,
-        connected: true,
-      },
-      {
-        id: "prof-work",
-        runner: "claude",
-        label: "Work",
-        accountHint: "acct-work",
-        orgId: "work",
-        isActive: false,
-        connected: true,
-      },
+      { id: "prof-global", label: "Personal", isActive: false },
+      { id: "prof-work", label: "Work", isActive: false },
+      { id: "prof-active", label: "Active", isActive: true },
     ];
-
-    const pinnedResolution = mod.resolveEffectiveProfile({
-      profiles,
-      globalDefaultId: "prof-global",
-      pinnedProfileId: "prof-work",
+    const cases = [
+      {
+        globalDefaultId: "prof-global",
+        pinnedProfileId: "prof-work",
+        source: "pinned",
+        id: "prof-work",
+      },
+      {
+        globalDefaultId: "prof-global",
+        pinnedProfileId: null,
+        source: "global",
+        id: "prof-global",
+      },
+      {
+        globalDefaultId: "prof-global",
+        pinnedProfileId: "gone",
+        source: "global",
+        id: "prof-global",
+      },
+      { globalDefaultId: "gone", pinnedProfileId: null, source: "fallback", id: "prof-active" },
+    ];
+    for (const { globalDefaultId, pinnedProfileId, source, id } of cases) {
+      const resolved = mod.resolveEffectiveProfile({ profiles, globalDefaultId, pinnedProfileId });
+      assert.deepEqual([resolved.source, resolved.effectiveProfile?.id], [source, id]);
+    }
+    assert.deepEqual(mod.resolveEffectiveProfile({ profiles: [], globalDefaultId: "gone" }), {
+      source: "fallback",
+      effectiveProfile: null,
     });
-    assert.equal(pinnedResolution.source, "pinned");
-    assert.equal(pinnedResolution.effectiveProfile?.id, "prof-work");
-
-    const globalResolution = mod.resolveEffectiveProfile({
-      profiles,
-      globalDefaultId: "prof-global",
-      pinnedProfileId: null,
-    });
-    assert.equal(globalResolution.source, "global");
-    assert.equal(globalResolution.effectiveProfile?.id, "prof-global");
-
-    const rootEl = dom.window.document.getElementById("root")!;
-    mod.renderInto(rootEl, mod.MultiProfileSwitcher, {
-      runner: "claude",
-      profiles,
-      globalDefaultId: "prof-global",
-      pinnedProfileId: "prof-work",
-      scopeKind: "session",
-      runningCount: 2,
-      onSelectGlobal: () => {},
-      onSelectPinned: () => {},
-    });
-    const text = rootEl.textContent ?? "";
-    assert.match(text, /전역 기본 프로필/);
-    assert.match(text, /고정 프로필|세션 고정/);
-    assert.match(text, /새 실행부터|실행 중인 세션/);
   } finally {
     close();
   }

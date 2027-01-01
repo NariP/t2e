@@ -172,19 +172,34 @@ const cases: Case[] = [
   {
     name: "profile switcher",
     setup: 'import { MultiProfileSwitcher } from "./components/multi-profile-switcher";',
-    component:
-      '<MultiProfileSwitcher runner="Claude" runningCount={2} profiles={[{ id: "a", label: "Work", isActive: true, connected: false }]} onSelectGlobal={() => {}} />',
+    component: '<MultiProfileSwitcher runner="Claude" providerId="claude" />',
+    invoke: (command) =>
+      command === "custom_provider_profiles_list"
+        ? [{ id: "a", providerId: "claude", label: "Work", vaultKeyAlias: "", isActive: true }]
+        : null,
     en: {
       text: [
         "Global default profile",
         "Global default: Work",
-        "running sessions (2) aren't interrupted.",
+        "running sessions (0) aren't interrupted.",
+        "Manage profiles",
+        "Profile name",
+        "Profile Vault alias",
+        "Add profile",
       ],
-      labels: ["Claude profile switcher", "Claude global default profile"],
+      labels: ["Claude profile switcher", "Claude global default profile", "Delete Work profile"],
     },
     ko: {
-      text: ["전역 기본 프로필", "전역 기본: Work", "실행 중인 세션(2개)은 중단되지 않아요."],
-      labels: ["Claude 멀티 프로필 전환", "Claude 전역 기본 프로필"],
+      text: [
+        "전역 기본 프로필",
+        "전역 기본: Work",
+        "실행 중인 세션(0개)은 중단되지 않아요.",
+        "프로필 관리",
+        "프로필 이름",
+        "프로필 Vault 별칭",
+        "프로필 추가",
+      ],
+      labels: ["Claude 멀티 프로필 전환", "Claude 전역 기본 프로필", "Work 프로필 삭제"],
     },
   },
   {

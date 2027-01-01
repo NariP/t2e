@@ -9,7 +9,7 @@ import {
   phonePanels,
   phoneRoute,
 } from "../src/lib/phone-panels.ts";
-import { type Text, textFor } from "../src/lib/translation.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 test("every panel says how the phone opens it or that it is Mac-only", () => {
   assert.deepEqual(Object.keys(phonePanels).sort(), [...builtinPanelIds].sort());
@@ -44,25 +44,20 @@ test("the phone opens a panel it has and names a Mac-only one instead of doing n
   openPhonePanel("terminal", open, macOnly);
   openPhonePanel("addon:sample", open, macOnly);
   assert.deepEqual(calls, ["deployments:team", "tasks:", "mac:터미널", "mac:애드온"]);
-  assert.match(macOnlyNotice(textFor("ko"), "터미널"), /^터미널.*Mac 전용 기능이에요$/);
 });
 
-test("a panel that only works on the Mac", () => {
-  const run = (t: Text) => macOnlyNotice(t, "Terminal");
-  assert.deepEqual(run(textFor("ko")), "Terminal · Mac 전용 기능이에요");
-  assert.deepEqual(run(textFor("en")), "Terminal · Only on the Mac");
-});
-
-test("the name a phone shows for a Mac-only panel", (t) => {
+test("a Mac-only panel is named and explained in the display language", (t) => {
   t.after(() => setDisplayLanguage("ko"));
-  const run = () => {
+  const cases = [
+    { language: "ko", names: ["터미널", "애드온"], notice: "Terminal · Mac 전용 기능이에요" },
+    { language: "en", names: ["Terminal", "Add-on"], notice: "Terminal · Only on the Mac" },
+  ] as const;
+  for (const { language, names, notice } of cases) {
+    setDisplayLanguage(language);
     const named: string[] = [];
     openPhonePanel("terminal", {} as never, (name) => named.push(name));
     openPhonePanel("addon:x", {} as never, (name) => named.push(name));
-    return named;
-  };
-  setDisplayLanguage("ko");
-  assert.deepEqual(run(), ["터미널", "애드온"]);
-  setDisplayLanguage("en");
-  assert.deepEqual(run(), ["Terminal", "Add-on"]);
+    assert.deepEqual(named, names);
+    assert.equal(macOnlyNotice(textFor(language), "Terminal"), notice);
+  }
 });

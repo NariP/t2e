@@ -24,17 +24,6 @@ import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./custom-provider-registry.css";
 
-export {
-  PROTOCOL_DEFAULT_CAPABILITIES,
-  resolveCapabilitiesForProtocol,
-  validateCustomProvider,
-} from "./custom-provider-policy";
-export type {
-  CustomLlmProvider,
-  ProviderCapability,
-  ProviderProtocol,
-} from "./custom-provider-policy";
-
 const STORAGE_KEY = "t2e.custom-llm-providers";
 
 const PROTOCOL_OPTIONS: { value: ProviderProtocol; label: string }[] = [
@@ -60,31 +49,22 @@ const CAPABILITY_META: Record<ProviderCapability, { label: string; tone: StatusT
 
 const ALL_CAPABILITIES: ProviderCapability[] = ["tools", "vision", "codeMode", "local"];
 
-export function CustomProviderRegistry({
-  providers: controlledProviders,
-  onChange,
-}: {
-  providers?: CustomLlmProvider[];
-  onChange?: (next: CustomLlmProvider[]) => void;
-}) {
+export function CustomProviderRegistry() {
   const t = useText();
   const [storedProviders, setStoredProviders] = useState<CustomLlmProvider[]>(() =>
     readStoredJson<CustomLlmProvider[]>(STORAGE_KEY, []),
   );
-  const native = controlledProviders === undefined && !onChange && p2Available();
+  const native = p2Available();
   const [backend, setBackend] = useState(native);
   const [loading, setLoading] = useState(native);
   const [busy, setBusy] = useState(false);
   const [registered, setRegistered] = useState<CustomLlmProvider[]>([]);
   const live = native && backend;
-  const providers = controlledProviders ?? (live ? registered : storedProviders);
+  const providers = live ? registered : storedProviders;
 
   const updateList = (next: CustomLlmProvider[]) => {
-    if (controlledProviders === undefined) {
-      setStoredProviders(next);
-      writeStoredJson(STORAGE_KEY, next);
-    }
-    onChange?.(next);
+    setStoredProviders(next);
+    writeStoredJson(STORAGE_KEY, next);
   };
 
   const [name, setName] = useState("");

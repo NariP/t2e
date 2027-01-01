@@ -1590,7 +1590,6 @@
     "Folder · {path}": [
       "path"
     ],
-    "Follow global default": [],
     "For information": [],
     "Forget {request}": [
       "request"
@@ -2512,11 +2511,9 @@
     "Pink": [],
     "Pinned": [],
     "Pinned asset": [],
-    "Pinned bot profile": [],
     "Pinned material": [],
     "Pinned memory": [],
     "Pinned profile in use": [],
-    "Pinned session profile": [],
     "Plan · {title}": [
       "title"
     ],
@@ -4436,12 +4433,6 @@
       "runner"
     ],
     "{runner} global default profile": [
-      "runner"
-    ],
-    "{runner} pinned bot profile": [
-      "runner"
-    ],
-    "{runner} pinned session profile": [
       "runner"
     ],
     "{runner} profile switcher": [

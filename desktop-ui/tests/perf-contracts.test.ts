@@ -61,12 +61,12 @@ test("perf contract: an unchanged poll notifies no subscriber", async () => {
   });
   await store.refresh();
   const first = store.getSnapshot().data;
-  assert.equal(notified, 1, "처음 채울 때 한 번");
+  assert.equal(notified, 1, "the first fill notifies once");
   for (let i = 0; i < 5; i++) {
     replies.push(base(1));
     await store.refresh();
   }
-  assert.equal(notified, 1, "내용이 같은 갱신 5번에 다시 깨운 횟수");
+  assert.equal(notified, 1, "five refreshes with the same content notify nobody again");
   assert.equal(store.getSnapshot().data, first);
   stop();
 });
@@ -74,7 +74,7 @@ test("perf contract: an unchanged poll notifies no subscriber", async () => {
 test("perf contract: one changed conversation replaces one object out of forty", async () => {
   const { sync, replies } = client();
   const before = await sync.read([]);
-  replies.push({ ...base(2), sessions: [summary("s7", "새 제목")] });
+  replies.push({ ...base(2), sessions: [summary("s7", "New title")] });
   const after = await sync.read([]);
   const replaced = after.sessions.filter((s, i) => s !== before.sessions[i]).length;
   assert.equal(replaced, 1);
@@ -120,9 +120,13 @@ test("perf contract: appending one message keeps the other five hundred identica
   assert.equal(
     next.messages.filter((m, i) => m !== opened.messages[i]).length,
     1,
-    "새 객체는 붙은 메시지 하나",
+    "only the appended message is a new object",
   );
-  assert.equal(next.settingsHistory, opened.settingsHistory, "안 온 이력은 직전 배열 그대로");
+  assert.equal(
+    next.settingsHistory,
+    opened.settingsHistory,
+    "a history that was not sent stays the same array",
+  );
 });
 
 test("perf contract: a repeated query returns the same object and overlapping ones share a request", async () => {
@@ -133,10 +137,10 @@ test("perf contract: a repeated query returns the same object and overlapping on
     return JSON.parse(JSON.stringify(rows));
   });
   const [a, b] = await Promise.all([poll("list", { key: "x" }), poll("list", { key: "x" })]);
-  assert.equal(calls, 1, "겹친 같은 조회는 요청 하나");
+  assert.equal(calls, 1, "overlapping identical queries share one request");
   assert.equal(a, b);
-  assert.equal(await poll("list", { key: "x" }), a, "답이 같으면 같은 객체");
+  assert.equal(await poll("list", { key: "x" }), a, "an unchanged answer is the same object");
   rows = [{ id: "a" }, { id: "b" }];
-  assert.notEqual(await poll("list", { key: "x" }), a, "답이 바뀌면 새 객체");
+  assert.notEqual(await poll("list", { key: "x" }), a, "a changed answer is a new object");
   assert.equal(calls, 3);
 });

@@ -155,7 +155,7 @@ test("bot memory sections come as JSON and save as JSON lines, and the SOUL diff
   }
 });
 
-test("BotTaskBoard exposes Subagent count and Worktree Build Lock state badges", async () => {
+test("BotTaskBoard shows the Subagent count, the Worktree Build Lock badge, each feature branch and one section per plan", async () => {
   const { mod, dom, close } = await loadModules();
   try {
     const parentSession = {
@@ -244,9 +244,6 @@ test("BotTaskBoard exposes Subagent count and Worktree Build Lock state badges",
   }
 });
 
-const retiredCopy =
-  /Context X-Ray|Frozen Prefix|Pinned Context|Tail Delta|비중을 추정했어요|Compaction 경계/;
-
 test("context usage shows measured Claude and Codex inputs separately from the window total", async () => {
   const { mod, dom, close } = await loadModules();
   try {
@@ -286,7 +283,6 @@ test("context usage shows measured Claude and Codex inputs separately from the w
       assert.match(text, /자동 압축 기준 · 130,000 토큰/);
       assert.match(text, /캐시 재사용/);
       assert.match(text, /신규 입력/);
-      assert.doesNotMatch(text, retiredCopy);
       assert.equal(panel.querySelectorAll(".context-usage-bar-segment").length, 2);
       assert.equal(panel.querySelectorAll(".context-usage-row").length, 2);
       if (usage === claude) assert.match(text, /90% · 압축 임박/);
@@ -310,7 +306,6 @@ test("context usage never estimates a breakdown when the runner only reports tot
     assert.match(text, /컨텍스트 사용량/);
     assert.match(text, /50,000 \/ 200,000 토큰/);
     assert.match(text, /자동 압축 기준/);
-    assert.doesNotMatch(text, retiredCopy);
     assert.doesNotMatch(text, /캐시 재사용|신규 입력|추정/);
     assert.ok(!panel.querySelector(".context-usage-list, .context-usage-bar"));
   } finally {

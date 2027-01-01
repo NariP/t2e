@@ -114,29 +114,40 @@ test("still spirits are painted again when the window comes back, because the en
   const view = await renderComponent(t, {
     component: `<><BotAvatar spec={{ tail: 0, color: "coral" }} mood="idle" size={28} /><BotAvatar spec={{ tail: 1, color: "mint" }} mood="sleep" size={28} /></>`,
     setup: `
-      import { BotAvatar, botAvatarStats, setBotMotionEnabled } from "./components/bot-avatar";
-      const context = new Proxy({}, {
-        get: (_, key) => (key === "getTransform" ? () => ({ multiply: (matrix) => matrix }) : () => undefined),
-        set: () => true,
-      });
-      HTMLCanvasElement.prototype.getContext = () => context;
+      import { BotAvatar, setBotMotionEnabled } from "./components/bot-avatar";
+      const cleared = new Map();
+      HTMLCanvasElement.prototype.getContext = function () {
+        const canvas = this;
+        return new Proxy({}, {
+          get: (_, key) => {
+            if (key === "getTransform") return () => ({ multiply: (matrix) => matrix });
+            if (key === "clearRect") return () => cleared.set(canvas, (cleared.get(canvas) ?? 0) + 1);
+            return () => undefined;
+          },
+          set: () => true,
+        });
+      };
       window.DOMMatrix = class {};
       window.Path2D = class { ellipse() {} };
-      window.spiritDraws = () => botAvatarStats.draws;
+      window.spiritPaints = () =>
+        Array.from(document.querySelectorAll("canvas"), (canvas) => cleared.get(canvas) ?? 0);
       window.standStill = () => setBotMotionEnabled(false);
     `,
   });
   const w = view.doc.defaultView as unknown as Window & {
-    spiritDraws: () => number;
+    spiritPaints: () => number[];
     standStill: () => void;
   };
   w.standStill();
+  const paints = () => [...w.spiritPaints()];
+  const paintedSince = (before: number[]) => paints().map((count, i) => count - before[i]);
 
-  const beforeFocus = w.spiritDraws();
+  const beforeFocus = paints();
+  assert.equal(beforeFocus.length, 2);
   w.dispatchEvent(new w.Event("focus"));
-  assert.equal(w.spiritDraws() - beforeFocus, 2);
+  assert.deepEqual(paintedSince(beforeFocus), [1, 1]);
 
-  const beforeShown = w.spiritDraws();
+  const beforeShown = paints();
   view.doc.dispatchEvent(new w.Event("visibilitychange"));
-  assert.equal(w.spiritDraws() - beforeShown, 2);
+  assert.deepEqual(paintedSince(beforeShown), [1, 1]);
 });

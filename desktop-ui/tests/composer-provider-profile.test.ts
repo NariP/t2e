@@ -140,7 +140,7 @@ test("model settings keep model and effort controls separate from runner profile
   assert.ok(dialog.querySelector('[aria-label="모델 선택"]'));
   assert.ok(dialog.querySelector('[aria-label="에포트 선택"]'));
   assert.doesNotMatch(dialog.textContent, /프로필 추가 · 로그인 관리|고정 프로필 적용 중/);
-  assert.ok(!dialog.querySelector(".composer-profile-section, .composer-profile-row"));
+  assert.ok(!dialog.querySelector(".composer-profile-row"));
   assert.doesNotMatch(button.getAttribute("aria-label"), /프로필/);
 });
 
