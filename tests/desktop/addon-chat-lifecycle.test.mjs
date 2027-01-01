@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { git as isolatedGit } from "../support/git.mjs";
-import { ui as panels } from "./addon-helpers.mjs";
+import { ui as panels, previewDetails, privateRepository } from "./addon-helpers.mjs";
+import { helpers } from "./bot-helpers.mjs";
 import {
+  buttonIn,
   conversationApp,
-  dom,
   ledger,
+  openProject,
   problems,
   projectWith,
   settledRender,
@@ -15,14 +16,10 @@ import {
 } from "./conversation-helpers.mjs";
 
 const repository = "https://private.example.invalid/sketchbook.git";
-const plan = (app, tools) =>
-  writeFile(join(app.root, "fixture-runner-tools.json"), JSON.stringify(tools));
 const library = (app, request) => app.backend.invoke("artifact_library", { request });
 const json = async (path) => JSON.parse(await readFile(path, "utf8"));
 const installed = async (app) =>
   (await library(app, { op: "list", context: null })).filter((item) => item.origin !== null);
-const button = (root, name) =>
-  [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
 const rows = (root) =>
   [...root.querySelectorAll('[aria-label="내용"] dt')].map((dt) => [
     dt.textContent,
@@ -49,21 +46,13 @@ const menuItems = async (view, h) => {
   return names;
 };
 
-async function openProject(app, name = "sample-app") {
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click(name);
-  return { view, ui, h: panels(view) };
-}
-
 async function save(card, done = "원본으로 저장했어요") {
-  button(card, "저장").click();
+  buttonIn(card, "저장").click();
   await until(() => card.textContent.includes(done), "saved card");
 }
 
 async function exportFrom(card) {
-  button(card, "내보내기").click();
+  buttonIn(card, "내보내기").click();
   const folder = await until(
     () => card.textContent.match(/내보낸 폴더: (.+?)$/m)?.[1],
     "exported folder",
@@ -72,21 +61,8 @@ async function exportFrom(card) {
 }
 
 async function installSettings(view, card) {
-  button(card, "애드온 설치 열기").click();
+  buttonIn(card, "애드온 설치 열기").click();
   return view.find(() => view.doc.querySelector('[aria-label="직접 설치"]'), "add-on settings");
-}
-
-async function previewDetails(view) {
-  const preview = await view.find(
-    () => view.doc.querySelector('[aria-label="설치 전 확인"]'),
-    "install preview",
-  );
-  return Object.fromEntries(
-    [...preview.querySelectorAll("dl > div")].map((row) => [
-      row.querySelector("dt").textContent,
-      row.querySelector("dd").textContent,
-    ]),
-  );
 }
 
 async function install(view) {
@@ -100,28 +76,6 @@ async function pickFolder(app, view, folder) {
   await symlink(folder, picked);
   await view.click("폴더 열기");
   return previewDetails(view);
-}
-
-function standIn(app) {
-  const folder = join(app.root, "fixture-private-repository");
-  const git = (...args) => isolatedGit(folder, ...args).trim();
-  return {
-    folder,
-    async publish(message, change) {
-      const first = !(await readdir(folder).catch(() => null));
-      if (first) {
-        await mkdir(folder, { recursive: true });
-        git("init", "-q");
-      }
-      await change(folder);
-      git("add", "-A");
-      git("commit", "-q", "-m", message);
-      const commit = git("rev-parse", "HEAD");
-      await writeFile(join(app.root, "fixture-private-revision"), commit);
-      await writeFile(join(app.root, "fixture-private-permission"), "granted");
-      return commit;
-    },
-  };
 }
 
 const copyPackage = (exported) => async (folder) => {
@@ -168,8 +122,9 @@ test("AC-23 a list add-on asked for in chat is saved, exported, installed from t
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
   const request = "사이드패널 탭에 목록을 보여주고 헤더 메뉴에서 여는 애드온 만들어 줘";
-  await plan(app, { [request]: [{ action: "addon_draft", args: listAddon() }] });
-  const { view, ui, h } = await openProject(app);
+  await helpers(app).tools({ [request]: [{ action: "addon_draft", args: listAddon() }] });
+  const { view, ui } = await openProject(app);
+  const h = panels(view);
 
   await ui.send(request);
   const card = await draft(view, "Reading list 1.0.0");
@@ -225,7 +180,7 @@ test("AC-23 an add-on draft whose panel entry path has no file is refused by the
   const broken = listAddon({
     panels: [{ id: "list", title: "Reading list", entry: "panels/lists.json" }],
   });
-  await plan(app, { [request]: [{ action: "addon_draft", args: broken }] });
+  await helpers(app).tools({ [request]: [{ action: "addon_draft", args: broken }] });
   const { view, ui } = await openProject(app);
 
   await ui.send(request);
@@ -289,8 +244,9 @@ test("AC-23 an add-on with no screen goes through the same chat draft, save, exp
     },
   };
   const request = "화면 없이 기록만 동기화하는 애드온 만들어 줘";
-  await plan(app, { [request]: [{ action: "addon_draft", args: quiet }] });
-  const { view, ui, h } = await openProject(app);
+  await helpers(app).tools({ [request]: [{ action: "addon_draft", args: quiet }] });
+  const { view, ui } = await openProject(app);
+  const h = panels(view);
 
   await ui.send(request);
   const card = await draft(view, "Quiet sync 1.0.0");
@@ -346,11 +302,14 @@ test("AC-26 a chat-made Muse tab is previewed, exported and installed from the p
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
   const scope = { organization: "personal", project };
-  const repo = standIn(app);
+  const repo = privateRepository(app.root);
   const installedCopy = join(app.root, "addons", "muse");
   const menuName = async (folder) => (await json(join(folder, "artifact.json"))).headers[0].title;
-  await plan(app, { "뮤즈 탭 만들어 줘": [{ action: "addon_draft", args: muse("Muse") }] });
-  const { view, ui, h } = await openProject(app);
+  await helpers(app).tools({
+    "뮤즈 탭 만들어 줘": [{ action: "addon_draft", args: muse("Muse") }],
+  });
+  const { view, ui } = await openProject(app);
+  const h = panels(view);
 
   await ui.send("뮤즈 탭 만들어 줘");
   const first = await draft(view, "Muse 1.0.0");
@@ -383,7 +342,7 @@ test("AC-26 a chat-made Muse tab is previewed, exported and installed from the p
   const [original] = (await library(app, { op: "list", context: scope })).filter(
     (item) => item.origin === null,
   );
-  await plan(app, {
+  await helpers(app).tools({
     "메뉴 이름을 Muse board로 바꿔 줘": [
       { action: "addon_draft", args: { artifactId: original.id, ...muse("Muse board") } },
     ],

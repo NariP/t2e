@@ -7,6 +7,7 @@ import {
   ask,
   conversationApp,
   dom,
+  openProject,
   problems,
   projectWith,
   refreshed,
@@ -20,10 +21,7 @@ const RESUME =
 test("when Claude hits its subscription limit the next installed runner picks up in the same conversation with the resume prompt, not the same request, and the conversation says so", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await until(
     () =>
       ui
@@ -80,10 +78,7 @@ test("Claude, Codex and Gemini each reach their limit once before the conversati
 async function checkExhaustion(app, alternates) {
   const { id: project } = await projectWith(app);
   await writeFile(join(app.root, "fixture-alternate-limited"), "synthetic");
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Fixture exhausted subscription");
   const calls = await until(async () => {
     const rows = await runs(app);

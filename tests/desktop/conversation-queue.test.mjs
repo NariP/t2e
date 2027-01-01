@@ -4,41 +4,24 @@ import {
   ask,
   conversationApp,
   dom,
+  openProject,
   problems,
   projectWith,
   release,
+  runningQueue,
   runs,
   steerAck,
   until,
 } from "./conversation-helpers.mjs";
 
 test("messages sent during a run wait in order and can be edited, sent first, held, retried and deleted before the conversation sends them", async (t) => {
-  const app = await conversationApp(t);
-  await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
-  await ui.send("Fixture long run: build");
-  await ui.button("작업 중단");
-  const queued = (text) =>
-    ui
-      .all(".followup-message")
-      .find((el) => el.querySelector(".followup-text")?.textContent === text);
-  for (const text of ["Queued A", "Queued B", "Queued C", "Fixture fails once", "Queued D"]) {
-    await ui.send(text);
-    await until(() => queued(text), `${text} waiting`);
-  }
-  const [thread] = await until(async () => {
-    const rows = await ask(app, { kind: "projects" });
-    const list = await ask(app, {
-      kind: "threads",
-      space: rows[0].id,
-      search: "",
-      archived: false,
-    });
-    return list.length ? list : null;
-  }, "conversation");
+  const {
+    app,
+    view,
+    ui,
+    item: queued,
+    thread,
+  } = await runningQueue(t, ["Queued A", "Queued B", "Queued C", "Fixture fails once", "Queued D"]);
   const queue = () => ask(app, { kind: "followups", id: thread.id });
   assert.deepEqual(
     (await queue()).map((row) => [row.text, row.state]),
@@ -150,10 +133,7 @@ test("inline retry and cancellation preserve queued order and discard a late fai
     },
   );
   await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   const running = "Fixture long run: queue recovery";
   await ui.send(running);
   await ui.button("작업 중단");
@@ -225,10 +205,7 @@ test("Enter pressed while the last model is still being checked sends once the c
     },
   );
   const { id: project } = await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   hold = true;
   await ui.send("First request");
   const sent = async () => (await runs(app)).map((row) => row.text);

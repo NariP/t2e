@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { uiClock } from "../support/ui-clock.mjs";
+import { helpers } from "./bot-helpers.mjs";
 import {
   act,
   ask,
@@ -28,15 +27,12 @@ test("asked in chat, the agent passes this conversation's answer to another conv
   });
   await act(app, { kind: "localExchange", id: target, text: "Hello", answer: "Target is ready" });
   const instruction = "From Source topic: Ship on Friday. Plan the announcement.";
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "Pass that answer to Target topic": [
-        { action: "sessions", args: { query: "target" } },
-        { action: "send_session", args: { targetId: target, instruction } },
-      ],
-    }),
-  );
+  await helpers(app).tools({
+    "Pass that answer to Target topic": [
+      { action: "sessions", args: { query: "target" } },
+      { action: "send_session", args: { targetId: target, instruction } },
+    ],
+  });
   const view = await app.restart();
   const ui = dom(view);
   await ui.openProjects();
@@ -89,32 +85,29 @@ test("asked in chat, the agent uses session_inquiry to ask another conversation 
   const target = (await act(app, { kind: "newThread", space: project, title: "Design topic" })).id;
   await act(app, { kind: "localExchange", id: source, text: "Hi", answer: "Asking is ready" });
   await act(app, { kind: "localExchange", id: target, text: "Hello", answer: "Design is ready" });
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "Ask Design topic about palette": [
-        { action: "session_inquiry", args: { operation: "find", targetHint: "design" } },
-        {
-          action: "session_inquiry",
-          args: {
-            operation: "ask",
-            targetId: target,
-            instruction: "Which palette did we pick?",
-          },
+  await helpers(app).tools({
+    "Ask Design topic about palette": [
+      { action: "session_inquiry", args: { operation: "find", targetHint: "design" } },
+      {
+        action: "session_inquiry",
+        args: {
+          operation: "ask",
+          targetId: target,
+          instruction: "Which palette did we pick?",
         },
-      ],
-      "Tell Design topic about Friday": [
-        {
-          action: "session_inquiry",
-          args: {
-            operation: "notify",
-            targetId: target,
-            instruction: "Release moved to Friday",
-          },
+      },
+    ],
+    "Tell Design topic about Friday": [
+      {
+        action: "session_inquiry",
+        args: {
+          operation: "notify",
+          targetId: target,
+          instruction: "Release moved to Friday",
         },
-      ],
-    }),
-  );
+      },
+    ],
+  });
   const view = await app.restart();
   const ui = dom(view);
   await ui.openProjects();

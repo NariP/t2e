@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   ask,
   conversationApp,
-  dom,
+  openProject,
   problems,
   projectWith,
   refreshed,
@@ -30,10 +30,7 @@ test("a sent message appears once: its placeholder leaves when the conversation 
     },
   );
   await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   const mine = (text) =>
     ui
       .all('.work-transcript article[aria-label="내 메시지"]')
@@ -92,10 +89,7 @@ test("a sent message appears once: its placeholder leaves when the conversation 
 test("a reply keeps its bubble from the first streamed word to the saved answer, and thumbnails wait for the end", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Fixture long run: film");
   await ui.button("작업 중단");
   const [session] = (await ask(app, { kind: "rendererIndex" })).sessions;

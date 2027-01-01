@@ -19,7 +19,7 @@ export const WORK = { sessionId: "fixture", request: "run-1" };
 
 let bundle;
 
-export async function mountOverlay(state, commands = {}) {
+export async function mountOverlay(t, state, commands = {}) {
   bundle ??= buildDesktop();
   const handlers = {
     change_events_active: () => true,
@@ -40,18 +40,12 @@ export async function mountOverlay(state, commands = {}) {
     },
     { path: "/index.html?bar=1", events: true },
   );
+  t.after(() => app.close());
   const win = app.doc.defaultView;
   const says = (text) => app.doc.body.textContent.includes(text);
   const field = () =>
     app.find(() => app.doc.querySelector('textarea[aria-label="보낼 요청"]'), "request field");
-  const type = async (text) => {
-    const input = await field();
-    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value").set.call(
-      input,
-      text,
-    );
-    input.dispatchEvent(new win.Event("input", { bubbles: true }));
-  };
+  const type = async (text) => app.type(await field(), text);
   return {
     ...app,
     win,

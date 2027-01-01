@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { act, conversationApp, dom, folder, until } from "./conversation-helpers.mjs";
+import { act, conversationApp, folder, openProject, until } from "./conversation-helpers.mjs";
 import { cleanup } from "./fixture-host.mjs";
 
 const alive = (pid) => {
@@ -67,10 +67,7 @@ test("a dev server the conversation started keeps running after the answer and a
     if (alive(started.pid)) process.kill(-started.pid, "SIGKILL");
   });
   assert.equal(started.status, "running");
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.openSession("Other work");
   const elsewhere = await until(
     () => listed.find((row) => row.thread === other),

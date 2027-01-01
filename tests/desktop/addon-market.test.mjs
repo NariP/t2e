@@ -3,15 +3,20 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { git as isolatedGit } from "../support/git.mjs";
-import { sampleAddon, ui, writePackage } from "./addon-helpers.mjs";
+import {
+  previewDetails,
+  privateRepository,
+  sampleAddon,
+  ui,
+  writePackage,
+} from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { buildFixtureBinary } from "./fixture-host.mjs";
 
 const repository = "https://private.example.invalid/sketchbook.git";
 
 async function communityRepository(root) {
-  const folder = join(root, "fixture-private-repository");
+  const { folder, git, publish } = privateRepository(root);
   const pkg = sampleAddon({
     manifest: {
       packageId: "7a3e5d19-2c4b-4e8f-a6d0-5b9c1f2e8d47",
@@ -20,24 +25,11 @@ async function communityRepository(root) {
     },
     files: { "scripts/tidy.json": { type: "steps", steps: ["Tidy the sketches"] } },
   });
-  await writePackage(folder, pkg.manifest, pkg.files);
-  const git = (...args) => isolatedGit(folder, ...args).trim();
-  git("init", "-q");
-  git("add", ".");
-  git("commit", "-q", "-m", "Sketchbook 1.0.0");
-  const commit = git("rev-parse", "HEAD");
-  await writeFile(join(root, "fixture-private-revision"), commit);
-  await writeFile(join(root, "fixture-private-permission"), "granted");
+  const commit = await publish("Sketchbook 1.0.0", (into) =>
+    writePackage(into, pkg.manifest, pkg.files),
+  );
   return { folder, commit, git };
 }
-
-const previewDetails = (manager) =>
-  Object.fromEntries(
-    [...manager.querySelectorAll('[aria-label="설치 전 확인"] dl > div')].map((row) => [
-      row.querySelector("dt").textContent,
-      row.querySelector("dd").textContent,
-    ]),
-  );
 
 test("an unlisted community add-on installs from its Git address after the user checks source, version and actions, and the recommended list shows only the version an operator reviewed", async (t) => {
   const app = await openApp(t, { language: "ko" });
@@ -51,8 +43,7 @@ test("an unlisted community add-on installs from its Git address after the user 
   );
   await view.field("Git 주소", repository);
   await view.click("저장소 확인");
-  await view.find(() => manager.querySelector('[aria-label="설치 전 확인"]'), "preview");
-  const details = previewDetails(manager);
+  const details = await previewDetails(view, manager);
   assert.equal(details.출처, `Git · ${repository}`);
   assert.equal(details.버전, `1.0.0 · 커밋 ${commit}`);
   assert.equal(details.동작, "Tidy the sketches");
@@ -77,8 +68,7 @@ test("an unlisted community add-on installs from its Git address after the user 
   });
   await view.click("추천 목록 새로고침");
   await view.click("Sketchbook 확인");
-  await view.find(() => manager.querySelector('[aria-label="설치 전 확인"]'), "reviewed preview");
-  const listed = previewDetails(manager);
+  const listed = await previewDetails(view, manager);
   assert.equal(listed.버전, `1.0.0 · 커밋 ${commit}`);
   assert.equal(listed.출처, `Git · ${repository}`);
   assert.match(
@@ -135,7 +125,7 @@ test("a reviewed registry subpath installs a connector only for the selected org
     "organization",
   );
   assert.equal(select.textContent.trim(), "Work");
-  assert.match(previewDetails(manager).동작, /Read sample/);
+  assert.match((await previewDetails(view, manager)).동작, /Read sample/);
   h.key(select, "Enter");
   (await view.find(() => h.byText('[role="option"]', "Personal"), "personal option")).click();
   await view.click("설치");

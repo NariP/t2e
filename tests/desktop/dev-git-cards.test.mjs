@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { act, conversationApp, dom, until } from "./conversation-helpers.mjs";
+import { act, conversationApp, dom, openProject, until } from "./conversation-helpers.mjs";
 import { ACCOUNT, TOKEN, git, gitDirectory, header, repository } from "./dev-tools-helpers.mjs";
 
 test("Git action cards review then apply rebase, amend, reset, push, pull, continue and abort on the real repository, sign rewritten commits with the organization profile and push only with its credential", async (t) => {
@@ -19,10 +19,7 @@ test("Git action cards review then apply rebase, amend, reset, push, pull, conti
   git(path, "add", "main.txt");
   git(path, "commit", "-qm", "main moves");
   git(path, "switch", "-q", "feature");
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Start");
   await ui.shows("Local runner response");
   await ui.click("Git 작업");

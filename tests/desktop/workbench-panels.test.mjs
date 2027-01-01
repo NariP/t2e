@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { installDirect, sampleAddon } from "./addon-helpers.mjs";
+import { helpers } from "./bot-helpers.mjs";
 import {
   act,
   conversationApp,
@@ -123,12 +122,9 @@ test("open_panel opens the built-in key, import, transfer and Figma panels and a
       selector: ".figma-connection",
     },
   ];
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify(
-      Object.fromEntries(
-        opened.map(({ ask, panel }) => [ask, [{ action: "open_panel", args: { panel } }]]),
-      ),
+  await helpers(app).tools(
+    Object.fromEntries(
+      opened.map(({ ask, panel }) => [ask, [{ action: "open_panel", args: { panel } }]]),
     ),
   );
   const view = await app.restart();

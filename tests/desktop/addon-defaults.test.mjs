@@ -4,24 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { installFromFolder, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
-
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
-
-async function chooseOption(view, h, label, option) {
-  const trigger = await view.find(
-    () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-    `${label} select`,
-  );
-  h.key(trigger, "Enter");
-  const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-  item.click();
-  await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
-}
+import { personalOnly } from "./conversation-helpers.mjs";
 
 async function composerMenu(view) {
   await view.click("추가 메뉴");
@@ -35,19 +18,14 @@ async function composerMenu(view) {
 }
 
 test("a new install opens the bundled simulator and notification settings, collects a new notice into the inbox, and shows the YouTube player only after its add-on is installed", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   await app.backend.invoke("fixture_bundled_addons");
   const view = await app.restart();
   const h = ui(view);
   assert.ok(!view.doc.querySelector('[aria-label="음악 플레이어"]'));
   await view.click("오늘");
   assert.ok(!(await composerMenu(view)).includes("YouTube"));
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-    "composer",
-  );
-  h.type(composer, "/simulator");
-  await view.click("요청 보내기");
+  await h.today("/simulator");
   await view.find(() => h.tabs().includes("시뮬레이터"), "simulator tab");
   await view.find(
     () => h.activeBody()?.querySelector('section.simulator-panel[aria-label="시뮬레이터"]'),
@@ -78,7 +56,7 @@ test("a new install opens the bundled simulator and notification settings, colle
   });
   await view.click("알림함");
   await view.click("수집 설정");
-  await chooseOption(view, h, "커넥터", "Sample notices");
+  await h.choose("커넥터", "Sample notices");
   await view.click("소스 등록");
   await view.find(() => view.doc.body.textContent.includes("아직 수집하지 않았어요"), "source");
   await view.click("지금 수집");
@@ -98,18 +76,10 @@ test("a new install opens the bundled simulator and notification settings, colle
   assert.ok(player);
   await view.click("오늘");
   assert.ok((await composerMenu(view)).includes("YouTube"));
-  const ask = async (text) => {
-    const box = await view.find(
-      () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-      "composer",
-    );
-    h.type(box, text);
-    await view.click("요청 보내기");
-  };
   const runs = () => app.backend.calls.filter((c) => c.command === "workspace_run").length;
   const before = runs();
   const playerPanels = () => view.doc.querySelectorAll(".youtube-panel");
-  await ask("/youtube");
+  await h.today("/youtube");
   await view.find(() => h.tabs().includes("YouTube"), "player tab from the slash command");
   const panel = await view.find(() => view.doc.querySelector(".youtube-panel"), "player panel");
   assert.ok(!panel.closest("[hidden]"), "the player panel is shown in its tab");
@@ -126,7 +96,7 @@ test("a new install opens the bundled simulator and notification settings, colle
   assert.equal(playerPanels().length, 1, "the player stays alive after its tab closes");
   assert.ok(playerPanels()[0] === panel);
   assert.ok(panel.closest("[hidden]"), "the closed player is hidden, not removed");
-  await ask("유튜브");
+  await h.today("유튜브");
   await view.find(() => h.tabs().includes("YouTube"), "player tab from a typed request");
   assert.ok(playerPanels()[0] === panel);
   assert.ok(!panel.closest("[hidden]"));

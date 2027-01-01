@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { serviceBundle } from "../../desktop-ui/src/features/artifacts/author.ts";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
-import { problems } from "./conversation-helpers.mjs";
+import { ledger, problems } from "./conversation-helpers.mjs";
 
 const org = "personal";
 const directory = (accounts, connectorBindings) => ({
@@ -16,17 +16,6 @@ const directory = (accounts, connectorBindings) => ({
   connectorBindings,
   defaults: [],
 });
-
-async function choose(view, h, label, option) {
-  const trigger = await view.find(
-    () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-    `${label} select`,
-  );
-  h.key(trigger, "Enter");
-  const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-  item.click();
-  await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
-}
 
 async function install(app, provider) {
   const bundle = serviceBundle(provider);
@@ -41,16 +30,7 @@ async function install(app, provider) {
   return { item, bundle };
 }
 
-async function connectorCalls(app) {
-  const text = await readFile(join(app.root, "fixture-connector-calls.jsonl"), "utf8").catch(
-    () => "",
-  );
-  return text
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
+const connectorCalls = (app) => ledger(app, "fixture-connector-calls.jsonl");
 
 async function openSettings(view) {
   await view.click("알림함");
@@ -58,8 +38,8 @@ async function openSettings(view) {
 }
 
 async function register(view, h, name, { account, target } = {}) {
-  await choose(view, h, "커넥터", name);
-  if (account) await choose(view, h, "계정", account);
+  await h.choose("커넥터", name);
+  if (account) await h.choose("계정", account);
   if (target) await view.field("채널·페이지·파일 ID", target);
   await view.click("소스 등록");
 }
@@ -184,7 +164,7 @@ test("a migrated Slack account guides the user back to the vault and hides unrel
   const { view } = app;
   await openSettings(view);
   const h = ui(view);
-  await choose(view, h, "커넥터", "Slack");
+  await h.choose("커넥터", "Slack");
   await view.button("계정·금고에서 키 등록");
   assert.ok(app.text().includes("이관된 계정이 있어요."));
   assert.ok(view.doc.querySelector('input[placeholder="C01234567"]'));
@@ -287,7 +267,7 @@ test("the inbox screen lists every source together, filters by service, importan
   });
   assert.equal(rows.find((r) => r.title === "Fixture mail").bucket, "important");
   assert.equal(rows.find((r) => r.title === "Channel review").bucket, "normal");
-  await choose(view, h, "알림 보기", "중요");
+  await h.choose("알림 보기", "중요");
   await view.find(
     () =>
       cards(view).length === 1 &&
@@ -295,13 +275,13 @@ test("the inbox screen lists every source together, filters by service, importan
       cards(view)[0].includes("중요 메일"),
     "important mail only",
   );
-  await choose(view, h, "알림 보기", "읽지 않음");
-  await choose(view, h, "알림 서비스", "Slack");
+  await h.choose("알림 보기", "읽지 않음");
+  await h.choose("알림 서비스", "Slack");
   await view.find(
     () => cards(view).length === 1 && cards(view)[0].includes("Channel review"),
     "Slack only",
   );
-  await choose(view, h, "알림 서비스", "모든 서비스");
+  await h.choose("알림 서비스", "모든 서비스");
   const search = await view.find(
     () => view.doc.querySelector('input[aria-label="알림 검색"]'),
     "search field",
@@ -324,7 +304,7 @@ test("the inbox screen lists every source together, filters by service, importan
     );
   mail().querySelector('button[aria-label="읽음으로 표시"]').click();
   await view.find(() => cards(view).length === 1 && !mail(), "read mail leaves the unread view");
-  await choose(view, h, "알림 보기", "전체 알림");
+  await h.choose("알림 보기", "전체 알림");
   await view.find(
     () => mail()?.querySelector('button[aria-label="읽지 않음으로 표시"]'),
     "read state kept",
@@ -621,7 +601,7 @@ for (const name of ["Gmail", "Google Calendar", "Telegram"]) {
     const { view } = app;
     view.doc.documentElement.lang = "ko";
     await openSettings(view);
-    await choose(view, ui(view), "커넥터", name);
+    await ui(view).choose("커넥터", name);
     if (name === "Telegram") await connectTelegram(view);
     else {
       await view.click(`${name} 커넥터 연결`);
@@ -683,7 +663,7 @@ test("a Telegram account signed in from the connectors page becomes a notice sou
     () => cards(view).some((c) => c.includes("Unread build notice")),
     "unread channel message",
   );
-  await choose(view, h, "알림 서비스", "Telegram");
+  await h.choose("알림 서비스", "Telegram");
   assert.equal(cards(view).length, 1);
   const calls = await connectorCalls(app);
   assert.ok(
@@ -790,17 +770,13 @@ test("inbox notices display timestamp and original link when present, open saved
   assert.ok(originalLink.textContent.includes("원문 보기"));
   assert.equal(originalLink.getAttribute("href"), data["<@U1>"][0].permalink);
   originalLink.click();
-  const openedUrlCall = await view.find(async () => {
-    const raw = await readFile(join(app.root, "fixture-boundary-calls.jsonl"), "utf8").catch(
-      () => "",
-    );
-    return raw
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .find((row) => row.command === "chrome_open_url");
-  }, "inbox_open triggers chrome_open_url");
+  const openedUrlCall = await view.find(
+    async () =>
+      (await ledger(app, "fixture-boundary-calls.jsonl")).find(
+        (row) => row.command === "chrome_open_url",
+      ),
+    "inbox_open triggers chrome_open_url",
+  );
   assert.equal(openedUrlCall.args.organizationId, org);
   assert.equal(openedUrlCall.args.url, data["<@U1>"][0].permalink);
   assert.deepEqual(
@@ -859,7 +835,7 @@ test("all organizations keeps the inbox global while connections and sources fol
   const h = ui(view);
   await view.button("Gmail 커넥터 연결");
   await view.button("Telegram 커넥터 연결");
-  await choose(view, h, "설정할 조직", "Team");
+  await h.choose("설정할 조직", "Team");
   for (const name of ["Gmail", "Google Calendar", "Telegram"]) {
     await view.click(`${name} 커넥터 연결`);
   }
@@ -882,7 +858,7 @@ test("all organizations keeps the inbox global while connections and sources fol
     app.backend.invoke("inbox_action", { request: { kind: "sources", organization } });
   assert.equal((await sources("team"))[0].account, account.id);
   assert.deepEqual(await sources(org), []);
-  await choose(view, h, "설정할 조직", "Personal");
+  await h.choose("설정할 조직", "Personal");
   await view.button("Gmail 커넥터 연결");
   await view.button("Telegram 커넥터 연결");
   assert.equal(panel.querySelector("article")?.textContent, undefined);

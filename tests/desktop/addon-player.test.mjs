@@ -5,20 +5,15 @@ import test from "node:test";
 import { installDirect, installFromFolder, ui } from "./addon-helpers.mjs";
 import { pageHost } from "./addon-page-host.mjs";
 import { openApp } from "./app.mjs";
+import { personalOnly } from "./conversation-helpers.mjs";
 
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
 const tracks = [
   { id: "abcdefghijk", title: "First song", url: "https://www.youtube.com/watch?v=abcdefghijk" },
   { id: "lmnopqrstuv", title: "Second song", url: "https://www.youtube.com/watch?v=lmnopqrstuv" },
 ];
 
 test("the English YouTube header opens the music player and account settings", async (t) => {
-  const app = await openApp(t, { language: "en", sections: { organizations } });
+  const app = await openApp(t, { language: "en", sections: { organizations: personalOnly } });
   const read = async (file) =>
     JSON.parse(await readFile(join("addons/youtube-player", file), "utf8"));
   await installDirect(
@@ -57,7 +52,7 @@ test("AC-18 a song keeps playing after its tab is closed, the header mini player
   const app = await openApp(t, {
     language: "ko",
     visible: true,
-    sections: { organizations },
+    sections: { organizations: personalOnly },
     commands: site.commands,
   });
   await app.backend.invoke("save_app_data", {
@@ -90,12 +85,7 @@ test("AC-18 a song keeps playing after its tab is closed, the header mini player
     "header player button",
   );
   await view.click("오늘");
-  const box = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-    "composer",
-  );
-  h.type(box, "/youtube");
-  await view.click("요청 보내기");
+  await h.today("/youtube");
   const panel = await view.find(() => view.doc.querySelector(".youtube-panel"), "player panel");
   const listSelect = await view.find(
     () => panel.querySelector('[role="combobox"][aria-label="재생목록"]:not([data-disabled])'),
@@ -146,8 +136,7 @@ test("AC-18 a song keeps playing after its tab is closed, the header mini player
   h.key(mini, "Escape");
   await view.find(() => !view.doc.querySelector(".youtube-mini-popover"), "mini player closed");
 
-  h.type(box, "/youtube");
-  await view.click("요청 보내기");
+  await h.today("/youtube");
   await view.find(() => h.tabs().includes("YouTube"), "player tab reopened");
   assert.equal(view.doc.querySelectorAll(".youtube-panel").length, 1);
   assert.ok(!panel.closest("[hidden]"));

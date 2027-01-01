@@ -1,10 +1,12 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
-import { waitFor } from "./dom-fixture.mjs";
+import { act as mutate, projectWith, ask as query, until } from "./conversation-helpers.mjs";
+import { buttons, nextTask } from "./dom-fixture.mjs";
 
-export { refreshed, settledRender } from "./conversation-helpers.mjs";
+export { refreshed, settledRender, until } from "./conversation-helpers.mjs";
 
 export const organizations = {
   organizations: [
@@ -30,9 +32,6 @@ export async function botApp(t, extra = {}) {
   });
 }
 
-const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
-export const until = (read, name) => waitFor(read, name);
-
 export function taskFinishedAt(app, id) {
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), {
     readOnly: true,
@@ -46,18 +45,14 @@ export function taskFinishedAt(app, id) {
 }
 
 export function helpers(app) {
-  const act = (request) => app.backend.invoke("workspace_mutate", { request });
-  const ask = (request) => app.backend.invoke("workspace_query", { request });
+  const act = (request) => mutate(app, request);
+  const ask = (request) => query(app, request);
   const control = (org, operation) =>
     app.backend.invoke("today_control", {
       organization: org,
       action: { kind: "bot", operation },
     });
-  const project = async (name, org = "personal") => {
-    const path = join(app.root, "folders", name);
-    await mkdir(path, { recursive: true });
-    return (await act({ kind: "connectProject", org, path })).id;
-  };
+  const project = async (name, org = "personal") => (await projectWith(app, name, org)).id;
   const tools = (plan) =>
     writeFile(join(app.root, "fixture-runner-tools.json"), JSON.stringify(plan));
   const replies = (plan) => writeFile(join(app.root, "fixture-replies.json"), JSON.stringify(plan));
@@ -72,24 +67,8 @@ export function screen(app) {
   const w = () => doc().defaultView;
   const all = (selector, root = doc()) => [...root.querySelectorAll(selector)];
   const text = () => doc().body.textContent;
-  const type = (el, value) => {
-    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set;
-    setter.call(el, value);
-    el.dispatchEvent(new (w().Event)("input", { bubbles: true }));
-  };
-  const named = (el) => el.getAttribute("aria-label") ?? el.textContent.trim();
-  const button = (name, root) =>
-    until(
-      () =>
-        all("button", root?.() ?? doc()).find(
-          (el) => !el.disabled && (named(el) === name || el.textContent.trim() === name),
-        ),
-      `${name} button`,
-    );
-  const click = async (name, root) => {
-    (await button(name, root)).click();
-    await nextTask();
-  };
+  const type = (el, value) => app.view.type(el, value);
+  const { button, click } = buttons(doc, until);
   const shows = (value) => until(() => text().includes(value), `"${value}" on screen`);
   async function openBot(name) {
     w().location.hash = "bots";
@@ -118,14 +97,7 @@ export function screen(app) {
     send.click();
     await nextTask();
   }
-  async function today(value) {
-    const box = await until(
-      () => doc().querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
-      "Today composer",
-    );
-    type(box, value);
-    await click("요청 보내기");
-  }
+  const today = (value) => ui(app.view).today(value);
   return { view, doc, w, all, text, type, button, click, shows, openBot, say, today };
 }
 

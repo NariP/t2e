@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { botApp, helpers } from "./bot-helpers.mjs";
-import { conversationApp, dom, projectWith, until } from "./conversation-helpers.mjs";
+import { conversationApp, openProject, projectWith, until } from "./conversation-helpers.mjs";
 
 const key = (box, name) =>
   box.dispatchEvent(
@@ -11,19 +11,11 @@ const key = (box, name) =>
       cancelable: true,
     }),
   );
-const type = (box, text) => {
-  const w = box.ownerDocument.defaultView;
-  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value").set.call(box, text);
-  box.dispatchEvent(new w.Event("input", { bubbles: true }));
-};
 
 test("a slash in the middle of a draft offers skills and screens, and picking one keeps the draft", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Start");
   await ui.shows("Local runner response");
   const names = () =>
@@ -76,7 +68,7 @@ test("a bot mention is picked from the same list with the keyboard", async (t) =
         '[role="listbox"][aria-label="봇 부르기"] [role="option"] strong',
       ),
     ].map((el) => el.textContent);
-  type(box, "ask @");
+  view.type(box, "ask @");
   await until(() => options().length === 2, "both bots offered");
   assert.equal(key(box, "ArrowDown"), false);
   const second = options()[1];

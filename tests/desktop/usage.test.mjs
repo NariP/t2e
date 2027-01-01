@@ -5,13 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { installDirect, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { ledger, personalOnly } from "./conversation-helpers.mjs";
 
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const asked = (app, command, op) =>
   app.backend.calls.some((c) => c.command === command && (!op || c.args.request?.op === op));
@@ -32,24 +27,6 @@ async function usagePage(app) {
     "usage page",
   );
   return view.doc.body;
-}
-async function chooseOption(view, label, option) {
-  const h = ui(view);
-  const trigger = await view.find(
-    () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-    `${label} select`,
-  );
-  h.key(trigger, "Enter");
-  const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-  item.click();
-  await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
-}
-function type(view, label, value) {
-  const input = [...view.doc.querySelectorAll("label")]
-    .find((el) => el.firstChild?.textContent.trim() === label)
-    ?.querySelector("input");
-  assert.ok(input, `${label} input`);
-  ui(view).type(input, value);
 }
 const iso = (hoursAgo) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
 
@@ -122,7 +99,7 @@ function recordAppRun(root) {
 }
 
 test("the usage page shows the last seven days of Claude Code and Codex tokens from local logs, split into what T2E ran and what was used directly, with the API price conversion", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   await writeRunnerLogs(app.root);
   recordAppRun(app.root);
   const page = await usagePage(app);
@@ -214,7 +191,7 @@ process.stdin.on("data", (chunk) => {
 `;
 
 test("each subscription card asks the logged-in CLI for its limits and shows the remaining share and reset time, and refresh asks again", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   const script = join(app.root, "quota-command");
   await writeFile(script, quotaDouble);
   await chmod(script, 0o755);
@@ -272,7 +249,7 @@ const connector = {
 };
 
 test("a service balance can be recorded by hand, then linked to a read connector and read from it, and the link can be removed", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   const created = await app.backend.invoke("artifact_library", {
     request: {
       op: "create",
@@ -287,9 +264,9 @@ test("a service balance can be recorded by hand, then linked to a read connector
   await view.find(() => page.textContent.includes("기록된 잔액이 없어요."), "empty balances");
   assert.ok(!page.querySelector(".provider-balances form"));
   await view.click("직접 추가하기");
-  type(view, "서비스", "Sample Cloud");
-  type(view, "금액", "12.5");
-  type(view, "단위", "USD");
+  await view.field("서비스", "Sample Cloud");
+  await view.field("금액", "12.5");
+  await view.field("단위", "USD");
   await view.click("잔액 저장");
   const row = () =>
     [...page.querySelectorAll(".provider-balances li")].find((li) =>
@@ -306,8 +283,8 @@ test("a service balance can be recorded by hand, then linked to a read connector
   });
 
   await view.click("Sample Cloud 연결");
-  await chooseOption(view, "잔액 커넥터", "Sample balance");
-  await chooseOption(view, "조회 동작", "Read balance");
+  await ui(view).choose("잔액 커넥터", "Sample balance");
+  await ui(view).choose("조회 동작", "Read balance");
   const pointer = [...view.doc.querySelectorAll("label")]
     .find((el) => el.firstChild?.textContent.trim() === "금액 JSON 포인터")
     .querySelector("input");
@@ -335,10 +312,7 @@ test("a service balance can be recorded by hand, then linked to a read connector
     organization: "personal",
     action: { kind: "refresh", service: "Sample Cloud" },
   });
-  const sent = (await readFile(join(app.root, "fixture-connector-calls.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const sent = await ledger(app, "fixture-connector-calls.jsonl");
   assert.deepEqual(
     sent.map((c) => [c.method, c.url]),
     [["GET", "https://balance.example.invalid/account"]],
@@ -375,7 +349,7 @@ test("billing console reading appears only with the billing add-on, names only t
   const app = await openApp(t, {
     language: "ko",
     sections: {
-      organizations,
+      organizations: personalOnly,
       onboarding: {
         runner: "codex",
         language: "ko",
@@ -431,7 +405,7 @@ test("billing console reading appears only with the billing add-on, names only t
   );
   assert.deepEqual(selection, []);
 
-  await chooseOption(view, "연결된 Chrome 프로필", "Work Chrome");
+  await ui(view).choose("연결된 Chrome 프로필", "Work Chrome");
   await view.click("Chrome 선택 금액 요청");
   await view.find(() => page.textContent.includes("2분 안에"), "selection instructions");
   await view.click("선택 금액 확인");
@@ -476,7 +450,7 @@ test("balance connector account dropdown lists eligible accounts for the bound s
     },
     files: {},
   };
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   const created = await app.backend.invoke("artifact_library", {
     request: {
       op: "create",
@@ -488,7 +462,7 @@ test("balance connector account dropdown lists eligible accounts for the bound s
   await app.backend.invoke("write_profile_section", {
     section: "organizations",
     value: {
-      ...organizations,
+      ...personalOnly,
       accounts: [
         {
           id: "acc-sample",
@@ -519,15 +493,15 @@ test("balance connector account dropdown lists eligible accounts for the bound s
   const page = await usagePage(app);
   await view.find(() => page.textContent.includes("기록된 잔액이 없어요."), "empty balances");
   await view.click("직접 추가하기");
-  type(view, "서비스", "Sample Cloud");
-  type(view, "금액", "10");
-  type(view, "단위", "USD");
+  await view.field("서비스", "Sample Cloud");
+  await view.field("금액", "10");
+  await view.field("단위", "USD");
   await view.click("잔액 저장");
   await view.find(() => page.textContent.includes("Sample Cloud"), "saved balance");
   await view.click("Sample Cloud 연결");
-  await chooseOption(view, "잔액 커넥터", "Auth balance");
-  await chooseOption(view, "조회 동작", "Read balance");
-  await chooseOption(view, "계정", "Sample Cloud Key");
+  await ui(view).choose("잔액 커넥터", "Auth balance");
+  await ui(view).choose("조회 동작", "Read balance");
+  await ui(view).choose("계정", "Sample Cloud Key");
   await view.click("조회 연결 저장");
   await view.find(() => page.textContent.includes("읽기 커넥터 연결됨"), "linked with account");
   const last = app.backend.calls.filter((c) => c.command === "usage_balances").at(-1);
@@ -537,7 +511,7 @@ test("balance connector account dropdown lists eligible accounts for the bound s
 test("the usage page lists per-profile breakdown alongside a separate terminal direct usage row", async (t) => {
   const app = await openApp(t, {
     language: "ko",
-    sections: { organizations },
+    sections: { organizations: personalOnly },
     commands: {
       get_usage: () => ({
         collectedAt: "2026-12-12T03:00:00.000Z",

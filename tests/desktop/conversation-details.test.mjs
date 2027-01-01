@@ -6,19 +6,12 @@ import {
   conversationApp,
   dom,
   draftSaved,
+  openProject,
   problems,
   projectWith,
   runs,
   until,
 } from "./conversation-helpers.mjs";
-
-async function openProject(app, name = "sample-app") {
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click(name);
-  return { view, ui };
-}
 
 test("project memory opened from the conversation is added, edited and deleted there, and the saved notes reach the next run", async (t) => {
   const app = await conversationApp(t);

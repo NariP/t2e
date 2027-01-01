@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { git } from "../support/git.mjs";
+import { helpers } from "./bot-helpers.mjs";
 import {
   act,
   conversationApp,
-  dom,
   folder,
   ledger,
+  openProject,
   problems,
   until,
 } from "./conversation-helpers.mjs";
@@ -22,17 +21,10 @@ test("a link in a reply opens in the organization's Chrome, ⌘-click opens it i
   });
   git(path, "init", "-q");
   await act(app, { kind: "connectProject", org: "company", path });
-  await writeFile(
-    join(app.root, "fixture-replies.json"),
-    JSON.stringify({
-      "Where is the sum?":
-        "See [the guide](https://docs.example.invalid/guide) and `src/app.ts:3`.",
-    }),
-  );
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  await helpers(app).replies({
+    "Where is the sum?": "See [the guide](https://docs.example.invalid/guide) and `src/app.ts:3`.",
+  });
+  const { view, ui } = await openProject(app);
   await ui.send("Where is the sum?");
   const link = await until(
     () => ui.all("a").find((a) => a.textContent === "the guide"),

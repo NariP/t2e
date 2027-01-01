@@ -1,28 +1,14 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { serviceBundle } from "../../desktop-ui/src/features/artifacts/author.ts";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { directory } from "./browser-helpers.mjs";
+import { ledger } from "./conversation-helpers.mjs";
 
-const orgs = [
-  { id: "personal", name: "Personal", color: "#487b69" },
-  { id: "company-a", name: "Company A", color: "#5971a7" },
-  { id: "company-b", name: "Company B", color: "#ad714c" },
-];
 const shared = "Shared Slack";
 
-async function connectorCalls(app) {
-  const text = await readFile(join(app.root, "fixture-connector-calls.jsonl"), "utf8").catch(
-    () => "",
-  );
-  return text
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
+const connectorCalls = (app) => ledger(app, "fixture-connector-calls.jsonl");
 
 async function open(view, h, label) {
   const trigger = await view.find(
@@ -32,13 +18,6 @@ async function open(view, h, label) {
   h.key(trigger, "Enter");
   await view.find(() => view.doc.querySelector('[role="option"]'), `${label} options`);
   return trigger;
-}
-
-async function choose(view, h, label, option) {
-  const trigger = await open(view, h, label);
-  const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-  item.click();
-  await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
 }
 
 async function optionsOf(view, h, label) {
@@ -55,13 +34,7 @@ async function scopedApp(t) {
   const app = await openApp(t, {
     language: "ko",
     sections: {
-      organizations: {
-        current: "company-a",
-        organizations: orgs,
-        accounts: [],
-        connectorBindings: [],
-        defaults: [],
-      },
+      organizations: directory("company-a"),
     },
   });
   const bundle = serviceBundle("slack");
@@ -79,9 +52,7 @@ async function scopedApp(t) {
   const origin = new URL(bundle.manifest.baseUrl).origin;
   await app.backend.invoke("write_profile_section", {
     section: "organizations",
-    value: {
-      current: "company-a",
-      organizations: orgs,
+    value: directory("company-a", {
       accounts: [
         {
           id: account,
@@ -97,8 +68,7 @@ async function scopedApp(t) {
         origin,
         service: "slack",
       })),
-      defaults: [],
-    },
+    }),
   });
   const view = await app.restart();
   return { app, view, h: ui(view), bundle, installed, account };
@@ -109,9 +79,9 @@ test("an account owned by Personal and scoped to Personal and Company A is chose
   const read = bundle.manifest.actions.find((a) => a.operation === "read").id;
   await view.click("알림함");
   await view.click("수집 설정");
-  await choose(view, h, "커넥터", bundle.manifest.name);
+  await h.choose("커넥터", bundle.manifest.name);
   assert.ok((await optionsOf(view, h, "계정")).includes(shared));
-  await choose(view, h, "계정", shared);
+  await h.choose("계정", shared);
   await view.field("채널·페이지·파일 ID", "C123");
   await view.click("소스 등록");
   await view.find(
@@ -133,9 +103,9 @@ test("an account owned by Personal and scoped to Personal and Company A is chose
   assert.ok(used.every((c) => c.account === account && c.url.startsWith("https://slack.com/")));
   const before = (await connectorCalls(app)).length;
 
-  await choose(view, h, "조직 태그", "Company B");
+  await h.choose("조직 태그", "Company B");
   await view.click("수집 설정");
-  await choose(view, h, "커넥터", bundle.manifest.name);
+  await h.choose("커넥터", bundle.manifest.name);
   assert.ok(!(await optionsOf(view, h, "계정")).includes(shared));
   await view.field("채널·페이지·파일 ID", "C456");
   await view.click("소스 등록");

@@ -5,17 +5,13 @@ import test from "node:test";
 import { uiClock } from "../support/ui-clock.mjs";
 import { installDirect, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { personalOnly } from "./conversation-helpers.mjs";
+import { nextTask } from "./dom-fixture.mjs";
 
 const pixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
   "base64",
 );
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
 
 async function creativeStudio() {
   const read = async (path) => JSON.parse(await readFile(join("addons/creative-studio", path)));
@@ -26,7 +22,7 @@ async function creativeStudio() {
 }
 
 async function workbenchList(t) {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   await installDirect(app, await creativeStudio(), "local:/synthetic/creative-studio");
   await mkdir(join(app.root, "Gallery"));
   const folder = await realpath(join(app.root, "Gallery"));
@@ -50,12 +46,7 @@ async function workbenchList(t) {
   });
   const h = ui(view);
   await view.click("오늘");
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-    "composer",
-  );
-  h.type(composer, "/create");
-  await view.click("요청 보내기");
+  await h.today("/create");
   await view.find(() => h.tabs().includes("생성 현황"), "creative panel");
   const items = await view.find(() => {
     const body = h.activeBody();
@@ -88,7 +79,7 @@ test("an image preview from the workbench creative list opens as a full-window m
   assert.equal(button("화면에 맞춤").disabled, true);
   for (let i = 0; i < 40 && !button("확대").disabled; i++) {
     button("확대").click();
-    await new Promise((r) => setTimeout(r, 0));
+    await nextTask();
   }
   assert.equal(zoomText(view), "800%");
   assert.equal(button("확대").disabled, true, "zoom stops at 8x");
@@ -124,9 +115,9 @@ test("Next in the enlarged view follows the on-screen order and Keep in panel cl
 test("an old studio link opens the generation panel on Today without an installed package, at launch and from another page", async (t) => {
   const arrivals = {
     "at launch": () =>
-      openApp(t, { language: "ko", sections: { organizations }, path: "/#studio" }),
+      openApp(t, { language: "ko", sections: { organizations: personalOnly }, path: "/#studio" }),
     "from another page": async () => {
-      const app = await openApp(t, { language: "ko", sections: { organizations } });
+      const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
       const { view } = app;
       view.doc.defaultView.location.hash = "skills";
       await view.find(() => view.doc.querySelector("main.page-skills"), "skills page");
@@ -155,7 +146,7 @@ test("an old studio link opens the generation panel on Today without an installe
 test("the active bot can ask for progress and sees only its own jobs first", async (t) => {
   const app = await openApp(t, {
     language: "ko",
-    sections: { organizations },
+    sections: { organizations: personalOnly },
     commands: {
       creative_action: ({ request }) => {
         const thread = request.thread || "other";
@@ -198,7 +189,7 @@ test("the active bot can ask for progress and sees only its own jobs first", asy
 });
 
 test("the composer menu opens progress and a collapsed panel stops loading the gallery", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   const { view } = app;
   await view.click("오늘");
   await view.click("추가 메뉴");

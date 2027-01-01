@@ -3,8 +3,10 @@ import { existsSync } from "node:fs";
 import { link, mkdir, rm, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
-import { ledger } from "./conversation-helpers.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import { buttonIn, ledger } from "./conversation-helpers.mjs";
 
 const STORAGE_REQUEST =
   "저장 공간을 유형별로 확인해 줘. 정리할 항목을 고르면 미리보기 카드로 보여 주고, 내가 카드에서 승인하기 전에는 아무것도 지우지 마.";
@@ -19,20 +21,11 @@ async function seed(root, files) {
 }
 const managed = (root, path) => existsSync(join(root, "managed", path));
 const calls = (app, command) => app.backend.calls.filter((c) => c.command === command);
-const typeInto = (view, el, value) => {
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set;
-  setter.call(el, value);
-  el.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-};
 const composer = (view) =>
   view.find(
     () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
     "today composer",
   );
-async function ask(view, text) {
-  typeInto(view, await composer(view), text);
-  await view.click("요청 보내기");
-}
 const cards = (view) => [...view.doc.querySelectorAll('[aria-label="저장 공간 정리"]')];
 const ready = (view, index) =>
   view.find(
@@ -42,8 +35,6 @@ const ready = (view, index) =>
     },
     `storage card ${index + 1}`,
   );
-const button = (card, name) =>
-  [...card.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
 
 test("/storage asks the agent in this conversation, the card lists only the chosen cache without busy files and Clean up removes just those once while outputs and sessions stay", async (t) => {
   const app = await openApp(t, { language: "ko", visible: true });
@@ -56,21 +47,18 @@ test("/storage asks the agent in this conversation, the card lists only the chos
   });
   await writeFile(join(app.root, "busy-hold"), "b".repeat(70));
   await link(join(app.root, "busy-hold"), join(app.root, "managed/cache/busy.bin"));
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      [STORAGE_REQUEST]: [
-        { action: "storage", args: { action: "report" } },
-        { action: "storage", args: { action: "preview", selected: ["cache/old.bin"] } },
-      ],
-      "keep.bin도 정리해 줘": [
-        { action: "storage", args: { action: "preview", selected: ["cache/keep.bin"] } },
-      ],
-    }),
-  );
+  await helpers(app).tools({
+    [STORAGE_REQUEST]: [
+      { action: "storage", args: { action: "report" } },
+      { action: "storage", args: { action: "preview", selected: ["cache/old.bin"] } },
+    ],
+    "keep.bin도 정리해 줘": [
+      { action: "storage", args: { action: "preview", selected: ["cache/keep.bin"] } },
+    ],
+  });
   const { view } = app;
   const box = await composer(view);
-  typeInto(view, box, "/storage");
+  view.type(box, "/storage");
   box.dispatchEvent(
     new view.doc.defaultView.KeyboardEvent("keydown", {
       bubbles: true,
@@ -93,12 +81,12 @@ test("/storage asks the agent in this conversation, the card lists only the chos
   assert.match(card.textContent, /15분/);
   assert.ok(managed(app.root, "cache/old.bin"), "showing the card deletes nothing");
 
-  const clean = button(card, "정리");
+  const clean = buttonIn(card, "정리");
   clean.click();
   clean.click();
   await view.find(() => card.textContent.includes("정리했어요"), "cleanup done");
   assert.equal(calls(app, "storage_clean_reviewed").length, 1, "the card cleans once");
-  assert.ok(!button(card, "정리"));
+  assert.ok(!buttonIn(card, "정리"));
   assert.equal(managed(app.root, "cache/old.bin"), false);
   for (const kept of [
     "cache/keep.bin",
@@ -109,23 +97,23 @@ test("/storage asks the agent in this conversation, the card lists only the chos
   ])
     assert.ok(managed(app.root, kept), `${kept} stays`);
 
-  await ask(view, "keep.bin도 정리해 줘");
+  await ui(view).today("keep.bin도 정리해 줘");
   const second = await ready(view, 1);
   assert.match(second.textContent, /keep\.bin/);
   await writeFile(join(app.root, "managed/cache/keep.bin"), "z".repeat(41));
-  button(second, "정리").click();
+  buttonIn(second, "정리").click();
   const alert = await view.find(() => second.querySelector('[role="alert"]'), "changed error");
   assert.equal(
     alert.textContent,
     "정리하지 못했어요. 그사이 파일이 바뀌었어요. 정리할 항목을 다시 확인해 주세요.",
   );
   assert.ok(managed(app.root, "cache/keep.bin"), "a changed file is not removed");
-  button(second, "다시 확인하기").click();
+  buttonIn(second, "다시 확인하기").click();
   await view.find(
     async () => (await ledger(app, "fixture-run-calls.jsonl")).some((r) => r.text === REVIEW_AGAIN),
     "review again request reaches the runner",
   );
-  assert.ok(!button(second, "다시 확인하기"), "asked once");
+  assert.ok(!buttonIn(second, "다시 확인하기"), "asked once");
 
   const reopened = await app.restart();
   const used = await reopened.find(
@@ -136,7 +124,7 @@ test("/storage asks the agent in this conversation, the card lists only the chos
     used.textContent,
     "정리 내용을 불러오지 못했어요. 이미 정리했거나 확인한 지 15분이 지났어요. 정리할 항목을 다시 확인해 주세요.",
   );
-  assert.ok(!button(cards(reopened)[0], "정리"));
+  assert.ok(!buttonIn(cards(reopened)[0], "정리"));
   assert.ok(managed(app.root, "cache/keep.bin"));
 });
 
@@ -150,16 +138,13 @@ test("cleaning one archived session shows its dedicated attachment before runnin
   });
   await mkdir(join(app.root, "folders/site"), { recursive: true });
   await writeFile(join(app.root, "folders/site/README.md"), "project file\n");
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "trip 세션만 정리해 줘": [
-        { action: "storage", args: { action: "preview", selected: ["sessions/trip.json"] } },
-      ],
-    }),
-  );
+  await helpers(app).tools({
+    "trip 세션만 정리해 줘": [
+      { action: "storage", args: { action: "preview", selected: ["sessions/trip.json"] } },
+    ],
+  });
   const { view } = app;
-  await ask(view, "trip 세션만 정리해 줘");
+  await ui(view).today("trip 세션만 정리해 줘");
   const card = await ready(view, 0);
   const listed = card.querySelector('[aria-label="정리할 항목"]').textContent;
   assert.match(listed, /trip\.json/);
@@ -167,7 +152,7 @@ test("cleaning one archived session shows its dedicated attachment before runnin
   assert.ok(along, "dedicated attachments are shown before cleaning");
   assert.match(along.textContent, /own\.png/);
   assert.doesNotMatch(card.textContent, /shared\.png|notes\.json/);
-  button(card, "정리").click();
+  buttonIn(card, "정리").click();
   await view.find(() => card.textContent.includes("정리했어요"), "cleanup done");
   assert.equal(managed(app.root, "sessions/trip.json"), false);
   assert.equal(managed(app.root, "attachments/own.png"), false);
@@ -178,15 +163,12 @@ test("cleaning one archived session shows its dedicated attachment before runnin
 
 test("an answer block holding anything but a ticket stays plain code and calls nothing", async (t) => {
   const app = await openApp(t, { language: "ko", visible: true });
-  await writeFile(
-    join(app.root, "fixture-replies.json"),
-    JSON.stringify({
-      "블록 보여 줘":
-        'Here it is\n```t2e-storage\n{"ticket":"t-1","selected":["cache/old.bin"]}\n```',
-    }),
-  );
+  await helpers(app).replies({
+    "블록 보여 줘":
+      'Here it is\n```t2e-storage\n{"ticket":"t-1","selected":["cache/old.bin"]}\n```',
+  });
   const { view } = app;
-  await ask(view, "블록 보여 줘");
+  await ui(view).today("블록 보여 줘");
   const code = await view.find(
     () => [...view.doc.querySelectorAll("pre")].find((p) => p.textContent.includes('"selected"')),
     "plain code block",
@@ -236,7 +218,7 @@ test("Today shows the storage notice once when idle cache and temp reach 2 GB, a
   view = await reopen();
   const shown = await view.find(() => notice(view), "notice at 2 GB");
   assert.match(shown.textContent, /2\.0 GB/);
-  button(shown, "대화로 정리하기").click();
+  buttonIn(shown, "대화로 정리하기").click();
   await view.find(
     async () => (await composer(view)).value.includes("저장 공간"),
     "cleanup request in the composer",
@@ -254,7 +236,7 @@ test("Today shows the storage notice once when idle cache and temp reach 2 GB, a
   await sized("temp/one.tmp", 1);
   view = await reopen();
   const again = await view.find(() => notice(view), "notice after reaching 2 GB anew");
-  button(again, "닫기").click();
+  buttonIn(again, "닫기").click();
   await view.find(() => !notice(view), "notice closed");
   for (const path of ["media/final.mp4", "cache/blob.bin", "temp/one.tmp"])
     assert.ok(existsSync(file(path)), `${path} stays`);

@@ -7,9 +7,9 @@ import {
   act,
   ask,
   conversationApp,
-  dom,
   folder,
   ledger,
+  openProject,
   problems,
   until,
 } from "./conversation-helpers.mjs";
@@ -22,10 +22,7 @@ test("/review runs a read-only first review and a cross check by the other runne
   git(path, "commit", "-qm", "start");
   await writeFile(join(path, "src/app.ts"), "export const total = 2;\n");
   const { id: project } = await act(app, { kind: "connectProject", org: "personal", path });
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("/review");
   await ui.shows("상호 리뷰 시작");
   await ui.choose("첫 리뷰", "Claude Code");

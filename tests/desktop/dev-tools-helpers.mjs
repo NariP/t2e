@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { git as isolatedGit } from "../support/git.mjs";
 import { act, folder, organizations } from "./conversation-helpers.mjs";
 
 export const ACCOUNT = "6f1c2a7e-0b3d-4e59-8a21-7c4d9e0f1a2b";
@@ -55,22 +55,7 @@ export const gitDirectory = {
   },
 };
 
-export function git(dir, ...args) {
-  return execFileSync("/usr/bin/git", args, {
-    cwd: dir,
-    encoding: "utf8",
-    env: {
-      PATH: "/bin:/usr/bin",
-      HOME: dir,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_AUTHOR_NAME: "Seed",
-      GIT_AUTHOR_EMAIL: "seed@example.invalid",
-      GIT_COMMITTER_NAME: "Seed",
-      GIT_COMMITTER_EMAIL: "seed@example.invalid",
-    },
-  }).trim();
-}
+export const git = (dir, ...args) => isolatedGit(dir, ...args).trim();
 
 export async function repository(app, name = "sample-app", org = "personal") {
   const path = await folder(app, name, { "README.md": "base\n" });

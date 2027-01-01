@@ -22,14 +22,13 @@ const stored = (value) =>
   );
 function probeClock() {
   const clock = uiClock({ intervals: true, minimum: 10000 });
-  let frozenFor = 0;
+  let elapsed = 0;
   const attach = (window) => {
     clock.attach(window);
-    const elapsed = window.performance.now.bind(window.performance);
-    window.performance.now = () => elapsed() + frozenFor;
+    window.performance.now = () => ++elapsed;
   };
   const freeze = (ms) => {
-    frozenFor += ms;
+    elapsed += ms;
   };
   return { ...clock, attach, freeze };
 }

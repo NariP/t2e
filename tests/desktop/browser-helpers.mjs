@@ -6,12 +6,13 @@ const orgs = [
   { id: "company-a", name: "Company A", color: "#5971a7" },
   { id: "company-b", name: "Company B", color: "#ad714c" },
 ];
-const directory = (current) => ({
+export const directory = (current, extra = {}) => ({
   current,
   organizations: orgs,
   accounts: [],
   connectorBindings: [],
   defaults: [],
+  ...extra,
 });
 export const plain = (value) => JSON.parse(JSON.stringify(value));
 export const browserCalls = (app) =>
@@ -52,9 +53,7 @@ export async function openBrowser(view, name) {
 }
 export function go(view, section, url) {
   const input = section.querySelector('input[aria-label="웹 주소"]');
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
-  setter.call(input, url);
-  input.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
+  view.type(input, url);
   input
     .closest("form")
     .dispatchEvent(new view.doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));

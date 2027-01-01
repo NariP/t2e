@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { helpers } from "./bot-helpers.mjs";
 import {
   act,
   ask,
   conversationApp,
-  dom,
   folder,
+  openProject,
   problems,
   until,
 } from "./conversation-helpers.mjs";
@@ -31,22 +32,16 @@ test("an agent's background_run starts the project's package.json script by name
   });
   const { id: project } = await act(app, { kind: "connectProject", org: "personal", path });
   const ids = [randomUUID(), randomUUID(), randomUUID()];
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "렌더링 세 번 돌려 줘": ids.map((requestId) => ({
-        action: "background_run",
-        args: { command: "render", requestId },
-      })),
-      "셸 명령 돌려 줘": [
-        { action: "background_run", args: { command: "rm -rf build", requestId: randomUUID() } },
-      ],
-    }),
-  );
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("render-site");
+  await helpers(app).tools({
+    "렌더링 세 번 돌려 줘": ids.map((requestId) => ({
+      action: "background_run",
+      args: { command: "render", requestId },
+    })),
+    "셸 명령 돌려 줘": [
+      { action: "background_run", args: { command: "rm -rf build", requestId: randomUUID() } },
+    ],
+  });
+  const { view, ui } = await openProject(app, "render-site");
   await ui.send("렌더링 세 번 돌려 줘");
   await ui.shows("Local runner response");
   const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });

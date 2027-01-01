@@ -1,25 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { openConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import { personalOnly } from "./conversation-helpers.mjs";
 
 const org = "personal";
-const organizations = {
-  organizations: [{ id: org, name: "Personal", color: "#487b69" }],
-  current: org,
-  accounts: [],
-  defaults: [],
-};
 const at = Math.floor(new Date("2031-03-04T09:00").getTime() / 1000);
 
 async function routineChat(t) {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
-  const act = (request) => app.backend.invoke("workspace_mutate", { request });
-  const path = join(app.root, "routine-project");
-  await mkdir(path);
-  const { id: project } = await act({ kind: "connectProject", org, path });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
+  const { act, project: connect } = helpers(app);
+  const project = await connect("routine-project", org);
   const { id: thread } = await act({ kind: "newThread", space: project, title: "Routine check" });
   const [routine] = await app.backend.invoke("routines_control", {
     organization: org,

@@ -5,27 +5,16 @@ import test from "node:test";
 import { serviceBundle } from "../../desktop-ui/src/features/artifacts/author.ts";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { directory } from "./browser-helpers.mjs";
+import { ledger } from "./conversation-helpers.mjs";
 
-const orgs = [
-  { id: "personal", name: "Personal", color: "#487b69" },
-  { id: "company-a", name: "Company A", color: "#5971a7" },
-  { id: "company-b", name: "Company B", color: "#ad714c" },
-];
-const directory = (extra = {}) => ({
-  current: "company-a",
-  organizations: orgs,
-  accounts: [],
-  connectorBindings: [],
-  defaults: [],
-  ...extra,
-});
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const calls = (app, name) => plain(app.backend.calls.filter((c) => c.command === name));
 
 async function connectionsApp(t, sections = {}) {
   const app = await openApp(t, {
     language: "ko",
-    sections: { organizations: directory(), ...sections },
+    sections: { organizations: directory("company-a"), ...sections },
   });
   app.view.doc.documentElement.lang = "ko";
   return { app, view: app.view, h: ui(app.view) };
@@ -39,13 +28,6 @@ const connectorRows = (view) =>
   [...view.doc.querySelectorAll(".connector-rows article strong")].map((el) =>
     el.textContent.trim(),
   );
-async function send(view, text) {
-  const box = await view.find(() => view.doc.querySelector("textarea"), "composer");
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set;
-  setter.call(box, text);
-  box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-  await view.click("요청 보내기");
-}
 function pick(view, input, name, text) {
   const w = view.doc.defaultView;
   const file = new w.File([text], name, { type: "application/json" });
@@ -59,11 +41,8 @@ test("F08-07 a web tool added on the connectors page is saved by the host and st
   await view.find(() => connectorRows(view).includes("GitHub"), "built-in connectors");
   await view.click("추가");
   const dialog = await view.find(() => view.doc.querySelector('[role="dialog"]'), "add dialog");
-  const set = (label, value) => {
-    const input = dialog.querySelector(`input[aria-label="${label}"]`);
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set.call(input, value);
-    input.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-  };
+  const set = (label, value) =>
+    view.type(dialog.querySelector(`input[aria-label="${label}"]`), value);
   set("서비스 이름", "Team wiki");
   set("웹 주소", "https://wiki.example.invalid/home");
   await view.click("저장");
@@ -149,7 +128,7 @@ test("F08-09 a GitHub CLI account in the vault looks up repositories through its
   await app.backend.invoke("store_key", { id: secretRef, value: "work-fixture" });
   await app.backend.invoke("write_profile_section", {
     section: "organizations",
-    value: directory({
+    value: directory("company-a", {
       accounts: [
         {
           id: account,
@@ -186,10 +165,7 @@ test("F08-09 a GitHub CLI account in the vault looks up repositories through its
     "repository row",
   );
   assert.ok(card.textContent.includes("조회 확인"));
-  const used = (await readFile(join(app.root, "fixture-connector-calls.jsonl"), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const used = await ledger(app, "fixture-connector-calls.jsonl");
   assert.deepEqual(
     used.map((c) => [c.method, c.account]),
     [["CLI-GITHUB", secretRef]],
@@ -298,7 +274,7 @@ test("F08-13 the MCP panel lists the runner's MCP servers with their checked sig
   });
   const reopened = await app.restart();
   reopened.doc.documentElement.lang = "ko";
-  await send(reopened, "/mcp");
+  await ui(reopened).today("/mcp");
   const panel = await reopened.find(() => reopened.doc.querySelector(".mcp-panel"), "MCP panel");
   await reopened.find(() => panel.textContent.includes("notes"), "server list");
   const server = (name) =>
@@ -360,9 +336,7 @@ test("F08-14 global skills are listed, edited, disabled and created through the 
     "skill editor",
   );
   await view.find(() => editor.value.includes("Summarize review notes."), "skill text");
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(editor), "value").set;
-  setter.call(editor, editor.value.replace("Summarize", "List"));
-  editor.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
+  view.type(editor, editor.value.replace("Summarize", "List"));
   await view.click("저장");
   await view.find(() => !view.doc.querySelector('textarea[aria-label="스킬 지침"]'), "saved");
   assert.match(await readFile(join(folder, "SKILL.md"), "utf8"), /List review notes\./);
@@ -389,11 +363,7 @@ test("F08-14 global skills are listed, edited, disabled and created through the 
     () => view.doc.querySelector('input[aria-label="스킬 이름"]'),
     "new skill name",
   );
-  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(name), "value").set.call(
-    name,
-    "daily-digest",
-  );
-  name.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
+  view.type(name, "daily-digest");
   await view.click("저장");
   await view.find(
     () =>
@@ -449,15 +419,6 @@ test("F08-14 project skills are listed, created, edited and disabled only in the
   await page(view, h, "스킬 관리");
   const names = () =>
     [...view.doc.querySelectorAll(".skill-list strong")].map((el) => el.textContent);
-  const pickOption = async (label, option) => {
-    const trigger = await view.find(
-      () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-      `${label} select`,
-    );
-    h.key(trigger, "Enter");
-    (await view.find(() => h.byText('[role="option"]', option), `${option} option`)).click();
-    await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
-  };
   const fill = async (label, value) => {
     const field = await view.find(
       () => view.doc.querySelector(`[aria-label="${label}"]`),
@@ -467,14 +428,14 @@ test("F08-14 project skills are listed, created, edited and disabled only in the
   };
   await view.find(() => names().includes("review-notes"), "global skill");
   assert.ok(!names().includes("ship-check"));
-  await pickOption("스킬 범위", "프로젝트");
+  await h.choose("스킬 범위", "프로젝트");
   await view.find(
     () => view.doc.querySelector(".skill-list")?.textContent.includes("프로젝트를 선택해 주세요."),
     "project needed",
   );
   const add = () => [...view.doc.querySelectorAll("button")].find((b) => b.textContent === "추가");
   assert.equal(add().disabled, true);
-  await pickOption("스킬 프로젝트", "skilled");
+  await h.choose("스킬 프로젝트", "skilled");
   await view.find(() => names().includes("ship-check"), "project skill");
   assert.deepEqual(names(), ["ship-check"]);
   h.byText(".skill-list strong", "ship-check").click();
@@ -530,7 +491,7 @@ test("F08-14 project skills are listed, created, edited and disabled only in the
       [project, "claude", "disable", "Project"],
     ],
   );
-  await pickOption("스킬 범위", "전역");
+  await h.choose("스킬 범위", "전역");
   await view.find(() => names().includes("review-notes"), "global list again");
   assert.deepEqual(names(), ["review-notes"]);
 });
@@ -569,8 +530,7 @@ async function connectGmail(t, expectedService) {
     await view.find(() => permission.textContent.trim() === "메일 보기만", "read-only selected");
   }
   const name = section.querySelector("input");
-  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(name), "value").set.call(name, "Work mail");
-  name.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
+  view.type(name, "Work mail");
   assert.ok(!/[A-Za-z]{3,} [a-z]{2,}/.test(section.textContent), section.textContent);
   await view.click("Google 데스크톱 클라이언트 JSON 가져오기");
   await view.find(

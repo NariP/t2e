@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { openApp } from "./app.mjs";
+import { helpers } from "./bot-helpers.mjs";
 
 const ASK = "지금 설정 값 전부 알려줘";
 const CHANGE = "설정 이렇게 바꿔줘";
@@ -53,9 +52,7 @@ const changes = {
 
 async function send(view, text) {
   const box = await view.find(() => view.doc.querySelector("textarea"), "composer");
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set;
-  setter.call(box, text);
-  box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
+  view.type(box, text);
   const isEnglish = view.doc.documentElement.dataset.displayLanguage === "en";
   await view.click(isEnglish ? "Send request" : "요청 보내기");
 }
@@ -101,10 +98,7 @@ test("settings opened from chat hides the connection guide button once setup is 
   const app = await openApp(t, { language: "ko", visible: true });
   const { view } = app;
   const request = "설정 열어줘";
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({ [request]: [{ action: "open_panel", args: { panel: "settings" } }] }),
-  );
+  await helpers(app).tools({ [request]: [{ action: "open_panel", args: { panel: "settings" } }] });
   await send(view, request);
   const settings = await view.find(
     () => view.doc.querySelector("#workbench-panel .settings-panel"),
@@ -117,18 +111,15 @@ test("settings opened from chat hides the connection guide button once setup is 
 
 test("chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values", async (t) => {
   const app = await openApp(t, { language: "ko", visible: true });
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      [ASK]: [{ action: "settings", args: {} }],
-      [CHANGE]: [
-        {
-          action: "settings",
-          args: { changes: Object.entries(changes).map(([key, value]) => ({ key, value })) },
-        },
-      ],
-    }),
-  );
+  await helpers(app).tools({
+    [ASK]: [{ action: "settings", args: {} }],
+    [CHANGE]: [
+      {
+        action: "settings",
+        args: { changes: Object.entries(changes).map(([key, value]) => ({ key, value })) },
+      },
+    ],
+  });
   let view = app.view;
   const keys = Object.keys(changes);
   const listed = [
@@ -361,50 +352,47 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   const EXTENDED_CHANGE = "조직 이름, 색상, 애드온 설정 바꿔줘";
   const ASK_UI = "UI에서 바꾼 설정 값 알려줘";
   const ASK_REOPENED = "재시작 후 설정 값 전부 알려줘";
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      [ASK]: [{ action: "settings", args: {} }],
-      [ASK_UI]: [{ action: "settings", args: {} }],
-      [ASK_REMOTE_ON]: [{ action: "settings", args: {} }],
-      [ASK_REOPENED]: [{ action: "settings", args: {} }],
-      [EXTENDED_CHANGE]: [
-        {
-          action: "settings",
-          args: {
-            changes: [
-              { key: "org.personal.name", value: "Home" },
-              { key: "org.personal.color", value: "#123456" },
-              { key: "addon.monitor.mode", value: "deep" },
-              { key: "addon.monitor.interval", value: "30" },
-              { key: "addon.monitor.enabled", value: "off" },
-              { key: "addon.monitor.note", value: "watching" },
-            ],
-          },
+  await helpers(app).tools({
+    [ASK]: [{ action: "settings", args: {} }],
+    [ASK_UI]: [{ action: "settings", args: {} }],
+    [ASK_REMOTE_ON]: [{ action: "settings", args: {} }],
+    [ASK_REOPENED]: [{ action: "settings", args: {} }],
+    [EXTENDED_CHANGE]: [
+      {
+        action: "settings",
+        args: {
+          changes: [
+            { key: "org.personal.name", value: "Home" },
+            { key: "org.personal.color", value: "#123456" },
+            { key: "addon.monitor.mode", value: "deep" },
+            { key: "addon.monitor.interval", value: "30" },
+            { key: "addon.monitor.enabled", value: "off" },
+            { key: "addon.monitor.note", value: "watching" },
+          ],
         },
-      ],
-      [SHARE_ACCOUNT]: [
-        {
-          action: "settings",
-          args: {
-            changes: [{ key: `account.${accountId}.organizations`, value: "company" }],
-          },
+      },
+    ],
+    [SHARE_ACCOUNT]: [
+      {
+        action: "settings",
+        args: {
+          changes: [{ key: `account.${accountId}.organizations`, value: "company" }],
         },
-      ],
-      [REMOTE_ON]: [
-        {
-          action: "settings",
-          args: { changes: [{ key: "remote.enabled", value: "on" }] },
-        },
-      ],
-      [REMOTE_OFF]: [
-        {
-          action: "settings",
-          args: { changes: [{ key: "remote.enabled", value: "off" }] },
-        },
-      ],
-    }),
-  );
+      },
+    ],
+    [REMOTE_ON]: [
+      {
+        action: "settings",
+        args: { changes: [{ key: "remote.enabled", value: "on" }] },
+      },
+    ],
+    [REMOTE_OFF]: [
+      {
+        action: "settings",
+        args: { changes: [{ key: "remote.enabled", value: "off" }] },
+      },
+    ],
+  });
 
   let view = app.view;
   const count = 43;
@@ -451,9 +439,7 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   const setTextInput = (v, label, nextValue) => {
     const input = v.doc.querySelector(`input[aria-label="${label}"]`);
     assert.ok(input, `input ${label} exists`);
-    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
-    setter.call(input, nextValue);
-    input.dispatchEvent(new v.doc.defaultView.Event("input", { bubbles: true }));
+    v.type(input, nextValue);
     return input;
   };
   const checkAddonControls = async (v, expected) => {

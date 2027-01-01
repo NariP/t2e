@@ -5,8 +5,8 @@ import test from "node:test";
 import {
   ask,
   conversationApp,
-  dom,
   folder,
+  openProject,
   problems,
   refreshed,
   until,
@@ -28,11 +28,8 @@ test("F01-11 external conversation log attaches from the Resume panel, syncs app
     request: { kind: "connectProject", org: "personal", path: repo },
   });
 
-  const view = await app.restart();
-  const ui = dom(view);
+  const { view, ui } = await openProject(app, "external-repo");
   const panel = () => view.doc.getElementById("workbench-panel");
-  await ui.openProjects();
-  await ui.click("external-repo");
   await ui.send("/resume");
   const claudeBtn = await until(
     () =>

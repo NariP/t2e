@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { helpers } from "./bot-helpers.mjs";
 import {
   ask,
+  buttonIn,
   conversationApp,
-  dom,
+  openProject,
   problems,
   projectWith,
   settledRender,
   until,
 } from "./conversation-helpers.mjs";
 
-const plan = (app, tools) =>
-  writeFile(join(app.root, "fixture-runner-tools.json"), JSON.stringify(tools));
 const library = (app, request) => app.backend.invoke("artifact_library", { request });
 const originals = async (app, context, kind) =>
   (await library(app, { op: "list", context })).filter(
@@ -28,8 +28,6 @@ const card = (view, label, index, has = '[aria-label="내용"]') =>
     },
     `${label} ${index + 1}`,
   );
-const button = (root, name) =>
-  [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
 const rows = (root) =>
   [...root.querySelectorAll('[aria-label="내용"] dt')].map((dt) => [
     dt.textContent,
@@ -41,13 +39,6 @@ const decisions = (app, decision) =>
   app.backend.calls.filter(
     (c) => c.command === "addon_draft_decide" && c.args.decision === decision,
   );
-async function openProject(app, name = "sample-app") {
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click(name);
-  return { view, ui };
-}
 const addon = (headerTitle = "Sample list") => ({
   manifest: {
     schemaVersion: 1,
@@ -66,11 +57,10 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
   const scope = { organization: "personal", project };
-  await plan(app, { "목록 애드온 만들어 줘": [{ action: "addon_draft", args: addon() }] });
-  await writeFile(
-    join(app.root, "fixture-replies.json"),
-    JSON.stringify({ "Show the missing draft": '```t2e-addon-draft\n{"id":"missing-draft"}\n```' }),
-  );
+  await helpers(app).tools({ "목록 애드온 만들어 줘": [{ action: "addon_draft", args: addon() }] });
+  await helpers(app).replies({
+    "Show the missing draft": '```t2e-addon-draft\n{"id":"missing-draft"}\n```',
+  });
   const { view, ui } = await openProject(app);
 
   await ui.send("목록 애드온 만들어 줘");
@@ -86,14 +76,14 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
   assert.match(preview.getAttribute("srcdoc"), /First row/);
   const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });
   assert.deepEqual(await ask(app, { kind: "pendingDecisions", thread: thread.id }), []);
-  button(first, "닫기").click();
+  buttonIn(first, "닫기").click();
   await until(() => first.textContent.includes("닫았어요"), "closed card");
-  assert.ok(!button(first, "저장"));
+  assert.ok(!buttonIn(first, "저장"));
   assert.deepEqual(await originals(app, scope, "addon"), [], "closing saves nothing");
 
   await ui.send("목록 애드온 만들어 줘");
   const second = await card(view, "애드온 초안", 1);
-  const save = button(second, "저장");
+  const save = buttonIn(second, "저장");
   save.click();
   save.click();
   await until(() => second.textContent.includes("원본으로 저장했어요"), "saved card");
@@ -102,17 +92,17 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
   const saved = await originals(app, scope, "addon");
   assert.equal(saved.length, 1, "exactly one original is made");
   assert.deepEqual(saved[0].bundle, addon());
-  assert.ok(!button(second, "애드온 설치 열기"), "install is offered after export");
-  button(second, "내보내기").click();
+  assert.ok(!buttonIn(second, "애드온 설치 열기"), "install is offered after export");
+  buttonIn(second, "내보내기").click();
   const exported = await until(
     () => second.textContent.match(/내보낸 폴더: (.+?)$/m)?.[1],
     "exported folder",
   );
   const written = JSON.parse(await readFile(join(exported.trim(), "artifact.json"), "utf8"));
   assert.equal(written.headers[0].title, "Sample list");
-  assert.ok(button(second, "애드온 설치 열기"));
+  assert.ok(buttonIn(second, "애드온 설치 열기"));
 
-  await plan(app, {
+  await helpers(app).tools({
     "메뉴 이름을 Reading list로 바꿔 줘": [
       { action: "addon_draft", args: { artifactId: saved[0].id, ...addon("Reading list") } },
     ],
@@ -127,7 +117,7 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
     "Sample list",
     "the original keeps its name until the change is saved",
   );
-  button(third, "저장").click();
+  buttonIn(third, "저장").click();
   await until(() => third.textContent.includes("원본에 반영했어요"), "revised card");
   const revised = await originals(app, scope, "addon");
   assert.equal(revised.length, 1);
@@ -139,7 +129,7 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
     "Sample list",
     "the exported copy keeps the old name until it is exported again",
   );
-  button(third, "내보내기").click();
+  buttonIn(third, "내보내기").click();
   await until(() => third.textContent.includes("내보낸 폴더:"), "exported again");
   assert.equal(
     JSON.parse(await readFile(join(exported.trim(), "artifact.json"), "utf8")).headers[0].title,
@@ -149,8 +139,8 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
   await ui.send("Show the missing draft");
   const missing = await card(view, "제작물 초안", 0, '[role="alert"]');
   assert.match(missing.querySelector('[role="alert"]').textContent, /^초안을 불러오지 못했어요\./);
-  assert.ok(!button(missing, "저장"));
-  button(third, "애드온 설치 열기").click();
+  assert.ok(!buttonIn(missing, "저장"));
+  buttonIn(third, "애드온 설치 열기").click();
   await until(
     () =>
       [...view.doc.querySelectorAll('[role="tab"][aria-selected="true"]')].some(
@@ -179,7 +169,7 @@ test("AC-44 a workflow and a script made in chat become one original each, and n
       steps,
     },
   });
-  await plan(app, {
+  await helpers(app).tools({
     "주간 보고 워크플로 만들어 줘": [
       { action: "addon_draft", args: made("workflow", "Weekly", ["Collect", "Summarize"]) },
     ],
@@ -194,26 +184,26 @@ test("AC-44 a workflow and a script made in chat become one original each, and n
     ["1단계", "Collect"],
     ["2단계", "Summarize"],
   ]);
-  button(workflow, "저장").click();
+  buttonIn(workflow, "저장").click();
   await until(() => workflow.textContent.includes("원본으로 저장했어요"), "saved workflow");
   await ui.send("정리 스크립트 만들어 줘");
   const script = await card(view, "스크립트 초안", 0);
-  button(script, "저장").click();
+  buttonIn(script, "저장").click();
   await until(() => script.textContent.includes("원본으로 저장했어요"), "saved script");
   const [flow] = await originals(app, scope, "workflow");
   const [tidy] = await originals(app, scope, "script");
   assert.ok(flow && tidy);
-  button(workflow, "내보내기").click();
+  buttonIn(workflow, "내보내기").click();
   const folder = (
     await until(() => workflow.textContent.match(/내보낸 폴더: (.+?)$/m)?.[1], "exported workflow")
   ).trim();
-  assert.ok(!button(workflow, "애드온 설치 열기"), "only add-ons offer install");
+  assert.ok(!buttonIn(workflow, "애드온 설치 열기"), "only add-ons offer install");
   assert.deepEqual(JSON.parse(await readFile(join(folder, "artifact.json"), "utf8")).steps, [
     "Collect",
     "Summarize",
   ]);
 
-  await plan(app, {
+  await helpers(app).tools({
     "Weekly에 검토 단계를 넣고 Tidy는 날짜순으로 바꿔 줘": [
       { action: "addon_draft", args: {} },
       {
@@ -244,9 +234,9 @@ test("AC-44 a workflow and a script made in chat become one original each, and n
     ["Collect", "Review", "Summarize"],
   );
   assert.deepEqual(rows(tidyEdit), [["1단계", "Sort the notes by date"]]);
-  button(flowEdit, "저장").click();
+  buttonIn(flowEdit, "저장").click();
   await until(() => flowEdit.textContent.includes("원본에 반영했어요"), "revised workflow");
-  button(tidyEdit, "저장").click();
+  buttonIn(tidyEdit, "저장").click();
   await until(() => tidyEdit.textContent.includes("원본에 반영했어요"), "revised script");
   const flows = await originals(app, scope, "workflow");
   const scripts = await originals(app, scope, "script");
@@ -260,7 +250,7 @@ test("AC-44 a workflow and a script made in chat become one original each, and n
     ["Collect", "Summarize"],
     "the first export keeps the old steps",
   );
-  button(flowEdit, "내보내기").click();
+  buttonIn(flowEdit, "내보내기").click();
   await until(() => flowEdit.textContent.includes("내보낸 폴더:"), "exported again");
   assert.deepEqual(JSON.parse(await readFile(join(folder, "artifact.json"), "utf8")).steps, [
     "Collect",
@@ -292,7 +282,7 @@ test("AC-48 a company project that a personal workflow was shared with edits the
     bundle: { ...report(["Collect"]), files: {} },
     context: owner,
   });
-  await plan(app, {
+  await helpers(app).tools({
     "Report를 마케팅 프로젝트에 공유해 줘": [
       {
         action: "artifact_share",
@@ -304,14 +294,14 @@ test("AC-48 a company project that a personal workflow was shared with edits the
   await ui.send("Report를 마케팅 프로젝트에 공유해 줘");
   const confirm = await until(() => {
     const found = cards(view, "작업 확인")[0];
-    return found && button(found, "공유") ? found : null;
+    return found && buttonIn(found, "공유") ? found : null;
   }, "share confirmation");
-  button(confirm, "공유").click();
+  buttonIn(confirm, "공유").click();
   await until(() => confirm.textContent.includes("공유했어요"), "shared");
   const shared = await library(app, { op: "get", id: made.id, context: owner });
   assert.deepEqual(shared.grants, [{ org: "company", projectId: marketing }]);
 
-  await plan(app, {
+  await helpers(app).tools({
     "Report에 열 추가 단계를 넣어 줘": [
       {
         action: "addon_draft",
@@ -324,7 +314,7 @@ test("AC-48 a company project that a personal workflow was shared with edits the
   await ui.send("Report에 열 추가 단계를 넣어 줘");
   const edit = await card(view, "워크플로 초안", 0);
   assert.deepEqual(changes(edit), ["단계 변경"]);
-  button(edit, "저장").click();
+  buttonIn(edit, "저장").click();
   await until(() => edit.textContent.includes("원본에 반영했어요"), "edited through the share");
   const after = await library(app, { op: "get", id: made.id, context: owner });
   assert.deepEqual(after.bundle.manifest.steps, ["Collect", "Add the column"]);

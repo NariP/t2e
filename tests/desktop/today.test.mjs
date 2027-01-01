@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
-import { desktopCode, openApp } from "./app.mjs";
-import { mountDesktop } from "./dom-fixture.mjs";
-import { cleanup, makeWorkspaceHost } from "./fixture-host.mjs";
+import { openApp } from "./app.mjs";
+import { helpers } from "./bot-helpers.mjs";
 
 const organizations = {
   organizations: [
@@ -18,26 +17,6 @@ const organizations = {
   accounts: [],
   defaults: [],
 };
-
-async function project(app, name, org) {
-  const path = join(app.root, name);
-  await mkdir(path);
-  return (
-    await app.backend.invoke("workspace_mutate", {
-      request: { kind: "connectProject", path, org },
-    })
-  ).id;
-}
-
-async function send(view, text) {
-  const h = ui(view);
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
-    "Today composer",
-  );
-  h.type(composer, text);
-  await view.click("요청 보내기");
-}
 
 async function settle(view, read, name) {
   for (let i = 0; ; i++)
@@ -97,9 +76,9 @@ test("Today greets with confirmation and running counts across every organizatio
     sections: { organizations: { ...organizations, current: null } },
     visible: true,
   });
-  const first = await project(app, "first-repo", "personal");
-  const second = await project(app, "second-repo", "work");
-  const mutate = (request) => app.backend.invoke("workspace_mutate", { request });
+  const first = await helpers(app).project("first-repo", "personal");
+  const second = await helpers(app).project("second-repo", "work");
+  const { act: mutate } = helpers(app);
   const { id: waiting } = await mutate({
     kind: "newThread",
     space: first,
@@ -164,14 +143,14 @@ test("Today greets with confirmation and running counts across every organizatio
     () => welcome().includes("확인 필요 1 · 실행 중 0"),
     "finished run leaves the running count",
   );
-  await send(view, "오늘 할 일을 정리해 줘");
+  await ui(view).today("오늘 할 일을 정리해 줘");
   await settle(
     view,
     () =>
       view.doc.querySelector(".today-conversation")?.textContent.includes("Local runner response"),
     "first Today reply",
   );
-  await send(view, "그리고 내일 일정도");
+  await ui(view).today("그리고 내일 일정도");
   await settle(
     view,
     () =>
@@ -190,7 +169,7 @@ test("Today greets with confirmation and running counts across every organizatio
     ).length,
     2,
   );
-  await send(view, "/new");
+  await ui(view).today("/new");
   await view.find(
     () => view.doc.body.textContent.includes("오늘은 한 대화로 이어져요."),
     "single Today conversation notice",
@@ -223,7 +202,7 @@ test("an @mention in Today calls only the named bots to a meeting and shows both
   await view.click("봇");
   await settle(view, () => view.doc.body.textContent.includes("Spare bot"), "bot roster");
   await view.click("오늘");
-  await send(view, "@Writer @{Review Lead} 제안서를 검토해 줘");
+  await ui(view).today("@Writer @{Review Lead} 제안서를 검토해 줘");
   const transcript = () => view.doc.querySelector(".today-conversation")?.textContent ?? "";
   await settle(
     view,
@@ -248,16 +227,13 @@ test("Today starts project work from its project entry and hands a request to a 
     sections: { organizations: { ...organizations, current: null } },
     visible: true,
   });
-  const site = await project(app, "site-repo", "personal");
+  const site = await helpers(app).project("site-repo", "personal");
   const requestId = randomUUID();
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "사이트 문구 수정을 site-repo에 맡겨 줘": [
-        { action: "bot_run", args: { projectId: site, prompt: "Update the site copy", requestId } },
-      ],
-    }),
-  );
+  await helpers(app).tools({
+    "사이트 문구 수정을 site-repo에 맡겨 줘": [
+      { action: "bot_run", args: { projectId: site, prompt: "Update the site copy", requestId } },
+    ],
+  });
   const view = await app.restart();
   const h = ui(view);
   await view.click("오늘");
@@ -281,7 +257,7 @@ test("Today starts project work from its project entry and hands a request to a 
   const started = (await index()).sessions.find((s) => s.title === "README 오타를 고쳐 줘");
   assert.equal(started.projectId, site);
   await view.click("오늘");
-  await send(view, "사이트 문구 수정을 site-repo에 맡겨 줘");
+  await ui(view).today("사이트 문구 수정을 site-repo에 맡겨 줘");
   await settle(
     view,
     () =>
@@ -306,19 +282,6 @@ test("Today starts project work from its project entry and hands a request to a 
 });
 
 test("saved request drafts are listed in My work, open from quick search and move to a project without being sent", async (t) => {
-  const host = await makeWorkspaceHost(t);
-  await host.invoke("write_profile_section", {
-    section: "onboarding",
-    value: { runner: "codex", language: "ko", guideFinished: true, chrome: {} },
-  });
-  await host.invoke("write_profile_section", {
-    section: "organizations",
-    value: { ...organizations, current: null },
-  });
-  await mkdir(join(host.root, "build-repo"));
-  await host.invoke("workspace_mutate", {
-    request: { kind: "connectProject", path: join(host.root, "build-repo"), org: "personal" },
-  });
   const saved = [
     {
       id: "saved-build",
@@ -337,9 +300,19 @@ test("saved request drafts are listed in My work, open from quick search and mov
       state: "done",
     },
   ];
-  const code = `localStorage.setItem("my-agent.tasks", ${JSON.stringify(JSON.stringify(saved))});\n${await desktopCode()}`;
-  const view = mountDesktop(code, host, { events: true, visible: true });
-  cleanup(t, () => view.close());
+  const app = await openApp(t, {
+    visible: true,
+    sections: {
+      onboarding: { runner: "codex", language: "ko", guideFinished: true, chrome: {} },
+      organizations: { ...organizations, current: null },
+    },
+    storage: { "my-agent.tasks": JSON.stringify(saved) },
+  });
+  await mkdir(join(app.root, "build-repo"));
+  await app.backend.invoke("workspace_mutate", {
+    request: { kind: "connectProject", path: join(app.root, "build-repo"), org: "personal" },
+  });
+  const view = await app.restart();
   const stored = () => JSON.parse(view.doc.defaultView.localStorage.getItem("my-agent.tasks"));
   await view.click("빠르게 찾기");
   await view.click("나의 작업");
@@ -414,7 +387,7 @@ test("saved request drafts are listed in My work, open from quick search and mov
     stored().map((row) => row.id),
     ["saved-build"],
   );
-  assert.equal(host.calls.filter((c) => c.command === "workspace_run").length, 0);
+  assert.equal(app.backend.calls.filter((c) => c.command === "workspace_run").length, 0);
 });
 
 test("Today queues Enter and followup controls while the current run's model settings are pending", async (t) => {
@@ -436,7 +409,7 @@ test("Today queues Enter and followup controls while the current run's model set
   const h = ui(view);
   await view.click("오늘");
   try {
-    await send(view, "Fixture long run: Today");
+    await ui(view).today("Fixture long run: Today");
     await view.find(() => loading, "pending chat settings");
     const box = () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)');
     const input = await view.find(box, "active composer");

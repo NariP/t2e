@@ -8,6 +8,7 @@ import {
   ask,
   conversationApp,
   dom,
+  openProject,
   problems,
   projectWith,
   runs,
@@ -17,10 +18,7 @@ import {
 test("a question and an approval raised by the runner show as cards in that conversation, and each answer goes back to the same request", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Fixture multiple-choice question");
   const card = () => view.doc.querySelector(".work-transcript .approval-card");
   await until(() => card()?.textContent.includes("Which day?"), "question card");

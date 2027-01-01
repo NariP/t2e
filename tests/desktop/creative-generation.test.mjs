@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { act, conversationApp, dom, projectWith, until } from "./conversation-helpers.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import { act, conversationApp, dom, ledger, projectWith, until } from "./conversation-helpers.mjs";
 
 const slide = await readFile("tests/creative/fixtures/slide.png");
 const pixel = Buffer.from(
@@ -35,15 +35,7 @@ const organizations = {
   connectorBindings: [],
 };
 
-async function ledger(app) {
-  const text = await readFile(join(app.root, "fixture-generation-calls.jsonl"), "utf8").catch(
-    () => "",
-  );
-  return text
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
+const generationCalls = (app) => ledger(app, "fixture-generation-calls.jsonl");
 
 async function studio(t) {
   const generation = (packageId, name, baseUrl, paths) => ({
@@ -116,47 +108,44 @@ async function studio(t) {
     title: "Second conversation",
   });
   await act(app, { kind: "localExchange", id: second, text: "Hello", answer: "Ready" });
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "first image": [
-        {
-          action: "generate",
-          args: {
-            connector: engines[0],
-            kind: "image",
-            prompt: "A calm harbor at dawn",
-            ratio: "16:9",
-            references: [{ digest: reference.digest, name: reference.name }],
-          },
+  await helpers(app).tools({
+    "first image": [
+      {
+        action: "generate",
+        args: {
+          connector: engines[0],
+          kind: "image",
+          prompt: "A calm harbor at dawn",
+          ratio: "16:9",
+          references: [{ digest: reference.digest, name: reference.name }],
         },
-      ],
-      "next image": [
-        {
-          action: "generate",
-          args: { connector: engines[0], kind: "image", prompt: "Second picture" },
+      },
+    ],
+    "next image": [
+      {
+        action: "generate",
+        args: { connector: engines[0], kind: "image", prompt: "Second picture" },
+      },
+    ],
+    "short video": [
+      {
+        action: "generate",
+        args: {
+          connector: engines[0],
+          kind: "video",
+          prompt: "Waves rolling in",
+          duration: 10,
+          resolution: "2K",
         },
-      ],
-      "short video": [
-        {
-          action: "generate",
-          args: {
-            connector: engines[0],
-            kind: "video",
-            prompt: "Waves rolling in",
-            duration: 10,
-            resolution: "2K",
-          },
-        },
-      ],
-      song: [
-        {
-          action: "generate",
-          args: { connector: engines[1], kind: "audio", prompt: "Soft piano loop" },
-        },
-      ],
-    }),
-  );
+      },
+    ],
+    song: [
+      {
+        action: "generate",
+        args: { connector: engines[1], kind: "audio", prompt: "Soft piano loop" },
+      },
+    ],
+  });
   const view = await app.restart();
   view.doc.documentElement.lang = "ko";
   const h = dom(view);
@@ -258,7 +247,7 @@ test("a new conversation selects a key, queues once and shows progress across co
   const { h, view } = s;
   const review = await s.submit("first image", "minimax");
   assert.match(review, /A calm harbor at dawn/);
-  assert.deepEqual(await ledger(s.app), []);
+  assert.deepEqual(await generationCalls(s.app), []);
   const trigger = () =>
     view.doc.querySelector('.desk-pane.focused button[aria-label="제작, 대기 1"]');
   await until(trigger, "first production badge");
@@ -288,7 +277,7 @@ test("a new conversation selects a key, queues once and shows progress across co
     "only the first remains",
   );
   const media = await tick(s, (rows) => rows.length === 2);
-  const sent = (await ledger(s.app)).filter((r) => r.method === "POST");
+  const sent = (await generationCalls(s.app)).filter((r) => r.method === "POST");
   assert.equal(sent.length, 1, "one submission");
   assert.equal(sent[0].path, "/v1/image_generation");
   assert.equal(sent[0].account, organizations.accounts[0].secretRef);
@@ -322,7 +311,7 @@ test("video options and a music request reach their providers and both results a
   assert.match(await s.submit("short video", "minimax"), /10초 · 2K/);
   await s.submit("song", "mureka");
   const media = await tick(s, (rows) => rows.length === 3);
-  const posts = (await ledger(s.app)).filter((r) => r.method === "POST");
+  const posts = (await generationCalls(s.app)).filter((r) => r.method === "POST");
   assert.deepEqual(posts.map((r) => r.path).sort(), [
     "/v1/song/easy-generate",
     "/v2/video_generation",

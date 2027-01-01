@@ -1,25 +1,15 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { ledger, personalOnly } from "./conversation-helpers.mjs";
 
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
 const requests = async (app) =>
-  (await readFile(join(app.root, "fixture-connector-calls.jsonl"), "utf8").catch(() => ""))
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => new URL(JSON.parse(line).url));
+  (await ledger(app, "fixture-connector-calls.jsonl")).map((call) => new URL(call.url));
 
 async function weatherPanel(t) {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   const installed = await app.backend.invoke("artifact_library", {
     request: { op: "list", context: { organization: "personal" } },
   });
@@ -31,12 +21,7 @@ async function weatherPanel(t) {
   });
   const h = ui(view);
   await view.click("오늘");
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-    "composer",
-  );
-  h.type(composer, "/weather");
-  await view.click("요청 보내기");
+  await h.today("/weather");
   await view.find(() => h.tabs().includes("날씨"), "weather tab");
   return { app, view, h, body: () => h.activeBody() };
 }

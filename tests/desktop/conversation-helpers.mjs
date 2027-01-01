@@ -2,10 +2,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { openApp } from "./app.mjs";
-import { waitFor } from "./dom-fixture.mjs";
+import { buttons, nextTask, waitFor } from "./dom-fixture.mjs";
 import { cleanup } from "./fixture-host.mjs";
 
-const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 export const organizations = {
   organizations: [
     { id: "personal", name: "Personal", color: "#487b69" },
@@ -16,6 +15,12 @@ export const organizations = {
   defaults: [],
   connectorBindings: [],
 };
+export const personalOnly = {
+  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
+  current: "personal",
+  accounts: [],
+  defaults: [],
+};
 export const models = {
   claude: [{ id: "claude-fixture", name: "Claude Fixture", efforts: ["low", "high"] }],
   codex: [{ id: "codex-fixture", name: "Codex Fixture", efforts: ["low", "xhigh"] }],
@@ -23,7 +28,7 @@ export const models = {
 };
 const ready = { installed: true, subscription: true };
 
-export const until = (read, name, timeout) => waitFor(read, name, { timeout });
+export const until = (read, name) => waitFor(read, name);
 const frame = (view) =>
   new Promise((resolve) => view.doc.defaultView.requestAnimationFrame(resolve));
 export async function settledRender(view, request) {
@@ -108,11 +113,8 @@ export function dom(view) {
   const w = view.doc.defaultView;
   const all = (selector, root = view.doc) => [...root.querySelectorAll(selector)];
   const label = (el) => el.getAttribute("aria-label") ?? el.textContent.trim();
-  const type = (el, value) => {
-    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set;
-    setter.call(el, value);
-    el.dispatchEvent(new w.Event("input", { bubbles: true }));
-  };
+  const { type } = view;
+  const { button, click } = buttons(() => view.doc, until);
   const key = (el, name, init = {}) =>
     el.dispatchEvent(
       new w.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: name, ...init }),
@@ -162,33 +164,17 @@ export function dom(view) {
       `${option} chosen`,
     );
   }
-  const button = (name) =>
-    until(
-      () =>
-        all("button").find(
-          (el) =>
-            (el.getAttribute("aria-label") === name || el.textContent.trim() === name) &&
-            !el.disabled,
-        ),
-      name,
-    );
-  const click = async (name) => {
-    (await button(name)).click();
-    await nextTask();
-  };
   async function permission(label) {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      (await buttonStarting("실행 권한:")).click();
-      const item = await until(
-        () => all(".permission-popover button").find((b) => b.textContent.trim() === label),
-        label,
-        1500,
-      ).catch(() => null);
-      if (item) {
-        item.click();
-        break;
-      }
-    }
+    const item = await until(() => {
+      const shown = all(".permission-popover button").find((b) => b.textContent.trim() === label);
+      if (shown) return shown;
+      const trigger = all("button").find(
+        (b) => (b.getAttribute("aria-label") ?? "").startsWith("실행 권한:") && !b.disabled,
+      );
+      if (trigger?.getAttribute("aria-expanded") === "false") trigger.click();
+      return null;
+    }, `${label} in the open permission list`);
+    item.click();
     return buttonStarting(`실행 권한: ${label}`);
   }
   const composer = () =>
@@ -241,6 +227,8 @@ export function dom(view) {
     openSession,
   };
 }
+export const buttonIn = (root, name) =>
+  [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
 export const problems = (app) =>
   app.errors.filter(
     ([command, message]) => command !== "pet_status" && message !== "Fixture host is closing",
@@ -248,6 +236,39 @@ export const problems = (app) =>
 export async function projectWith(app, name = "sample-app", org = "personal") {
   const path = await folder(app, name);
   return act(app, { kind: "connectProject", org, path });
+}
+export async function openProject(app, name = "sample-app") {
+  const view = await app.restart();
+  const ui = dom(view);
+  await ui.openProjects();
+  await ui.click(name);
+  return { view, ui };
+}
+export async function runningQueue(t, waiting) {
+  const app = await conversationApp(t);
+  await projectWith(app);
+  const { view, ui } = await openProject(app);
+  await ui.send("Fixture long run: build");
+  await ui.button("작업 중단");
+  const item = (text) =>
+    ui
+      .all(".followup-message")
+      .find((el) => el.querySelector(".followup-text")?.textContent === text);
+  for (const text of waiting) {
+    await ui.send(text);
+    await until(() => item(text), `${text} waiting`);
+  }
+  const [thread] = await until(async () => {
+    const rows = await ask(app, { kind: "projects" });
+    const list = await ask(app, {
+      kind: "threads",
+      space: rows[0].id,
+      search: "",
+      archived: false,
+    });
+    return list.length ? list : null;
+  }, "conversation");
+  return { app, view, ui, item, thread };
 }
 export const release = (app) => writeFile(join(app.root, "fixture-release"), "1");
 export const hold = (app) => rm(join(app.root, "fixture-release"), { force: true });

@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
+import { helpers } from "./bot-helpers.mjs";
 import {
   act,
   conversationApp,
-  dom,
   ledger,
+  openProject,
   problems,
   projectWith,
   runs,
@@ -43,14 +42,11 @@ const forbidden = { root: "x", elements: { x: { type: "Script", props: { code: "
 test("a t2e-ui block in a reply draws a card, table and form; its button puts the filled request in the composer for the user to send, and an unknown element is refused", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
-  await writeFile(
-    join(app.root, "fixture-replies.json"),
-    JSON.stringify({ "Show the release form": block(form), "Show a script": block(forbidden) }),
-  );
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  await helpers(app).replies({
+    "Show the release form": block(form),
+    "Show a script": block(forbidden),
+  });
+  const { view, ui } = await openProject(app);
   await ui.send("Show the release form");
   await ui.shows("Release check");
   const table = await until(() => view.doc.querySelector(".work-transcript table"), "table");
@@ -286,17 +282,11 @@ test("the remaining t2e-ui components draw in a reply: layout and text, tabs and
     },
   });
   const specs = [report, live({ routine: routine.id, bot })];
-  await writeFile(
-    join(app.root, "fixture-replies.json"),
-    JSON.stringify({
-      "Show the weekly report": block(specs[0]),
-      "Show live data": block(specs[1]),
-    }),
-  );
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  await helpers(app).replies({
+    "Show the weekly report": block(specs[0]),
+    "Show live data": block(specs[1]),
+  });
+  const { view, ui } = await openProject(app);
   await ui.send("Show the weekly report");
   const root = await until(() => view.doc.querySelector(".work-transcript .agent-ui"), "report");
   const one = (selector) => root.querySelector(selector);

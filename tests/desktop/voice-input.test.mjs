@@ -3,13 +3,8 @@ import { webcrypto } from "node:crypto";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { personalOnly } from "./conversation-helpers.mjs";
 
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
 const sending = ["start_assistant", "today_dialogue", "workspace_run", "submit_followup"];
 const heard = (view) =>
   view.doc.querySelector('fieldset[aria-label="음성 입력"] output')?.textContent;
@@ -24,7 +19,7 @@ async function dictation(t, language = "ko", pageLanguage = "ko") {
   const speech = [];
   const app = await openApp(t, {
     language,
-    sections: { organizations },
+    sections: { organizations: personalOnly },
     commands: {
       speech_input_start: (args) => {
         speech.push(["speech_input_start", { ...args }]);

@@ -27,17 +27,6 @@ const organizations = {
   defaults: [],
 };
 
-async function choose(view, h, label, option) {
-  const trigger = await view.find(
-    () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-    `${label} select`,
-  );
-  h.key(trigger, "Enter");
-  const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-  item.click();
-  await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
-  return trigger;
-}
 const tagValue = (view, label) =>
   view.doc.querySelector(`[role="combobox"][aria-label="${label}"]`)?.textContent.trim();
 
@@ -58,7 +47,7 @@ test("each screen keeps its own organization filter and a work panel opened from
     "both accounts in All",
   );
   assert.equal(tagValue(view, "조직 태그"), "전체");
-  await choose(view, h, "조직 태그", "Atelier");
+  await h.choose("조직 태그", "Atelier");
   const onlyStudio = () =>
     view.doc.body.textContent.includes("Studio writer") &&
     !view.doc.body.textContent.includes("Home writer");
@@ -70,12 +59,7 @@ test("each screen keeps its own organization filter and a work panel opened from
   await view.find(onlyStudio, "vault still filtered");
 
   await view.click("오늘");
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-    "composer",
-  );
-  h.type(composer, "/key");
-  await view.click("요청 보내기");
+  await h.today("/key");
   await view.find(() => h.tabs().includes("키 등록"), "key panel tab");
   await view.find(
     () => tagValue(view, "키 계정 태그") === "Personal",
@@ -87,7 +71,7 @@ test("each screen keeps its own organization filter and a work panel opened from
     );
   await view.find(() => panelOrganizations().includes("Personal"), "Personal badge in key panel");
   assert.deepEqual(panelOrganizations(), ["Personal"]);
-  await choose(view, h, "키 계정 태그", "Atelier");
+  await h.choose("키 계정 태그", "Atelier");
   await view.find(() => panelOrganizations().includes("Atelier"), "Atelier badge in key panel");
   await settledRender(view, ask(app, { kind: "rendererIndex" }));
   assert.equal(tagValue(view, "키 계정 태그"), "Atelier");
@@ -128,7 +112,7 @@ test("API service usage card shows all visible organizations with badges, multi-
   assert.ok(!card.querySelector("form"));
   await view.click("직접 추가하기");
   await view.find(() => card.querySelector("form"), "manual form expanded");
-  await choose(view, h, "조직", "Atelier");
+  await h.choose("조직", "Atelier");
   const typeField = (label, value) => {
     const input = [...card.querySelectorAll("label")]
       .find((el) => el.firstChild?.textContent.trim() === label)

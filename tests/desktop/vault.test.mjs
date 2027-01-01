@@ -5,21 +5,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { ui as h, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import { directory } from "./browser-helpers.mjs";
 import { conversationApp, dom, projectWith } from "./conversation-helpers.mjs";
 import { makeWorkspaceHost } from "./fixture-host.mjs";
 
-const orgs = [
-  { id: "personal", name: "Personal", color: "#487b69" },
-  { id: "company-a", name: "Company A", color: "#5971a7" },
-  { id: "company-b", name: "Company B", color: "#ad714c" },
-];
-const directory = (accounts = []) => ({
-  current: "company-a",
-  organizations: orgs,
-  accounts,
-  connectorBindings: [],
-  defaults: [],
-});
 const calls = (app, name) => app.backend.calls.filter((c) => c.command === name);
 
 async function openVault(view, h, tab) {
@@ -34,24 +24,14 @@ async function openVault(view, h, tab) {
   }, `${tab} panel`);
 }
 
-async function choose(view, h, label, option) {
-  const trigger = await view.find(
-    () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-    `${label} select`,
-  );
-  h.key(trigger, "Enter");
-  const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-  item.click();
-  await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
-}
 const rows = (panel) =>
   [...panel.querySelectorAll(".account-rows article strong")].map((el) => el.textContent.trim());
 const profile = (app) => app.backend.invoke("read_profile_section", { section: "organizations" });
 
-async function vaultApp(t, accounts) {
+async function vaultApp(t, accounts = []) {
   const app = await openApp(t, {
     language: "ko",
-    sections: { organizations: directory(accounts) },
+    sections: { organizations: directory("company-a", { accounts }) },
   });
   return { app, view: app.view, h: ui(app.view) };
 }
@@ -115,12 +95,12 @@ test("F08-01 a key saved in one organization is stored once in the vault, listed
     { owner: "company-a", scope: ["company-a"], kind: "api-key", ref: stored[0].args.id },
   );
 
-  await choose(view, h, "조직 태그", "Company B");
+  await h.choose("조직 태그", "Company B");
   const other = await openVault(view, h, "API 키·비밀번호");
   await view.find(() => other.querySelector(".account-empty"), "Company B list");
   assert.deepEqual(rows(other), []);
 
-  await choose(view, h, "조직 태그", "Company A");
+  await h.choose("조직 태그", "Company A");
   const again = await openVault(view, h, "API 키·비밀번호");
   await view.find(() => rows(again).includes("Company A key"), "Company A list again");
   await view.click("Company A key 관리");
@@ -161,20 +141,13 @@ test("F08-01 a key saved in one organization is stored once in the vault, listed
   assert.equal((await profile(app)).accounts.find((a) => a.id === saved.id).archived, false);
 });
 
-async function send(view, text) {
-  const box = await view.find(() => view.doc.querySelector("textarea"), "composer");
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set;
-  setter.call(box, text);
-  box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-  await view.click("요청 보내기");
-}
 const keyPanel = (view) =>
   view.find(() => view.doc.querySelector("#workbench-panel .secret-entry"), "key entry panel");
 
 test("F08-03 /key and asking to add a key open the secure key panel, the value reaches only the vault and never the conversation", async (t) => {
   const { app, view } = await vaultApp(t);
   await app.backend.invoke("vault_control", { action: "initialize" });
-  await send(view, "/key");
+  await ui(view).today("/key");
   let panel = await keyPanel(view);
   assert.ok(panel.textContent.includes("Company A"), panel.textContent.slice(0, 120));
   await view.field("계정 이름", "Chat key");
@@ -189,7 +162,7 @@ test("F08-03 /key and asking to add a key open the secure key panel, the value r
   const account = (await profile(app)).accounts.find((a) => a.label === "Chat key");
   assert.deepEqual([account.owner, account.kind], ["company-a", "api-key"]);
   h(view).key(view.doc.activeElement ?? view.doc.body, "Escape");
-  await send(view, "키 추가");
+  await ui(view).today("키 추가");
   panel = await keyPanel(view);
   assert.ok(view.doc.querySelector("textarea").value === "");
   const leaked = app.backend.calls.filter(
@@ -206,11 +179,11 @@ test("F08-03 /key and asking to add a key open the secure key panel, the value r
 test("F08-03 in All the key panel offers only real organizations, starts on Personal and saves there", async (t) => {
   const app = await openApp(t, {
     language: "ko",
-    sections: { organizations: { ...directory(), current: null } },
+    sections: { organizations: directory(null) },
   });
   const view = app.view;
   await app.backend.invoke("vault_control", { action: "initialize" });
-  await send(view, "/key");
+  await ui(view).today("/key");
   const panel = await keyPanel(view);
   const tag = await view.find(
     () => panel.querySelector('[role="combobox"][aria-label="키 계정 태그"]'),
@@ -348,51 +321,50 @@ test("F08-02 vault transfer previews only transferable key and password accounts
   const sessionId = randomUUID();
   await source.invoke("write_profile_section", {
     section: "organizations",
-    value: directory([
-      {
-        id: apiId,
-        owner: "personal",
-        scope: ["personal"],
-        service: "minimax",
-        label: "Legacy API key",
-        kind: "api-key",
-        secretRef: apiId,
-      },
-      {
-        id: pwId,
-        owner: "personal",
-        scope: ["personal"],
-        service: "example.invalid",
-        label: "Legacy Login",
-        kind: "password",
-        secretRef: pwId,
-      },
-      {
-        id: sessionId,
-        owner: "personal",
-        scope: ["personal"],
-        service: "demo",
-        label: "Legacy Session",
-        kind: "session",
-        secretRef: sessionId,
-      },
-    ]),
+    value: directory("company-a", {
+      accounts: [
+        {
+          id: apiId,
+          owner: "personal",
+          scope: ["personal"],
+          service: "minimax",
+          label: "Legacy API key",
+          kind: "api-key",
+          secretRef: apiId,
+        },
+        {
+          id: pwId,
+          owner: "personal",
+          scope: ["personal"],
+          service: "example.invalid",
+          label: "Legacy Login",
+          kind: "password",
+          secretRef: pwId,
+        },
+        {
+          id: sessionId,
+          owner: "personal",
+          scope: ["personal"],
+          service: "demo",
+          label: "Legacy Session",
+          kind: "session",
+          secretRef: sessionId,
+        },
+      ],
+    }),
   });
   await source.invoke("store_key", { id: apiId, value: "synthetic-transfer-api" });
   await source.invoke("store_key", { id: pwId, value: "synthetic-transfer-pw" });
   await source.invoke("store_key", { id: sessionId, value: "synthetic-transfer-session" });
   await source.close();
 
-  const app = await conversationApp(t, { organizations: directory() });
+  const app = await conversationApp(t, { organizations: directory("company-a") });
   await app.backend.invoke("vault_control", { action: "initialize" });
   await cp(source.root, join(app.root, "transfer-source"), { recursive: true });
   await projectWith(app, "vault-proj", "company-a");
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "금고 이전 열어줘": [{ action: "open_panel", args: { panel: "vault-transfer" } }],
-    }),
-  );
+  await helpers(app).tools({
+    "금고 이전 열어줘": [{ action: "open_panel", args: { panel: "vault-transfer" } }],
+  });
   const view = await app.restart();
 
   const c = dom(view);

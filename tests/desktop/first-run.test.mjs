@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 
 const installedEngines = () => ({
@@ -8,14 +9,6 @@ const installedEngines = () => ({
   codex: { installed: true, subscription: false },
   gemini: { installed: true, subscription: false },
 });
-
-async function send(view, text) {
-  const box = await view.find(() => view.doc.querySelector("textarea"), "composer");
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set;
-  setter.call(box, text);
-  box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-  await view.click("요청 보내기");
-}
 
 test("first run walks the connection guide on an empty profile and keeps only the chosen settings after reopening", async (t) => {
   const app = await openApp(t, { commands: { engines_status: installedEngines } });
@@ -29,7 +22,7 @@ test("first run walks the connection guide on an empty profile and keeps only th
   await view.find(() => stepTitle() === "Git 프로필 (선택)", "optional Git step");
   await view.click("나중에 연결");
   await view.find(() => !view.doc.querySelector(".connection-guide"), "guide finished");
-  await send(view, "다크 모드로 바꿔줘");
+  await ui(view).today("다크 모드로 바꿔줘");
   await view.find(() => view.doc.body.textContent.includes("이렇게 바꿀까요?"), "confirmation");
   await view.click("적용");
   await view.find(

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { conversationApp, dom, ledger } from "./conversation-helpers.mjs";
+import { conversationApp, ledger, openProject } from "./conversation-helpers.mjs";
 import { ACCOUNT, TOKEN, git, gitDirectory, header, repository } from "./dev-tools-helpers.mjs";
 
 const API = "3c5d7e9f-1a2b-4c3d-8e4f-5a6b7c8d9e0f";
@@ -66,10 +66,7 @@ test("the pull request stack shows each PR as a card, restacks the branch onto t
       },
     ]),
   );
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Start");
   await ui.shows("Local runner response");
   await ui.click("Git 작업");

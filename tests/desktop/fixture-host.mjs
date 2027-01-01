@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -140,7 +140,7 @@ export async function makeWorkspaceHost(t, env = {}) {
   return { ...bridge, root };
 }
 
-export async function workerEnv(data, docker) {
+async function workerEnv(data, docker) {
   let executable = docker;
   if (!executable) {
     executable = join(data, "failing-docker");
@@ -153,6 +153,35 @@ export async function workerEnv(data, docker) {
     );
   }
   return { T2E_WORKER_ROOT: data, T2E_WORKER_DOCKER: executable };
+}
+
+export async function cloudServer(t, { docker } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "t2e-cloud-server-"));
+  const binary = buildWorkerBinary();
+  const data = join(root, "server");
+  await mkdir(data, { recursive: true });
+  const env = await workerEnv(data, docker);
+  const service = spawn(binary, ["serve"], { env, stdio: "ignore" });
+  const stopped = new Promise((done) => service.once("close", done));
+  cleanup(t, async () => {
+    service.kill("SIGCONT");
+    service.kill();
+    await stopped;
+    await rm(root, { recursive: true, force: true });
+  });
+  const run = (args, input = "") => {
+    const out = spawnSync(binary, args, { env, input, encoding: "utf8" });
+    const reply = JSON.parse(out.stdout);
+    if (!reply.ok) throw Error(reply.error);
+    return reply.value;
+  };
+  return {
+    root,
+    binary,
+    run,
+    pause: () => service.kill("SIGSTOP"),
+    resume: () => service.kill("SIGCONT"),
+  };
 }
 
 export function buildWorkerBinary(folder) {

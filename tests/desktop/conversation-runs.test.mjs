@@ -4,6 +4,7 @@ import {
   ask,
   conversationApp,
   dom,
+  openProject,
   problems,
   projectWith,
   runs,
@@ -14,10 +15,7 @@ import {
 test("a request goes out with the chosen runner, model and effort on Enter, Shift+Enter keeps writing, and each permission mode reaches the runner and stays with the conversation", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
-  let view = await app.restart();
-  let ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  let { view, ui } = await openProject(app);
   await ui.chooseRunner("Codex");
   (await ui.buttonStarting("모델 및 에포트:")).click();
   await ui.choose("모델 선택", "Codex Fixture");
