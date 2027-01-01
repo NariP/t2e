@@ -30,7 +30,8 @@ pub(super) const RULES: &str = r#"T2E delegation rules. The lead bot directs wor
 27. For t2e-review-decision apply_rest, delegate implementation including the remaining review points.
 28. For t2e-review-decision omit_rest, delegate implementation as designed without the remaining points.
 29. For t2e-review-decision without_review, delegate implementation from the completed design without another review.
-30. For t2e-review-decision stop, do not delegate implementation."#;
+30. For t2e-review-decision stop, do not delegate implementation.
+31. bot_stop is only for a task that is running. Work under Bot tasks marked unfinished, unreported or unchecked has already ended: when the user says it need not be done or checked, call bot_settle with its sessionId and the user's reason. If it is unclear which task the user means, ask before calling either."#;
 
 pub(super) fn overview(db: &Connection, org: &str, projects: &[String]) -> Result<Value> {
     let scope = json!(projects).to_string();

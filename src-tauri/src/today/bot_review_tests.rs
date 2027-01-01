@@ -1042,6 +1042,17 @@ fn design_review_loop_carries_design_outcome_packet_and_typed_fix_envelope() {
 }
 
 #[test]
+fn the_lead_is_told_to_drop_leftover_work_with_its_own_tool_and_to_ask_when_unsure() {
+    let rule = crate::today::bots::context::RULES
+        .lines()
+        .find(|line| line.starts_with("31."))
+        .unwrap();
+    for word in ["bot_settle", "bot_stop", "running", "ask"] {
+        assert!(rule.contains(word), "{word}: {rule}");
+    }
+}
+
+#[test]
 fn review_decision_codes_guide_the_lead() {
     let rules = crate::today::bots::context::RULES;
     for decision in ["apply_rest", "omit_rest", "without_review", "stop"] {

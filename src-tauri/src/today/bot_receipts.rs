@@ -216,9 +216,9 @@ fn try_deliver(
         return Ok(true);
     }
     let (kind, instruction) = if choose {
-        ("review","Report the results. For a completed task only, use bot_next if needed with project, phase=design/review/build, text, recommendation and risk=read/publish/merge/send/delete-outside. Do not act on blocked tasks. For a task marked Unfinished, No report or Not checked, say what is left and ask the user whether to continue it or stop it.")
+        ("review","Report the results. For a completed task only, use bot_next if needed with project, phase=design/review/build, text, recommendation and risk=read/publish/merge/send/delete-outside. Do not act on blocked tasks.\nFor a task marked Unfinished, No report or Not checked: name that state in the user's language, say what is left, and end by asking whether to continue it or drop it.\nA media path under agent-home/<task>/media is the app's kept copy of a file the task made in its work folder. It is correct: do not re-check or correct it.")
     } else {
-        ("report","Summarize the results and any pending decisions for the user. Do not start another task. For a task marked Unfinished, No report or Not checked, say what is left and ask the user whether to continue it or stop it.")
+        ("report","Summarize the results and any pending decisions for the user. Do not start another task.\nFor a task marked Unfinished, No report or Not checked: name that state in the user's language, say what is left, and end by asking whether to continue it or drop it.\nA media path under agent-home/<task>/media is the app's kept copy of a file the task made in its work folder. It is correct: do not re-check or correct it.")
     };
     let tasks = if lines.len() == 1 { "task" } else { "tasks" };
     let text = format!(

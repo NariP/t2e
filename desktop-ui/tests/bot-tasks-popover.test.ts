@@ -812,6 +812,26 @@ test("work that ended unfinished, unreported or unchecked stays in the leftover 
   ])
     assert.match(text, expected);
   assert.doesNotMatch(text, /그만둠/u);
+  const doneFold = [...view.doc.querySelectorAll(".bot-tasklist-fold button")].find((node) =>
+    /^완료/u.test(node.textContent || ""),
+  ) as HTMLButtonElement;
+  doneFold.click();
+  const dropped = (await view.find(
+    () =>
+      [...view.doc.querySelectorAll(".task-line-row")].find((node) =>
+        /그만둠/u.test(node.textContent || ""),
+      ),
+    "dropped row",
+  )) as HTMLButtonElement;
+  dropped.click();
+  await view.find(
+    () => view.doc.querySelector(".task-line.is-open .task-line-detail"),
+    "dropped row detail",
+  );
+  const detail = view.doc.querySelector(".task-line.is-open .task-line-detail")?.textContent || "";
+  assert.match(detail, /미완료 · 대화에서 그만둠 · 컷 13은 뺌/u);
+  assert.doesNotMatch(detail, /지금:/u);
+  dropped.click();
   const row = [...group.querySelectorAll(".task-line-row")].find((node) =>
     /Task 1/u.test(node.textContent || ""),
   ) as HTMLButtonElement;

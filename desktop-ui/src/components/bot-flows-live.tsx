@@ -289,13 +289,7 @@ export function TaskLine({
       {open && (
         <div className="task-line-detail">
           {flow && <p className="task-line-flow">{flow}</p>}
-          {leftover ? (
-            <LeftItems row={row} />
-          ) : (
-            <p>
-              <b>{t("Now:", "지금:")}</b> {doing}
-            </p>
-          )}
+          <RowDetail row={row} doing={doing} />
           {session && (
             <div className="task-line-actions">
               <OpenProjectFolder
@@ -316,6 +310,17 @@ export function TaskLine({
         </div>
       )}
     </div>
+  );
+}
+
+function RowDetail({ row, doing }: { row: TaskRow; doing: string }) {
+  const t = useText();
+  if (isLeft(row.state)) return <LeftItems row={row} />;
+  if (row.state === "settled") return <p>{doing}</p>;
+  return (
+    <p>
+      <b>{t("Now:", "지금:")}</b> {doing}
+    </p>
   );
 }
 

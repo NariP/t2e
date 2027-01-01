@@ -1241,7 +1241,15 @@ fn the_bot_report_names_work_that_ended_unfinished_unreported_or_unchecked() {
             report
                 .turn
                 .text
-                .contains("ask the user whether to continue it or stop it"),
+                .contains("end by asking whether to continue it or drop it"),
+            "{}",
+            report.turn.text
+        );
+        assert!(
+            report
+                .turn
+                .text
+                .contains("kept copy of a file the task made in its work folder"),
             "{}",
             report.turn.text
         );
