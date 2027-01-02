@@ -142,6 +142,12 @@ export function dom(view) {
       () => trigger.getAttribute("aria-label") === `실행기 선택: ${name}`,
       `${name} chosen`,
     );
+    await until(
+      () =>
+        !view.doc.querySelector('[aria-label="실행기 및 프로필"]') &&
+        view.doc.activeElement === trigger,
+      "runner menu closed and focus returned",
+    );
   }
   async function choose(prefix, option) {
     const trigger = await until(

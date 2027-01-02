@@ -64,7 +64,7 @@ impl Places {
         ];
         let mut roots = vec![home.clone()];
         roots.extend(apps.clone());
-        roots.extend([PathBuf::from("/Users/Shared"), PathBuf::from("/Volumes")]);
+        roots.extend([PathBuf::from("/Users/Shared/"), PathBuf::from("/Volumes")]);
         Self {
             trusted_apps: apps
                 .into_iter()
