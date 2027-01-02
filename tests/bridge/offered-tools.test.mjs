@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   botChatActions,
@@ -15,10 +14,8 @@ import {
   onlyOffered,
   toolHelp,
 } from "../../integrations/agent-bridge/app-tools.ts";
+import { declared } from "./fixtures/scripted-run.mjs";
 
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const offerAsApp = (names) => offer(names, declared);
 
 test("the model is shown only the actions the app offers for this run", () => {

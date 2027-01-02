@@ -31,6 +31,33 @@ function Counted(props) {
 }
 export const ${name} = memoised ? memo(Counted, Real.compare) : Counted;`;
 
+export const renderCounters = (counters) =>
+  Object.fromEntries(
+    Object.entries(counters).map(([file, name]) => [
+      file,
+      (real) => `export * from ${JSON.stringify(real)};\n${countRenders(name)(real)}`,
+    ]),
+  );
+
+export const sessionFixture = (fields = {}) => ({
+  id: "s1",
+  projectId: "p1",
+  provider: "codex",
+  title: "Thread",
+  kind: "",
+  status: "idle",
+  archived: false,
+  reviewOnly: false,
+  model: null,
+  effort: null,
+  remoteId: null,
+  settingsHistory: [],
+  activities: [],
+  messages: [],
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  ...fields,
+});
+
 export async function bundleScreen(exports, stubs = {}) {
   const entry = Object.entries(exports)
     .map(([name, from]) => `export { ${name} } from ${JSON.stringify(from)};`)
@@ -104,7 +131,7 @@ class Observer {
 
 export function mountScreen(code, { height = 0 } = {}) {
   const dom = new JSDOM(
-    '<!doctype html><html lang="ko"><body><div id="root"></div></body></html>',
+    '<!doctype html><html lang="en"><body><div id="root"></div></body></html>',
     {
       url: "https://fixture.invalid/",
       runScripts: "outside-only",

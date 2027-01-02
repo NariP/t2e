@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bundleScreen, countRenders, mountScreen } from "./render-harness.mjs";
+import { bundleScreen, mountScreen, renderCounters, sessionFixture } from "./render-harness.mjs";
 
 const height = 400;
 const at = "2026-01-01T00:00:00Z";
-const long = "긴".repeat(10000);
+const long = "\u20ac".repeat(10000);
 const samples = [long, "```mermaid\ngraph LR\nA-->B\n```", "```js\nconst alpha = 1\n```"];
 const messages = Array.from({ length: 3500 }, (_, i) => ({
   id: i + 1,
@@ -21,12 +21,7 @@ test("3,500 mixed messages keep a bounded window and isolate scrolling and edits
     "components/ui/input.tsx": "Textarea",
     "components/virtual-messages.tsx": "VirtualMessages",
   };
-  const stubs = Object.fromEntries(
-    Object.entries(counters).map(([file, name]) => [
-      file,
-      (real) => `export * from ${JSON.stringify(real)};\n${countRenders(name)(real)}`,
-    ]),
-  );
+  const stubs = renderCounters(counters);
   stubs["components/chat-blocks/markdown.tsx"] = (real) => `
     import {ChatMarkdown as Real} from ${JSON.stringify(real)};
     export * from ${JSON.stringify(real)};
@@ -55,25 +50,15 @@ test("3,500 mixed messages keep a bounded window and isolate scrolling and edits
     },
   });
   const project = { id: "alpha", org: "personal", name: "alpha-web", path: "/fixture/alpha" };
-  const session = {
+  const session = sessionFixture({
     id: "long",
     projectId: project.id,
     title: "Long thread",
-    provider: "codex",
-    kind: "",
-    status: "idle",
-    archived: false,
-    reviewOnly: false,
-    model: null,
-    effort: null,
-    remoteId: null,
-    settingsHistory: [],
-    activities: [],
     approvals: [],
     followUps: [],
     updatedAt: at,
     messages,
-  };
+  });
   s.workspaceStore.setState(
     { data: { projects: [project], sessions: [session] }, error: "" },
     true,
@@ -98,7 +83,7 @@ test("3,500 mixed messages keep a bounded window and isolate scrolling and edits
   await frame();
   await view.settle();
   const scroller = view.doc.querySelector(".work-transcript");
-  const field = view.doc.querySelector('textarea[aria-label="프로젝트 작업 요청"]');
+  const field = view.doc.querySelector('textarea[aria-label="Project task request"]');
   const rows = () =>
     new Map(
       [...view.doc.querySelectorAll(".virtual-message")].map((el) => [
@@ -133,7 +118,7 @@ test("3,500 mixed messages keep a bounded window and isolate scrolling and edits
     previous = current;
   }
   view.reset();
-  for (const value of ["확", "확인", "확인 요청"]) {
+  for (const value of ["c", "ch", "check this"]) {
     await view.type(field, value);
     assert.equal(field.value, value);
   }

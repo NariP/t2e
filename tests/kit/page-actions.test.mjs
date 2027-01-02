@@ -4,6 +4,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import { loginCode } from "../../integrations/browser-engine/src/login-code.mjs";
 import labels from "../../integrations/chrome-extension/recognition.json" with { type: "json" };
+import { injectedPage } from "./injected-page.mjs";
 
 const buttons = JSON.stringify(
   Object.fromEntries(Object.entries(labels).map(([key, { ko, en }]) => [key, [...ko, ...en]])),
@@ -13,11 +14,10 @@ test("selected page actions list visible same-origin links, update only a review
   const fn = (await readFile("integrations/chrome-extension/page-actions.mjs", "utf8"))
     .trim()
     .replace(/^export /, "");
-  const dom = new JSDOM(
+  const dom = injectedPage(
     '<h1>Welcome</h1><a href="/docs">Docs</a><a href="https://elsewhere.invalid/">Elsewhere</a><form><input type=search><input type=password value="fixture-secret"></form>',
-    { url: "https://site.example.test/one", runScripts: "outside-only" },
+    { url: "https://site.example.test/one", rect: { width: 100, height: 25 } },
   );
-  dom.window.HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 25 }];
   const run = (call) =>
     dom.window.eval(
       `(${fn})(${JSON.stringify({ url: "https://site.example.test/one", ...call })}, ${buttons})`,
@@ -106,12 +106,11 @@ test("attachment and publish require the native picker and a new, same-site, sin
   const src = (await readFile("integrations/chrome-extension/page-actions.mjs", "utf8"))
     .trim()
     .replace(/^export /, "");
-  const dom = new JSDOM(
+  const dom = injectedPage(
     '<form method=post action="/publish"><input id=file type=file><button type=submit>Publish</button></form><button type=button>Show details</button>',
-    { url: "https://site.example.test/new", runScripts: "outside-only" },
+    { url: "https://site.example.test/new", rect: { width: 120, height: 30 } },
   );
   const w = dom.window;
-  w.HTMLElement.prototype.getClientRects = () => [{ width: 120, height: 30 }];
   const run = (call) =>
     w.eval(`(${src})(${JSON.stringify({ url: w.location.href, ...call })}, ${buttons})`);
   let picked = 0;
@@ -314,13 +313,12 @@ test("embedded login inspection identifies the challenge, never the code or a re
   const page = await source("integrations/chrome-extension/page-actions.mjs");
   const fill = loginCode.toString();
   const url = "https://fixture.test/sign-in";
-  const dom = new JSDOM('<h1>Login</h1><input autocomplete="one-time-code">', {
+  const dom = injectedPage('<h1>Login</h1><input autocomplete="one-time-code">', {
     url,
-    runScripts: "outside-only",
+    rect: { width: 100, height: 25 },
   });
   try {
     const w = dom.window;
-    w.HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 25 }];
     const run = (fn, request) => w.eval(`(${fn})(${JSON.stringify(request)}, ${buttons})`);
     const inspect = () => run(page, { kind: "inspect", url });
     assert.equal(inspect().loginCode, true);

@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as playwright from "playwright-core";
-import { Service } from "../../integrations/browser-engine/src/worker.mjs";
+import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
+import { Service, limits } from "../../integrations/browser-engine/src/worker.mjs";
 import { waitFor } from "../desktop/dom-fixture.mjs";
+import { waitScale } from "../desktop/wait-scale.mjs";
 import { trustLocalPort } from "../fixtures/network-guard.mjs";
 
 function browserExecutable() {
@@ -16,19 +18,36 @@ export const CHROME = browserExecutable();
 export const skip = CHROME
   ? false
   : "Chrome for Testing is not installed: run pnpm exec playwright-core install chromium";
+export const isValueError = (error) => error instanceof ValueError;
+
+export function tracked(promise) {
+  const state = { done: false, promise };
+  const finish = () => {
+    state.done = true;
+  };
+  promise.then(finish, finish);
+  return state;
+}
+
+export async function patchLimit(name, value, fn) {
+  const original = limits[name];
+  limits[name] = value;
+  try {
+    return await fn();
+  } finally {
+    limits[name] = original;
+  }
+}
+
 export const HTML = `<html><body><input aria-label="Name"><button onclick="document.querySelector('#result').innerText=document.querySelector('input').value;window.count=(window.count||0)+1">Apply</button><p id="result"></p><input type="file"></body></html>`;
 
 export function debugEndpoint(dir) {
   const file = join(dir, "DevToolsActivePort");
-  return waitFor(
-    () => {
-      if (!existsSync(file)) return null;
-      const [port, path] = readFileSync(file, "utf8").trim().split(/\r?\n/);
-      return Number(port) > 0 && path?.startsWith("/devtools/browser/") ? [port, path] : null;
-    },
-    "Chrome for Testing to write a debugging endpoint",
-    { timeout: 5000 },
-  );
+  return waitFor(() => {
+    if (!existsSync(file)) return null;
+    const [port, path] = readFileSync(file, "utf8").trim().split(/\r?\n/);
+    return Number(port) > 0 && path?.startsWith("/devtools/browser/") ? [port, path] : null;
+  }, "Chrome for Testing to write a debugging endpoint");
 }
 
 const OFFLINE_BROWSER_ARGS = [
@@ -104,7 +123,7 @@ async function openFixture() {
 }
 
 export function browserTest(name, fn, options = {}) {
-  return test(name, { timeout: 120000, skip, ...options }, async (t) => {
+  return test(name, { timeout: 120000 * waitScale, skip, ...options }, async (t) => {
     const f = await openFixture();
     t.after(() => f.close());
     await fn(f, t);

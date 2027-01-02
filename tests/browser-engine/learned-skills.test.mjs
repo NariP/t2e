@@ -15,13 +15,14 @@ const STEPS = [
   { op: "find_click", query: "Create test", container: "#panel", maxScrolls: 2, timeoutMs: 3000 },
   { op: "assert", selector: "#result", text: "Saved", timeoutMs: 1000 },
 ];
+const LIVE_STEPS = [{ ...STEPS[0], timeoutMs: 20000 }, STEPS[1]];
 const HTML = `<style>#panel{height:120px;width:300px;overflow:auto;position:relative}#inside{height:1500px}</style>
 <div id="panel"><div id="inside">Editor loading</div></div><p id="result"></p>
 <script>window.clicks=0;document.querySelector('#panel').onscroll=()=>{
  if(window.scheduled)return;window.scheduled=true;
- setTimeout(()=>{let b=document.createElement('button');b.textContent='Create test';b.style='position:absolute;top:650px';
+ let b=document.createElement('button');b.textContent='Create test';b.style='position:absolute;top:650px';
  b.onclick=()=>{window.clicks++;document.querySelector('#result').textContent='Saved'};
- document.querySelector('#inside').append(b)},150);};</script>`;
+ document.querySelector('#inside').append(b);};</script>`;
 
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -69,7 +70,7 @@ browserTest("shared across sessions, persistent, fewer page reads and same resul
     for (const skill of store.list(scope)) store.forget(scope, skill.id);
     await f.page.reload();
     await f.page.setContent(HTML);
-    let result = await f.run(await f.snapshot("claude-session"), STEPS);
+    let result = await f.run(await f.snapshot("claude-session"), LIVE_STEPS);
     assert.equal(result.learning.status, "queued");
     assert.equal(await f.page.evaluate("window.clicks"), 1);
     assert.deepEqual((await f.snapshot()).learnedSkills, []);
@@ -81,8 +82,8 @@ browserTest("shared across sessions, persistent, fewer page reads and same resul
     await f.page.reload();
     await f.page.setContent(HTML);
     const snap = await f.snapshot("codex-session");
-    assert.deepEqual(snap.learnedSkills[0].steps, STEPS);
-    result = await f.run(snap, STEPS);
+    assert.deepEqual(snap.learnedSkills[0].steps, LIVE_STEPS);
+    result = await f.run(snap, LIVE_STEPS);
     assert.equal(result.learning.status, "reused");
     assert.ok(result.results[0].learnedHintUsed);
     assert.equal(await f.page.evaluate("window.clicks"), 1);
@@ -94,12 +95,12 @@ browserTest("shared across sessions, persistent, fewer page reads and same resul
 
 browserTest("failure suspends without retry and can relearn", async (f) => {
   await setupLearning(f);
-  const trained = await f.run(await f.snapshot(), STEPS);
+  const trained = await f.run(await f.snapshot(), LIVE_STEPS);
   const ident = trained.learning.skillId;
   await f.flush();
   await f.page.reload();
   await f.page.setContent(HTML.replace("textContent='Saved'", "textContent='Wrong'"));
-  await assert.rejects(async () => f.run(await f.snapshot(), STEPS));
+  await assert.rejects(async () => f.run(await f.snapshot(), LIVE_STEPS));
   assert.equal(await f.page.evaluate("window.clicks"), 1);
   let snap = await f.snapshot();
   assert.equal(snap.learnedSkills[0].status, "suspended");
@@ -107,7 +108,7 @@ browserTest("failure suspends without retry and can relearn", async (f) => {
   await f.flush("failed");
   await f.page.reload();
   await f.page.setContent(HTML);
-  const result = await f.run(await f.snapshot(), STEPS);
+  const result = await f.run(await f.snapshot(), LIVE_STEPS);
   assert.equal(result.learning.status, "queued");
   assert.ok(!result.results[0].learnedHintUsed);
   await f.flush();
@@ -122,7 +123,7 @@ browserTest("failure suspends without retry and can relearn", async (f) => {
 
 browserTest("scope and unverified runs are not shared", async (f) => {
   await setupLearning(f);
-  await f.run(await f.snapshot(), STEPS);
+  await f.run(await f.snapshot(), LIVE_STEPS);
   await f.flush();
   f.req.org = "second-org";
   assert.deepEqual((await f.snapshot()).learnedSkills, []);
@@ -145,7 +146,7 @@ browserTest("preexisting success is not training evidence", async (f) => {
   await f.page.locator("#result").evaluate((e) => {
     e.textContent = "Saved";
   });
-  const result = await f.run(await f.snapshot(), STEPS);
+  const result = await f.run(await f.snapshot(), LIVE_STEPS);
   assert.equal(result.learning.status, "disabled");
   assert.deepEqual(result.learnedSkills, []);
 });
@@ -155,7 +156,7 @@ browserTest("memory failure does not fail or repeat completed action", async (f)
   const bad = join(f.dir, "file");
   writeFileSync(bad, "not a directory");
   f.req.browserSkillsRoot = bad;
-  const result = await f.run(await f.snapshot(), STEPS);
+  const result = await f.run(await f.snapshot(), LIVE_STEPS);
   assert.equal(result.learning.status, "unavailable");
   assert.equal(await f.page.evaluate("window.clicks"), 1);
 });

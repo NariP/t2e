@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cancelled, ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
 import { Service, limits } from "../../integrations/browser-engine/src/worker.mjs";
+import { tracked } from "./fixture.mjs";
 
 const ENDPOINT = "ws://127.0.0.1:9222/devtools/browser/test";
 
@@ -14,18 +15,6 @@ function connector(impl) {
   fn.impl = impl;
   return fn;
 }
-const tracked = (promise) => {
-  const state = { done: false, promise };
-  promise.then(
-    () => {
-      state.done = true;
-    },
-    () => {
-      state.done = true;
-    },
-  );
-  return state;
-};
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 test("timeout cancel and two sessions reuse one pending approval", async (t) => {

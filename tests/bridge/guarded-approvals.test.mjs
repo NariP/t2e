@@ -1,80 +1,35 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { isolatedEnv } from "../support/isolated-env.mjs";
-import { spawnGroup } from "../support/processes.mjs";
-
-const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
-const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
-const tools = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
+import { launchFake, declared as tools } from "./fixtures/scripted-run.mjs";
 
 async function invoke(t, action, args, config = {}, card = null, allow = true, tabs = null) {
-  const root = mkdtempSync(join(tmpdir(), "t2e-guarded-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const codexPath = join(root, "codex");
-  writeFileSync(codexPath, `#!/bin/sh\nexec "${process.execPath}" "${fake}" codex "$@"\n`, {
-    mode: 0o755,
-  });
-  const child = spawnGroup(t, process.execPath, [bridge], {
-    cwd: root,
-    stdio: ["pipe", "pipe", "inherit"],
-    timeout: 20000,
-    env: isolatedEnv({
-      home: root,
-      extra: {
-        T2E_PROFILE_ROOT: root,
-        FAKE_DIR: root,
-        FAKE_TOOL_CALL: JSON.stringify({ action, input: JSON.stringify(args) }),
-      },
-    }),
-  });
-  const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
-  send({
-    type: "start",
-    provider: "codex",
-    sessionId: "guarded-test",
-    cwd: root,
-    prompt: "fixture",
-    context: "",
-    actions: tools.map((tool) => tool.name),
-    tools,
-    appTools: true,
-    permissionMode: "guarded",
-    codexPath,
-    codexStorageRoot: join(root, "storage"),
-    devServerRoot: join(root, "servers"),
-    ...config,
-  });
   const events = [];
-  for await (const line of createInterface({ input: child.stdout })) {
-    const event = JSON.parse(line);
-    if (event.type === "approval") {
-      events.push(event);
-      send({ type: "answer", id: event.id, allow });
-    }
-    if (event.type === "app_tool") {
-      events.push(event);
-      let result = card && !event.args.confirmToken ? { approvalRequired: card } : { ok: true };
-      if (event.args.action === "tabs" && tabs) result = tabs;
-      send({ type: "tool_result", id: event.id, result });
-    }
-    if (event.type === "done") {
-      assert.equal(event.status, "completed", event.error);
-      const records = readFileSync(join(root, "codex.jsonl"), "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      const { toolResult } = records.find((record) => record.toolResult);
-      return { events, toolResult };
-    }
-  }
-  assert.fail("bridge closed without completing the tool call");
+  const bridge = launchFake(t, {
+    env: { FAKE_TOOL_CALL: JSON.stringify({ action, input: JSON.stringify(args) }) },
+    config: {
+      sessionId: "guarded-test",
+      prompt: "fixture",
+      actions: tools.map((tool) => tool.name),
+      permissionMode: "guarded",
+      ...config,
+    },
+    respond(event) {
+      if (event.type === "approval") {
+        events.push(event);
+        return { type: "answer", id: event.id, allow };
+      }
+      if (event.type === "app_tool") {
+        events.push(event);
+        let result = card && !event.args.confirmToken ? { approvalRequired: card } : { ok: true };
+        if (event.args.action === "tabs" && tabs) result = tabs;
+        return { type: "tool_result", id: event.id, result };
+      }
+    },
+  });
+  const done = await bridge.done();
+  assert.equal(done.status, "completed", done.error);
+  const { toolResult } = bridge.records().find((record) => record.toolResult);
+  return { events, toolResult };
 }
 
 const openBrowser = { action: "open", url: "https://example.test" };

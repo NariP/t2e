@@ -1,20 +1,9 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
   adaptiveWorkInstructions,
   recoveryAdvice,
@@ -29,83 +18,30 @@ import {
 import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
 import { rulesUpdate, toolNoticeNeeded } from "../../integrations/agent-bridge/context.ts";
 import { rulesSent } from "../../integrations/agent-bridge/rules-sent.ts";
-import { isolatedEnv } from "../support/isolated-env.mjs";
-import { killGroup } from "../support/processes.mjs";
+import { declared, fakeSpace, launchFake } from "./fixtures/scripted-run.mjs";
 
-const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
-const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const names = declared.map((tool) => tool.name);
 const digest = (text) => createHash("sha256").update(text).digest("hex");
-
-function workspace(t) {
-  const root = mkdtempSync(join(tmpdir(), "t2e-repeats-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const name of ["home", "work", "log"]) mkdirSync(join(root, name));
-  mkdirSync(join(root, "home", ".codex"));
-  const runner = join(root, "codex");
-  writeFileSync(runner, `#!/bin/sh\nexec "${process.execPath}" "${fake}" codex "$@"\n`);
-  chmodSync(runner, 0o755);
-  return { root, runner, storage: join(root, "codex-storage") };
-}
+const storageOf = (space) => join(space.root, "codex-storage");
 
 async function turn(t, space, config = {}, env = {}, respond = () => null) {
-  const log = join(space.root, "log", "codex.jsonl");
-  rmSync(log, { force: true });
-  const child = spawn(process.execPath, [bridge], {
-    cwd: join(space.root, "work"),
-    detached: true,
-    stdio: ["pipe", "pipe", "inherit"],
-    env: isolatedEnv({
-      home: join(space.root, "home"),
-      extra: { FAKE_DIR: join(space.root, "log"), FAKE_MODE: "complete", ...env },
-    }),
-  });
-  t.after(() => killGroup(child));
-  const events = [];
-  const done = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error("the bridge did not finish")), 20000);
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      const event = JSON.parse(line);
-      events.push(event);
-      const reply = respond(event);
-      if (reply) child.stdin.write(`${JSON.stringify(reply)}\n`);
-      if (event.type !== "done") return;
-      clearTimeout(timer);
-      resolve(event);
-    });
-  });
-  child.stdin.write(
-    `${JSON.stringify({
-      type: "start",
-      provider: "codex",
+  rmSync(join(space.log, "codex.jsonl"), { force: true });
+  const bridge = launchFake(t, {
+    space,
+    respond,
+    env: { FAKE_MODE: "complete", ...env },
+    config: {
       sessionId: "repeats",
-      cwd: join(space.root, "work"),
-      prompt: "hello",
-      context: "",
       actions: [...names, "help", "wait", "task_result", "ui_catalog"],
-      tools: declared,
-      appTools: true,
-      permissionMode: "bypass",
-      devServerRoot: join(space.root, "dev-servers"),
-      codexPath: space.runner,
-      codexStorageRoot: space.storage,
       ...config,
-    })}\n`,
-  );
-  const finished = await done;
+    },
+  });
+  const finished = await bridge.done();
   assert.equal(finished.status, "completed", finished.error);
-  const records = existsSync(log)
-    ? readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
-    : [];
+  const records = bridge.records();
   return {
-    events,
-    thread: events.find((event) => event.type === "session")?.id,
+    events: bridge.events,
+    thread: bridge.events.find((event) => event.type === "session")?.id,
     text: records.find((entry) => entry.turnText !== undefined)?.turnText ?? "",
     toolResult: records.find((entry) => entry.toolResult)?.toolResult,
   };
@@ -133,7 +69,7 @@ test("help given in a runner session is not repeated on later turns until it cha
 });
 
 test("the bridge reports given help and skips the web guide already in the session", async (t) => {
-  const space = workspace(t);
+  const space = fakeSpace(t);
   const first = await turn(t, space, {}, helpCall("web"));
   const web = toolHelp("web").instructions;
   assert.ok(web.length > 1000);
@@ -159,7 +95,7 @@ test("the bridge reports given help and skips the web guide already in the sessi
 });
 
 test("a resumed Codex turn gets the tool notice only when its frozen tool list differs, once", async (t) => {
-  const space = workspace(t);
+  const space = fakeSpace(t);
   const notice = /Current T2E tool notice/;
   const start = await turn(t, space);
   assert.ok(start.thread);
@@ -167,10 +103,10 @@ test("a resumed Codex turn gets the tool notice only when its frozen tool list d
   const same = await turn(t, space, { resume: start.thread });
   assert.match(same.text, /hello/);
   assert.doesNotMatch(same.text, notice);
-  const storage = codexStorage({ codexStorageRoot: space.storage });
+  const storage = codexStorage({ codexStorageRoot: storageOf(space) });
   const record = storage.lookup(start.thread);
   writeFileSync(
-    join(space.storage, "t2e-threads", `${start.thread}.json`),
+    join(storageOf(space), "t2e-threads", `${start.thread}.json`),
     JSON.stringify({ id: record.id, sourceId: null }),
   );
   const legacy = await turn(t, space, { resume: start.thread });

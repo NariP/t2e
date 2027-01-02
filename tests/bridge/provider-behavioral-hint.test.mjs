@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { description, fixedRules, offer } from "../../integrations/agent-bridge/app-tools.ts";
 import {
@@ -7,10 +6,8 @@ import {
   providerBehavioralHint,
 } from "../../integrations/agent-bridge/context.ts";
 import { runners } from "../../integrations/agent-bridge/runners.ts";
+import { declared } from "./fixtures/scripted-run.mjs";
 
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const toolNames = declared.map((tool) => tool.name);
 
 test("built-in runners expose distinct short behavioral hints", () => {

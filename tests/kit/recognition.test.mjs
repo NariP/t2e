@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { injectedPage } from "./injected-page.mjs";
 
 const areas = {
   "scripts/recognition": { claim_verbs: "발송|sent", claim_endings: "했" },
@@ -190,22 +191,20 @@ for (const [area, examples] of Object.entries(areas)) {
 }
 
 test("isolated fields use both languages without the module scope", async (t) => {
-  const { JSDOM } = await import("jsdom");
   const { privateFields } = await import(
     "../../integrations/browser-engine/src/private-fields.mjs"
   );
-  const dom = new JSDOM(
+  const dom = injectedPage(
     `<html lang="en"><body>
     <input aria-label="인증 번호"><input aria-label="verification code">
     <input aria-label="카드번호"><input aria-label="security code">
     <input aria-label="계좌 번호"><input aria-label="account number">
     <input type=password aria-label="핀번호"><input type=password aria-label="PIN">
     <input aria-label="card catalog"><input aria-label="인증서"></body></html>`,
-    { runScripts: "outside-only" },
+    { rect: {} },
   );
   t.after(() => dom.window.close());
   const w = dom.window;
-  w.HTMLElement.prototype.getClientRects = () => [{}];
   const result = w.eval(`(${privateFields})()`);
   assert.deepEqual(
     Array.from(result.fields, (f) => f.kind),

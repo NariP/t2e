@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ObservationProtocol } from "../../integrations/browser-engine/src/observation-protocol.mjs";
-import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
-import { browserTest } from "./fixture.mjs";
+import { browserTest, isValueError } from "./fixture.mjs";
 
-const isValueError = (error) => error instanceof ValueError;
 const call = (f, args) => f.service.handle({ ...f.req, args: { tabId: f.target, ...args } });
 
 browserTest("connection probe does not request a new browser connection", async (f) => {

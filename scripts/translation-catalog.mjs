@@ -3,6 +3,14 @@ import { split } from "./rust-test-code.mjs";
 import { GENERATED, TEST, isFixedText, visitTranslations, walk } from "./translation-guard.mjs";
 
 const target = "desktop-ui/src/lib/translation-catalog.generated.json";
+const options = process.argv.slice(2);
+const unknown = options.filter((option) => !["--check", "--write"].includes(option));
+if (unknown.length || new Set(options).size > 1) {
+  for (const option of unknown) console.error(`Unknown option: ${option}`);
+  console.error("Use --check (the default) or --write.");
+  process.exit(2);
+}
+const writes = options.includes("--write");
 
 function literal(node) {
   return node.type === "StringLiteral" ? node.value : node.quasis[0].value.cooked;
@@ -82,11 +90,11 @@ for (const root of ["desktop-ui/src", "addons", "integrations", "src-tauri/src"]
 }
 const subset = "integrations/agent-bridge/dev-servers.generated.json";
 const keys = `${JSON.stringify([...helper].sort(), null, 2)}\n`;
-if (process.argv.includes("--write")) await writeFile(subset, keys);
+if (writes) await writeFile(subset, keys);
 else if ((await readFile(subset, "utf8")) !== keys)
   throw new Error("Stale dev server translations");
 const json = `${JSON.stringify({ screens: entries(screens), bridge: entries(bridge), core: entries(core) }, null, 2)}\n`;
-if (process.argv.includes("--write")) await writeFile(target, json);
+if (writes) await writeFile(target, json);
 else if ((await readFile(target, "utf8").catch(() => null)) !== json) {
   console.error("Translation catalog is stale. Run node scripts/translation-catalog.mjs --write");
   process.exitCode = 1;

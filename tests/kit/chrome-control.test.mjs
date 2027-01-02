@@ -10,7 +10,9 @@ import { chromium } from "playwright-core";
 import { buildExtension } from "../../integrations/chrome-extension/build.mjs";
 import { CHROME, skip } from "../browser-engine/fixture.mjs";
 import { waitFor } from "../desktop/dom-fixture.mjs";
+import { waitScale } from "../desktop/wait-scale.mjs";
 
+const capped = { skip, timeout: 120000 * waitScale };
 const PAGE = `<!doctype html><title>Fixture form</title><main>
 <h1>Orders</h1><label>Name <input id="name"></label><input id="file" type="file" aria-label="Photo">
 <button id="save" onclick="window.saves=(window.saves||0)+1;document.querySelector('#result').textContent='Saved '+document.querySelector('#name').value+' #'+window.saves">Save</button>
@@ -109,9 +111,7 @@ async function start() {
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     ],
   });
-  const worker =
-    context.serviceWorkers()[0] ??
-    (await context.waitForEvent("serviceworker", { timeout: 15000 }));
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   const user = context.pages()[0];
   await user.goto(`${site}/mine`);
   const popup = await context.newPage();
@@ -177,11 +177,11 @@ after(async () => {
 const control = (page, name) =>
   page.page.controls.find((item) => item.label?.includes(name) || item.name?.includes(name));
 const pageAt = (path) => world.context.pages().find((page) => page.url() === world.site + path);
-const until = (check, what) => waitFor(check, what, { timeout: 10000, interval: 50 });
+const until = (check, what) => waitFor(check, what);
 
 test(
   "F07-07 a conversation opens, reads, fills and verifies a background tab",
-  { skip, timeout: 90000 },
+  capped,
   async () => {
     const opened = await world.call("a", { action: "open", url: `${world.site}/work` });
     assert.ok(opened.revision, JSON.stringify(opened));
@@ -224,7 +224,7 @@ test(
 
 test(
   "F07-07 a screenshot, an upload and a bounded script work through the extension",
-  { skip, timeout: 90000 },
+  capped,
   async () => {
     const shot = await world.call("a", { action: "screen" });
     assert.equal(Buffer.from(shot.image.data, "base64").subarray(1, 4).toString(), "PNG");
@@ -250,7 +250,7 @@ test(
 
 test(
   "F07-07 another conversation cannot see or use a leased tab, and the user's tab is never closed",
-  { skip, timeout: 90000 },
+  capped,
   async () => {
     const mine = await world.call("a", { action: "tabs" });
     const leased = mine.tabs.find((tab) => tab.url.endsWith("/work")).targetId;
@@ -291,7 +291,7 @@ test(
 
 test(
   "F07-06 pausing stops a running batch at once and blocks control until resumed",
-  { skip, timeout: 90000 },
+  capped,
   async () => {
     const page = await world.call("a", { action: "snapshot" });
     const save = control(page, "Save");
@@ -326,55 +326,51 @@ test(
   },
 );
 
-test(
-  "F07-03 login code enters only the paired tab and stays out of reads",
-  { skip, timeout: 60000 },
-  async () => {
-    const tab = await world.context.newPage();
-    const url = "https://fixture.test/login";
-    try {
-      await tab.route(url, (r) =>
-        r.fulfill({
-          contentType: "text/html",
-          body: '<input autocomplete="one-time-code"><h1>Ready</h1>',
-        }),
-      );
-      await tab.goto(url);
-      const { tabs } = await world.call("login", { action: "tabs" });
-      const tabId = tabs.find((t) => t.url === url)?.targetId;
-      assert.ok(tabId);
-      await world.call("login", { action: "snapshot", tabId });
-      const target = { tabId, ticket: "fixture-paired", selector: "input" };
-      const ready = await world.call("login", { ...target, action: "code_prepare" });
-      assert.equal(ready.address, "https://fixture.test");
-      const result = await world.call("login", {
-        ...target,
-        action: "code_fill",
-        values: ["7Q4X19"],
-      });
-      assert.equal(result.status, "filled");
-      assert.equal(await tab.locator("input").inputValue(), "7Q4X19");
-      await tab.locator("input").evaluate((e) => {
-        document.querySelector("h1").textContent = `Check ${e.value}`;
-      });
-      const masked = await world.call("login", { action: "snapshot", tabId });
-      assert.ok(masked.revision);
-      const heading = await world.call("login", {
-        action: "read",
-        tabId,
-        steps: [{ op: "text", selector: "h1" }],
-      });
-      assert.equal(heading.results[0].text, "Check [REDACTED]");
-      assert.doesNotMatch(JSON.stringify([result, masked, heading]), /7Q4X19/);
-    } finally {
-      await tab.close();
-    }
-  },
-);
+test("F07-03 login code enters only the paired tab and stays out of reads", capped, async () => {
+  const tab = await world.context.newPage();
+  const url = "https://fixture.test/login";
+  try {
+    await tab.route(url, (r) =>
+      r.fulfill({
+        contentType: "text/html",
+        body: '<input autocomplete="one-time-code"><h1>Ready</h1>',
+      }),
+    );
+    await tab.goto(url);
+    const { tabs } = await world.call("login", { action: "tabs" });
+    const tabId = tabs.find((t) => t.url === url)?.targetId;
+    assert.ok(tabId);
+    await world.call("login", { action: "snapshot", tabId });
+    const target = { tabId, ticket: "fixture-paired", selector: "input" };
+    const ready = await world.call("login", { ...target, action: "code_prepare" });
+    assert.equal(ready.address, "https://fixture.test");
+    const result = await world.call("login", {
+      ...target,
+      action: "code_fill",
+      values: ["7Q4X19"],
+    });
+    assert.equal(result.status, "filled");
+    assert.equal(await tab.locator("input").inputValue(), "7Q4X19");
+    await tab.locator("input").evaluate((e) => {
+      document.querySelector("h1").textContent = `Check ${e.value}`;
+    });
+    const masked = await world.call("login", { action: "snapshot", tabId });
+    assert.ok(masked.revision);
+    const heading = await world.call("login", {
+      action: "read",
+      tabId,
+      steps: [{ op: "text", selector: "h1" }],
+    });
+    assert.equal(heading.results[0].text, "Check [REDACTED]");
+    assert.doesNotMatch(JSON.stringify([result, masked, heading]), /7Q4X19/);
+  } finally {
+    await tab.close();
+  }
+});
 
 test(
   "F07-07 a lost connection reports an unknown change and never sends it again",
-  { skip, timeout: 120000 },
+  capped,
   async () => {
     const page = await world.call("a", { action: "snapshot" });
     const save = control(page, "Save");
@@ -405,7 +401,7 @@ test(
 
 test(
   "F07-07 closing the group closes only this conversation's tabs, and a revoked profile cannot be used",
-  { skip, timeout: 90000 },
+  capped,
   async () => {
     const { value } = await world.host.send({
       op: "closeGroup",

@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { description, offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
 import { BrowserLearningBatch } from "../../integrations/agent-bridge/browser-learning.ts";
+import { declared } from "./fixtures/scripted-run.mjs";
 
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const names = declared.map((tool) => tool.name);
 
 test("F07-07 agents are sent to the connected Chrome when a login or the in-app browser stops them", () => {

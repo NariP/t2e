@@ -126,7 +126,7 @@ test("the conversation list stops its one-second poll once change events flow an
   const clock = uiClock({ intervals: true });
   const app = await openApp(t, {
     configureWindow: clock.attach,
-    language: "ko",
+    language: "en",
     visible: true,
     commands: {
       workspace_query(args, forward) {
@@ -136,7 +136,7 @@ test("the conversation list stops its one-second poll once change events flow an
     },
   });
   const view = app.view;
-  await view.click("프로젝트");
+  await view.click("Projects");
   await view.find(() => clock.scheduled(1000), "fast poll registered");
   const polled = indexReads(calls);
   for (let i = 1; i <= 2; i++) {
@@ -183,7 +183,7 @@ async function installPet(backend) {
 
 test("the pet window re-reads exactly once per change event and stops its two-second poll once events flow", async (t) => {
   const clock = uiClock({ intervals: true });
-  const app = await openApp(t, { language: "ko" });
+  const app = await openApp(t, { language: "en" });
   await installPet(app.backend);
   const calls = [];
   const pet = mountDesktop(
@@ -195,11 +195,11 @@ test("the pet window re-reads exactly once per change event and stops its two-se
         return app.backend.invoke(command, args);
       },
     },
-    { events: true, path: "/?pet=1", configureWindow: clock.attach },
+    { events: true, path: "/?pet=1", configureWindow: clock.attach, language: "en" },
   );
   cleanup(t, () => pet.close());
   const reads = () => calls.filter((c) => c === "pet_status").length;
-  await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "티이", "pet");
+  await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "Tii", "pet");
   await pet.find(() => clock.scheduled(2000), "pet fast poll registered");
   const polled = reads();
   await clock.advance(2000);
@@ -262,7 +262,7 @@ test("when change events are active, idle conversation list and pet window do no
   const clock = uiClock({ intervals: true });
   const app = await openApp(t, {
     configureWindow: clock.attach,
-    language: "ko",
+    language: "en",
     visible: true,
     commands: {
       change_events_active: () => true,
@@ -273,7 +273,7 @@ test("when change events are active, idle conversation list and pet window do no
     },
   });
   const view = app.view;
-  await view.click("프로젝트");
+  await view.click("Projects");
   await settle();
   const quiet = indexReads(calls);
   await clock.advance(3200);
@@ -292,11 +292,11 @@ test("when change events are active, idle conversation list and pet window do no
         return app.backend.invoke(command, args);
       },
     },
-    { events: true, path: "/?pet=1", configureWindow: clock.attach },
+    { events: true, path: "/?pet=1", configureWindow: clock.attach, language: "en" },
   );
   cleanup(t, () => pet.close());
   const petReads = () => petCalls.filter((c) => c === "pet_status").length;
-  await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "티이", "pet");
+  await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "Tii", "pet");
   await settle();
   const petQuiet = petReads();
   await clock.advance(3200);

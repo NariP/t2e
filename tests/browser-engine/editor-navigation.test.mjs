@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { MAX_SELECTOR_CHARS } from "../../integrations/browser-engine/src/dom-selectors.mjs";
-import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
-import { browserTest } from "./fixture.mjs";
-
-const isValueError = (error) => error instanceof ValueError;
+import { browserTest, isValueError } from "./fixture.mjs";
 
 browserTest("deep selector can be inspected scoped and clicked", async (f) => {
   await f.page.setContent(

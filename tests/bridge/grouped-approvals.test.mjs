@@ -1,18 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { isolatedEnv } from "../support/isolated-env.mjs";
-import { spawnGroup } from "../support/processes.mjs";
-
-const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
-const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
-const tools = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
+import { launchFake, declared as tools } from "./fixtures/scripted-run.mjs";
 
 const toolCall = (action, input) => ({
   method: "item/tool/call",
@@ -34,71 +22,44 @@ const tabs = {
 };
 
 async function run(t, sequence, answer, config = {}) {
-  const root = mkdtempSync(join(tmpdir(), "t2e-grouped-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const codexPath = join(root, "codex");
-  writeFileSync(codexPath, `#!/bin/sh\nexec "${process.execPath}" "${fake}" codex "$@"\n`, {
-    mode: 0o755,
-  });
-  const child = spawnGroup(t, process.execPath, [bridge], {
-    cwd: root,
-    stdio: ["pipe", "pipe", "inherit"],
-    timeout: 20000,
-    env: isolatedEnv({
-      home: root,
-      extra: { T2E_PROFILE_ROOT: root, FAKE_DIR: root, FAKE_SEQUENCE: JSON.stringify(sequence) },
-    }),
-  });
-  const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
-  send({
-    type: "start",
-    provider: "codex",
-    sessionId: "grouped-test",
-    cwd: root,
-    prompt: "fixture",
-    context: "",
-    actions: tools.map((tool) => tool.name),
-    tools,
-    appTools: true,
-    permissionMode: "ask",
-    task: "Check the cart totals",
-    codexPath,
-    codexStorageRoot: join(root, "storage"),
-    devServerRoot: join(root, "servers"),
-    ...config,
-  });
   const events = [];
-  for await (const line of createInterface({ input: child.stdout })) {
-    const event = JSON.parse(line);
-    if (event.type === "approval") {
-      events.push(event);
-      send({ type: "answer", id: event.id, ...answer(event) });
-    }
-    if (
-      event.type === "activity" &&
-      /^(?:Allowed automatically|Ran as planned) · /.test(event.text ?? "")
-    )
-      events.push(event);
-    if (event.type === "app_tool") {
-      if (["navigate", "evaluate", "execute"].includes(event.args.action)) events.push(event);
-      send({
-        type: "tool_result",
-        id: event.id,
-        result: event.args.action === "tabs" ? tabs : { ok: true },
-      });
-    }
-    if (event.type === "done") {
-      assert.equal(event.status, "completed", event.error);
-      const results = readFileSync(join(root, "codex.jsonl"), "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
-        .filter((record) => "sequenceResult" in record)
-        .map((record) => record.result);
-      return { events, results };
-    }
-  }
-  assert.fail("bridge closed before the run finished");
+  const bridge = launchFake(t, {
+    env: { FAKE_SEQUENCE: JSON.stringify(sequence) },
+    config: {
+      sessionId: "grouped-test",
+      prompt: "fixture",
+      actions: tools.map((tool) => tool.name),
+      permissionMode: "ask",
+      task: "Check the cart totals",
+      ...config,
+    },
+    respond(event) {
+      if (event.type === "approval") {
+        events.push(event);
+        return { type: "answer", id: event.id, ...answer(event) };
+      }
+      if (
+        event.type === "activity" &&
+        /^(?:Allowed automatically|Ran as planned) · /.test(event.text ?? "")
+      )
+        events.push(event);
+      if (event.type === "app_tool") {
+        if (["navigate", "evaluate", "execute"].includes(event.args.action)) events.push(event);
+        return {
+          type: "tool_result",
+          id: event.id,
+          result: event.args.action === "tabs" ? tabs : { ok: true },
+        };
+      }
+    },
+  });
+  const done = await bridge.done();
+  assert.equal(done.status, "completed", done.error);
+  const results = bridge
+    .records()
+    .filter((record) => "sequenceResult" in record)
+    .map((record) => record.result);
+  return { events, results };
 }
 
 test("a run-wide allow on a browser step stops asking for the same kind on the same site only", async (t) => {

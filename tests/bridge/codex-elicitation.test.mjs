@@ -1,15 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { isolatedEnv } from "../support/isolated-env.mjs";
-import { spawnGroup } from "../support/processes.mjs";
-
-const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
-const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
+import { launchFake } from "./fixtures/scripted-run.mjs";
 
 const elicitation = (params) => ({
   method: "mcpServer/elicitation/request",
@@ -22,53 +13,30 @@ const confirm = elicitation({
 });
 
 async function run(t, sequence, answer) {
-  const root = mkdtempSync(join(tmpdir(), "t2e-elicitation-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const codexPath = join(root, "codex");
-  writeFileSync(codexPath, `#!/bin/sh\nexec "${process.execPath}" "${fake}" codex "$@"\n`, {
-    mode: 0o755,
-  });
-  const child = spawnGroup(t, process.execPath, [bridge], {
-    cwd: root,
-    stdio: ["pipe", "pipe", "inherit"],
-    timeout: 20000,
-    env: isolatedEnv({
-      home: root,
-      extra: { T2E_PROFILE_ROOT: root, FAKE_DIR: root, FAKE_SEQUENCE: JSON.stringify(sequence) },
-    }),
-  });
-  const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
-  send({
-    type: "start",
-    provider: "codex",
-    sessionId: "elicitation-test",
-    cwd: root,
-    prompt: "fixture",
-    context: "",
-    permissionMode: "ask",
-    codexPath,
-    codexStorageRoot: join(root, "storage"),
-    devServerRoot: join(root, "servers"),
-  });
   const cards = [];
-  for await (const line of createInterface({ input: child.stdout })) {
-    const event = JSON.parse(line);
-    if (event.type === "approval") {
+  const bridge = launchFake(t, {
+    env: { FAKE_SEQUENCE: JSON.stringify(sequence) },
+    config: {
+      sessionId: "elicitation-test",
+      prompt: "fixture",
+      actions: undefined,
+      tools: undefined,
+      appTools: undefined,
+      permissionMode: "ask",
+    },
+    respond(event) {
+      if (event.type !== "approval") return;
       cards.push(event);
-      send({ type: "answer", id: event.id, ...answer(event) });
-    }
-    if (event.type === "done") {
-      assert.equal(event.status, "completed", event.error);
-      const results = readFileSync(join(root, "codex.jsonl"), "utf8")
-        .trim()
-        .split("\n")
-        .map((row) => JSON.parse(row))
-        .filter((row) => "sequenceResult" in row)
-        .map((row) => row.result);
-      return { cards, results };
-    }
-  }
-  assert.fail("bridge closed before the run finished");
+      return { type: "answer", id: event.id, ...answer(event) };
+    },
+  });
+  const done = await bridge.done();
+  assert.equal(done.status, "completed", done.error);
+  const results = bridge
+    .records()
+    .filter((row) => "sequenceResult" in row)
+    .map((row) => row.result);
+  return { cards, results };
 }
 
 test("a connector confirmation from Codex becomes an approval card and follows the answer", async (t) => {

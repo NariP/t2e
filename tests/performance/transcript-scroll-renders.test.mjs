@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { waitFor } from "../support/ui.mjs";
-import { bundleScreen, countRenders, mountScreen } from "./render-harness.mjs";
+import {
+  bundleScreen,
+  renderCounters as counters,
+  mountScreen,
+  sessionFixture,
+} from "./render-harness.mjs";
 
 const counted = {
   "components/inquiry-progress.tsx": "InquiryProgress",
@@ -10,23 +15,7 @@ const counted = {
   "components/chat-blocks/markdown.tsx": "ChatMarkdown",
 };
 const at = new Date(Date.UTC(2026, 0, 1)).toISOString();
-const session = {
-  id: "s1",
-  projectId: "p1",
-  provider: "codex",
-  title: "Thread",
-  kind: "",
-  status: "idle",
-  archived: false,
-  reviewOnly: false,
-  model: null,
-  effort: null,
-  remoteId: null,
-  settingsHistory: [],
-  activities: [],
-  updatedAt: at,
-  messages: messages(30),
-};
+const session = sessionFixture({ updatedAt: at, messages: messages(30) });
 
 function messages(length) {
   return Array.from({ length }, (_, i) => ({
@@ -37,14 +26,7 @@ function messages(length) {
   }));
 }
 
-function renderCounters(extra = {}) {
-  return Object.fromEntries(
-    Object.entries({ ...counted, ...extra }).map(([file, name]) => [
-      file,
-      (real) => `export * from ${JSON.stringify(real)};\n${countRenders(name)(real)}`,
-    ]),
-  );
-}
+const renderCounters = (extra = {}) => counters({ ...counted, ...extra });
 
 test("scrolling an open conversation redraws none of the rows or the controls under it", async (t) => {
   const stubs = renderCounters();
@@ -182,7 +164,7 @@ test("typing beside 500 messages redraws the composer but not the transcript or 
     org: project.org,
     seed: { projectId: project.id, sessionId: current.id, provider: current.provider },
   });
-  const field = view.doc.querySelector('textarea[aria-label="프로젝트 작업 요청"]');
+  const field = view.doc.querySelector('textarea[aria-label="Project task request"]');
   assert.ok(field);
   const rows = () => [...view.doc.querySelectorAll(".virtual-message")];
   const initial = rows();
@@ -195,10 +177,10 @@ test("typing beside 500 messages redraws the composer but not the transcript or 
     await view.settle();
     view.reset();
     for (const value of [
-      "저",
-      "저장",
-      "저장 전",
-      "저장 전 ".repeat(30),
+      "s",
+      "sa",
+      "save first",
+      "save first ".repeat(30),
       "@Reviewer /simplify now",
       "$triage work",
       "/code-review work",

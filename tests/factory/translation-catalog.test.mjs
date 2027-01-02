@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 
@@ -67,6 +67,19 @@ test("catalog collects fixed translator calls once by area and checks freshness"
   assert.match(stale.stderr, /--write/u);
   assert.equal(run(dir, "--write").status, 0);
   assert.equal(run(dir, "--check").status, 0);
+});
+
+test("an option the script does not know is refused before anything is read or written", (t) => {
+  const dir = mkdtempSync(resolve(".catalog-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const args of [["--wirte"], ["--write", "--fix"], ["--check", "--write"]]) {
+    const refused = run(dir, ...args);
+    assert.equal(refused.status, 2, args.join(" "));
+    assert.match(refused.stderr, /^Use --check \(the default\) or --write\./mu, args.join(" "));
+    assert.deepEqual(readdirSync(dir), [], args.join(" "));
+  }
+  assert.match(run(dir, "--wirte").stderr, /^Unknown option: --wirte$/mu);
+  assert.match(run(dir, "--write", "--fix").stderr, /^Unknown option: --fix$/mu);
 });
 
 test("the checked-in catalog matches product sources", () => {

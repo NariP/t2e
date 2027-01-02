@@ -2,20 +2,19 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Script } from "node:vm";
-import { JSDOM } from "jsdom";
+import { injectedPage } from "./injected-page.mjs";
 const lists = await readFile("integrations/webview/recognition.json", "utf8");
 test("contact form review returns field names only, binds the exact document and fills only confirmed fields", async (t) => {
   const script = await readFile(
     new URL("../../integrations/webview/contact-form.js", import.meta.url),
     "utf8",
   );
-  const dom = new JSDOM(
+  const dom = injectedPage(
     `<form><input autocomplete="name"><input autocomplete="organization"><input autocomplete="address-level2" value="already filled"><input type="hidden" autocomplete="country-name"></form><form><input autocomplete="name"><input type="password"></form><form action="https://other.test/post"><input autocomplete="organization"></form><form><input autocomplete="one-time-code"><input autocomplete="country-name"></form>`,
-    { url: "https://form.example.test/edit", runScripts: "outside-only" },
+    { url: "https://form.example.test/edit", rect: { width: 200, height: 20 } },
   );
   t.after(() => dom.window.close());
-  const { document, HTMLElement } = dom.window;
-  HTMLElement.prototype.getClientRects = () => [{ width: 200, height: 20 }];
+  const { document } = dom.window;
   const submit = [];
   document.addEventListener("submit", () => submit.push(1));
   function run(input) {
@@ -53,13 +52,12 @@ test("contact form review returns field names only, binds the exact document and
 test("contact review matches names and labels and fills through the native setter", async (t) => {
   const code = await readFile("integrations/webview/contact-form.js", "utf8");
   const url = "https://form.example.test/edit";
-  const dom = new JSDOM(
+  const dom = injectedPage(
     '<form><label>이메일<input type=email></label><input name="full_name"><input name=email autocomplete=off><input name=credit_card><input aria-label="Phone number"></form>',
-    { url, runScripts: "outside-only" },
+    { url },
   );
   t.after(() => dom.window.close());
-  const { document, HTMLElement } = dom.window;
-  HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 24 }];
+  const { document } = dom.window;
   const run = dom.window.eval(`(request) => (${code})(request, ${lists})`);
   const preview = run({ kind: "preview", url });
   assert.deepEqual(

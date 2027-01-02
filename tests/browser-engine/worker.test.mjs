@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { validateSteps } from "../../integrations/browser-engine/src/executor.mjs";
 import { INSPECT } from "../../integrations/browser-engine/src/inspection.mjs";
 import { worldOf } from "../../integrations/browser-engine/src/isolated-world.mjs";
-import { ValueError, monotonic } from "../../integrations/browser-engine/src/runtime.mjs";
+import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
 import { limits } from "../../integrations/browser-engine/src/worker.mjs";
 import { waitFor } from "../support/ui.mjs";
-import { HTML, browserTest } from "./fixture.mjs";
+import { HTML, browserTest, patchLimit, tracked } from "./fixture.mjs";
 
 const releaseWait = ({ page }) =>
   page.evaluate(() => {
@@ -23,29 +23,6 @@ const valueError =
   (pattern = /./) =>
   (error) =>
     error instanceof ValueError && pattern.test(error.message);
-const tracked = (promise) => {
-  const state = { done: false, promise };
-  promise.then(
-    () => {
-      state.done = true;
-    },
-    () => {
-      state.done = true;
-    },
-  );
-  promise.catch(() => {});
-  return state;
-};
-async function patchLimit(name, value, fn) {
-  const original = limits[name];
-  limits[name] = value;
-  try {
-    return await fn();
-  } finally {
-    limits[name] = original;
-  }
-}
-
 function holdLongTimers(t) {
   const start = globalThis.setTimeout;
   const clear = globalThis.clearTimeout;
@@ -313,26 +290,33 @@ browserTest("tabs bypass pending page operation and timeout releases session", a
   assert.equal(await f.page.evaluate("window.count"), 1);
 });
 
-browserTest("timeout after write does not replay and bounds cleanup", async (f) => {
+browserTest("timeout after write does not replay and bounds cleanup", async (f, t) => {
   const snap = await f.snapshot();
   const guard = f.service.snapshots.get(keyOf(f, "one"))[3];
   const dispose = guard.dispose;
-  guard.dispose = () => new Promise(() => {});
-  const start = monotonic();
+  const cleaning = Promise.withResolvers();
+  guard.dispose = () => {
+    cleaning.resolve();
+    return new Promise(() => {});
+  };
+  const advance = holdLongTimers(t);
   try {
     await patchLimit("ACTION_TIMEOUT", 4, async () => {
-      await assert.rejects(
+      const failed = tracked(
         f.execute(snap, [
           { op: "click", selector: "button" },
           { op: "wait", selector: "#never", timeoutMs: 20000 },
         ]),
-        valueError(/Chrome timed out/),
       );
+      await f.page.waitForFunction("window.count === 1");
+      advance(4000);
+      await Promise.race([failed.promise.catch(() => {}), cleaning.promise]);
+      advance(4000);
+      await assert.rejects(failed.promise, valueError(/Chrome timed out/));
     });
   } finally {
     guard.dispose = dispose;
   }
-  assert.ok(monotonic() - start < 8);
   assert.equal(await f.page.evaluate("window.count"), 1);
   await assert.rejects(
     f.execute(snap, [{ op: "click", selector: "button" }]),
@@ -646,7 +630,11 @@ browserTest("uncreatable context never opens a default profile tab", async (f) =
   }
 });
 
-browserTest("a read retries once after the transport drops; a write does not", async (f) => {
+browserTest("a read retries once after the transport drops; a write does not", async (f, t) => {
+  const start = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (fn, delay, ...args) =>
+    start(fn, delay === 300 ? 0 : delay, ...args),
+  );
   const realTargets = f.service.targets.bind(f.service);
   let failures = 1;
   let calls = 0;

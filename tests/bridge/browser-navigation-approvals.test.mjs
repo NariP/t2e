@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   isMutatingAppTool,
@@ -8,10 +7,7 @@ import {
   offer,
 } from "../../integrations/agent-bridge/app-tools.ts";
 import { classifyAppTool, resetGrants } from "../../integrations/agent-bridge/risk.ts";
-
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
+import { declared } from "./fixtures/scripted-run.mjs";
 
 test("F01-05 http(s) link open and browser navigation skip ask approval without disabling readOnly, reading a page needs none and outward steps always ask", () => {
   offer(

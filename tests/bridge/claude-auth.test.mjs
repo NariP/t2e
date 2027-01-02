@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { readClaudeAuth } from "../../integrations/agent-bridge/claude-auth-cache.ts";
+import { isolatedEnv } from "../support/isolated-env.mjs";
 
 async function cli(t, script) {
   const folder = await mkdtemp(join(tmpdir(), "t2e-claude-auth-"));
@@ -11,7 +12,7 @@ async function cli(t, script) {
   const path = join(folder, "claude");
   await writeFile(path, `#!/bin/sh\n${script}\n`);
   await chmod(path, 0o755);
-  return { path, env: { ...process.env, CLAUDE_CONFIG_DIR: folder } };
+  return { path, env: isolatedEnv({ home: folder, extra: { CLAUDE_CONFIG_DIR: folder } }) };
 }
 
 test("a signed-out Claude CLI that exits with an error is read as signed out, not shown as a failed command", async (t) => {

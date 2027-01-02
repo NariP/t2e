@@ -1,19 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
   dedicatedDescriptions,
   description,
@@ -25,75 +13,23 @@ import {
 } from "../../integrations/agent-bridge/app-tools.ts";
 import { providerBehavioralHint } from "../../integrations/agent-bridge/context.ts";
 import { OutputGuard } from "../../integrations/agent-bridge/output-guard.ts";
-import { isolatedEnv } from "../support/isolated-env.mjs";
-import { killGroup } from "../support/processes.mjs";
+import { declared, fakeSpace, launchFake } from "./fixtures/scripted-run.mjs";
 
-const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
-const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const names = declared.map((tool) => tool.name);
 
 async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {}, respond } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "t2e-turn-one-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const dirs = Object.fromEntries(["home", "work", "log"].map((name) => [name, join(root, name)]));
-  for (const dir of Object.values(dirs)) mkdirSync(dir);
-  const runner = join(root, kind);
-  writeFileSync(runner, `#!/bin/sh\nexec "${process.execPath}" "${fake}" ${kind} "$@"\n`);
-  chmodSync(runner, 0o755);
-  mkdirSync(join(dirs.home, ".codex"));
-  setup(dirs);
-  const child = spawn(process.execPath, [bridge], {
-    cwd: dirs.work,
-    detached: true,
-    stdio: ["pipe", "pipe", "inherit"],
-    env: isolatedEnv({
-      home: dirs.home,
-      extra: { FAKE_DIR: dirs.log, FAKE_MODE: "complete", ...env },
-    }),
+  const space = fakeSpace(t);
+  setup(space);
+  const bridge = launchFake(t, {
+    kind,
+    space,
+    respond,
+    env: { FAKE_MODE: "complete", ...env },
+    config: { sessionId: "turn-one", ...config },
   });
-  t.after(() => killGroup(child));
-  const done = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error("the bridge did not finish")), 20000);
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      const event = JSON.parse(line);
-      const reply = respond?.(event);
-      if (reply) child.stdin.write(`${JSON.stringify(reply)}\n`);
-      if (event.type !== "done") return;
-      clearTimeout(timer);
-      resolve(event);
-    });
-  });
-  child.stdin.write(
-    `${JSON.stringify({
-      type: "start",
-      provider: kind,
-      sessionId: "turn-one",
-      cwd: dirs.work,
-      prompt: "hello",
-      context: "",
-      actions: [...names, "help", "wait", "task_result", "ui_catalog", "approval_plan"],
-      tools: declared,
-      appTools: true,
-      permissionMode: "bypass",
-      devServerRoot: join(root, "dev-servers"),
-      claudePath: runner,
-      codexPath: runner,
-      codexStorageRoot: join(root, "codex-storage"),
-      ...config,
-    })}\n`,
-  );
-  const finished = await done;
+  const finished = await bridge.done();
   assert.equal(finished.status, "completed", finished.error);
-  const file = join(dirs.log, `${kind}.jsonl`);
-  const records = existsSync(file)
-    ? readFileSync(file, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
-    : [];
+  const records = bridge.records();
   if (kind === "codex") return records.find((entry) => entry.toolResult).toolResult;
   const argv = records.find((entry) => entry.argv && entry.argv[0] !== "auth").argv;
   return {

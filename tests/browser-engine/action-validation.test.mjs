@@ -283,7 +283,7 @@ browserTest(
   <div style="height:30px" id="other"></div><button id="go" onclick="window.published=Array.from(document.querySelectorAll('input:checked'),e=>e.parentElement.innerText)">Publish</button>
   </form><script>
   addEventListener('storage',e=>document.querySelector('#other').textContent=e.newValue);
-  addEventListener('pointerdown',()=>document.querySelector('#other').textContent='Saved '+Date.now());
+  addEventListener('pointerdown',()=>document.querySelector('#other').textContent='Saved '+(window.saves=(window.saves||0)+1));
   </script>`;
     await f.context.route("http://fixture.test/second", (r) =>
       r.fulfill({ body: html, contentType: "text/html" }),

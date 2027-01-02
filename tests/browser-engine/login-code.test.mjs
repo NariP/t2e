@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { build } from "esbuild";
+import { worldOf } from "../../integrations/browser-engine/src/isolated-world.mjs";
 import { browserTest } from "./fixture.mjs";
 
 const url = "https://fixture.test/sign-in";
@@ -74,7 +75,7 @@ browserTest(
     const input = ui.getByLabel("로그인 인증번호");
     await input.fill(secret);
     await input.press("Enter");
-    await ui.getByText("filled").waitFor({ timeout: 5000 });
+    await ui.getByText("filled").waitFor();
     assert.equal(await input.count(), 0);
     assert.equal(result.status, "filled");
     assert.equal(await f.page.locator("main").innerText(), "Signed in");
@@ -139,6 +140,25 @@ browserTest("login code remains masked on subsequent observation and capture", a
   );
 });
 
+async function holdLongPageTimers(f) {
+  const browser = await f.service.connection(f.endpoint);
+  const world = worldOf(await f.service.pageFor(browser, f.target));
+  await world.evaluate(() => {
+    const start = globalThis.setTimeout;
+    const held = [];
+    globalThis.setTimeout = (fn, delay, ...args) => {
+      if (delay < 1000) return start(fn, delay, ...args);
+      return held.push(() => fn(...args));
+    };
+    globalThis.fireHeldTimers = () => {
+      const due = held.splice(0);
+      for (const fire of due) fire();
+      return due.length;
+    };
+  });
+  return () => world.evaluate(() => globalThis.fireHeldTimers());
+}
+
 const signIn = (body) => `<form onsubmit="event.preventDefault();window.sent=(window.sent||0)+1">
 <label>Login code ${field}</label>${body}</form>`;
 browserTest("the code is confirmed once on a page that waits for its button", async (f) => {
@@ -146,20 +166,26 @@ browserTest("the code is confirmed once on a page that waits for its button", as
     f,
     `${signIn(
       '<button id="go" disabled>Verify</button><button type="button" onclick="window.resent=1">Resend code</button>',
-    )}<script>document.querySelector("input").addEventListener("input",()=>setTimeout(()=>{document.querySelector("#go").disabled=false},400))</script>`,
+    )}`,
   );
+  await holdLongPageTimers(f);
   await run("code_prepare");
   assert.equal((await run("code_fill", { code: secret })).status, "filled");
-  await f.page.waitForFunction(() => window.sent === 1, null, { timeout: 5000 });
+  assert.equal(await f.page.evaluate(() => window.sent), undefined);
+  await f.page.evaluate(() => {
+    document.querySelector("#go").disabled = false;
+  });
+  await f.page.waitForFunction(() => window.sent === 1);
   assert.equal(await f.page.evaluate(() => window.resent), undefined);
 });
 browserTest("a refused code is wiped so the page can be read and asked again", async (f) => {
   const run = await start(f, signIn("<p id=state>Waiting</p><button>Verify</button>"));
+  const fireLongTimers = await holdLongPageTimers(f);
   await run("code_prepare");
   await run("code_fill", { code: secret });
-  await f.page.waitForFunction(() => document.querySelector("input").value === "", null, {
-    timeout: 15000,
-  });
+  await f.page.waitForFunction(() => window.sent === 1);
+  assert.equal(await fireLongTimers(), 1);
+  assert.equal(await f.page.evaluate(() => document.querySelector("input").value), "");
   assert.equal(await f.page.evaluate(() => window.sent), 1);
   assert.match(JSON.stringify(await f.snapshot()), /Verify/);
   assert.equal((await run("code_prepare")).status, "ready");
@@ -355,7 +381,7 @@ for (const label of ["Next", "제출"])
     const run = await start(f, signIn(`<button>${label}</button>`));
     await run("code_prepare");
     await run("code_fill", { code: secret });
-    await f.page.waitForFunction(() => window.sent === 1, null, { timeout: 5000 });
+    await f.page.waitForFunction(() => window.sent === 1);
   });
 browserTest("a code stays for the agent when the button is not recognised", async (f) => {
   const run = await start(f, signIn("<button>Enter workspace</button>"));

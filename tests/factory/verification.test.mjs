@@ -7,7 +7,18 @@ import {
   nodeObservation,
   rustObservations,
 } from "../../scripts/verification.mjs";
-import { git, isolatedGitEnv } from "../support/git.mjs";
+import { git, gitEnv, isolatedGitEnv } from "../support/git.mjs";
+
+function runGitIsolatedInThisProcess(t) {
+  const before = Object.keys(gitEnv).map((name) => [name, process.env[name]]);
+  Object.assign(process.env, gitEnv);
+  t.after(() => {
+    for (const [name, value] of before) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
+    }
+  });
+}
 
 test("source verification distinguishes failed, skipped and missing mapped tests, including similarly named tests in another file", () => {
   const plan = [
@@ -306,6 +317,7 @@ test("mergeRuns combines shard suites from the same source snapshot and rejects 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { sourceStamp } = await import("../../scripts/source-snapshot.mjs");
+  runGitIsolatedInThisProcess(t);
   const root = await mkdtemp(join(tmpdir(), "verification-merge-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   git(root, "init", "--quiet");

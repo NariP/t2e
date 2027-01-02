@@ -12,7 +12,7 @@
   "tools": [
     {
       "action": "routines",
-      "args": {}
+      "args": { "org": "personal" }
     }
   ],
   "existingRoutine": "Morning review"

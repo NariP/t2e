@@ -27,7 +27,7 @@ test("each quick-search keystroke reads every saved request once and re-reads no
     onTask() {},
   };
   await view.render("SearchDialog", props);
-  const input = view.doc.querySelector('input[aria-label="검색어"]');
+  const input = view.doc.querySelector('input[aria-label="Search"]');
   assert.ok(input);
   const waitDebounce = async () => {
     await clock.advance(150);
