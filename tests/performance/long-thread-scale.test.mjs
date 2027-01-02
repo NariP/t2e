@@ -22,6 +22,7 @@ test("3,500 mixed messages keep a bounded window and isolate scrolling and edits
     "components/virtual-messages.tsx": "VirtualMessages",
   };
   const stubs = renderCounters(counters);
+  stubs["lib/message-height.ts"] = () => "export const estimateRowHeight = () => 180;";
   stubs["components/chat-blocks/markdown.tsx"] = (real) => `
     import {ChatMarkdown as Real} from ${JSON.stringify(real)};
     export * from ${JSON.stringify(real)};

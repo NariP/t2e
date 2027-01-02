@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { type RecordSource, captureSourceTarget } from "./capture-records";
+import { followsBottom } from "./follow-bottom";
 import { historyLimit } from "./navigation-history";
 import { signals } from "./signals";
 export const ReadingPositions = createContext<Map<string, number> | null>(null);
@@ -28,6 +29,7 @@ export function useTranscriptFollow(
   const setAway = useCallback((value: boolean) => setMark({ identity, away: value }), [identity]);
   const positions = useContext(ReadingPositions);
   const pending = useRef<number | undefined>(undefined);
+  const seen = useRef({ top: 0, height: 0 });
   const resume = useCallback(() => {
     const el = scrollRef.current;
     const top = pending.current;
@@ -96,7 +98,12 @@ export function useTranscriptFollow(
     const isWaitingForContent =
       pending.current !== undefined && pending.current > bottom && el.scrollTop >= bottom - 1;
     if (isWaitingForContent) return;
-    stickRef.current = bottom - el.scrollTop < 80;
+    stickRef.current = followsBottom(stickRef.current, seen.current, {
+      top: el.scrollTop,
+      height: el.scrollHeight,
+      bottom,
+    });
+    seen.current = { top: el.scrollTop, height: el.scrollHeight };
     if (positions && identity) {
       pending.current = undefined;
       positions.delete(identity);

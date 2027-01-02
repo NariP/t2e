@@ -2,9 +2,9 @@ import { type Text, useText } from "@/features/organizations/language";
 import { attemptSync } from "@/lib/attempt";
 import { captureSourceTarget, clearCaptureSource, useCaptureRecords } from "@/lib/capture-records";
 import { ignoreOptional } from "@/lib/error-text";
-import { useInbox } from "@/lib/inbox-store";
-import type { Notice } from "@/lib/inbox-store";
+import { type Notice, useInbox } from "@/lib/inbox-store";
 import { isLiveId } from "@/lib/live-reply";
+import { estimateRowHeight } from "@/lib/message-height";
 import { modelLabel } from "@/lib/model-tiers";
 import {
   type NoticeAnchors,
@@ -384,7 +384,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 180,
+    estimateSize: (index) => estimateRowHeight(rows[index], scrollRef.current),
     getItemKey,
     overscan: 3,
     scrollMargin: margin,
