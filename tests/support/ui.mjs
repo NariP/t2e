@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { within } from "@testing-library/dom";
+import { configure, within } from "@testing-library/dom";
 import { userEvent } from "@testing-library/user-event";
 import { JSDOM } from "jsdom";
 import { buildUi, mountDesktop } from "../desktop/dom-fixture.mjs";
+import { waitScale } from "../desktop/wait-scale.mjs";
 
 export { buildUi, mountDesktop, transformUi, waitFor } from "../desktop/dom-fixture.mjs";
+
+configure({ asyncUtilTimeout: 30000 * waitScale });
 
 const src = fileURLToPath(new URL("../../desktop-ui/src", import.meta.url));
 const LOADERS = {

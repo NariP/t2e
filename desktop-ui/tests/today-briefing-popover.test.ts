@@ -78,7 +78,7 @@ test("Today drawers show no zero badges and close on an action, Escape or outsid
   doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await closed();
   await open();
-  await new Promise((resolve) => win.requestAnimationFrame(resolve));
+  await new Promise((resolve) => win.setTimeout(resolve, 0));
   doc.body.dispatchEvent(
     new win.PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
   );

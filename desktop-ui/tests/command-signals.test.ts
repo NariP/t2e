@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { renderComponent } from "../../tests/support/ui.mjs";
 import { afterCommand, commandSignals, commandTopics } from "../src/lib/command-signals.ts";
-
-const src = new URL("../src/", import.meta.url).pathname;
 
 const samples: Record<string, Record<string, unknown>> = {
   today_control: { action: { kind: "selectSuggestion", thread: "day", selector: "#1" } },
@@ -169,14 +165,138 @@ test("the command wrappers screens call publish their command's topics once the 
   assert.deepEqual([...w.heard], []);
 });
 
-test("the inbox and secret import screens wrap their mutating commands in the publishing helper", async () => {
-  for (const [file, command] of [
-    ["features/organizations/EnvImport.tsx", "command"],
-    ["features/inbox/InboxPanel.tsx", '"inbox_action"'],
-    ["features/inbox/InboxPanel.tsx", '"inbox_sync"'],
-    ["features/inbox/InboxPanel.tsx", '"inbox_reply"'],
+type Args = Record<string, unknown>;
+type Heard = { topic: string; detail: unknown };
+
+async function screen(
+  t: TestContext,
+  setup: string,
+  component: string,
+  answer: (command: string, args: Args) => unknown,
+) {
+  const ran: string[] = [];
+  const state = { refuse: "" };
+  const view = await renderComponent(t, {
+    language: "en",
+    setup: `
+      import { signals } from "./lib/signals";
+      ${setup}
+      window.heard = [];
+      for (const topic of ["noticeChange", "vaultChange"])
+        signals[topic].on((detail) => window.heard.push({ topic, detail }));
+    `,
+    component,
+    invoke: async (command: string, args: Args) => {
+      if (command === "plugin:event|listen") return 1;
+      if (command === "read_profile_section")
+        return args.section === "organizations" ? directory : null;
+      if (command === state.refuse) throw new Error("The host refused.");
+      ran.push(command);
+      return answer(command, args);
+    },
+  });
+  const w = view.doc.defaultView;
+  const act = async (role: string, name: string, work: (found: HTMLElement) => Promise<void>) => {
+    const found = await view.screen.findByRole(role, { name });
+    await w.flush(() => work(found));
+  };
+  const press = (name: string, role = "button") =>
+    act(role, name, (found) => view.user.click(found));
+  const type = (name: string, text: string) =>
+    act("textbox", name, (found) => view.user.type(found, text));
+  const heard = (): Heard[] => JSON.parse(JSON.stringify(w.heard));
+  const pressRefusedThenAccepted = async (name: string, command: string) => {
+    assert.deepEqual(heard(), [], `${name}: nothing was announced before`);
+    state.refuse = command;
+    await press(name);
+    await view.screen.findByText(/The host refused\.|Couldn't import\./u);
+    assert.deepEqual(heard(), [], `${command}: a refusal announces nothing`);
+    state.refuse = "";
+    ran.length = 0;
+    await press(name);
+    await view.find(() => ran.includes(command), command);
+  };
+  const announced = async (command: string, expected: Heard[]) => {
+    await view.find(() => heard().length >= expected.length, `${command} announcement`);
+    assert.deepEqual(heard(), expected, command);
+    w.heard.length = 0;
+  };
+  return { press, type, pressRefusedThenAccepted, announced };
+}
+
+const directory = {
+  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
+  accounts: [],
+  defaults: [],
+  current: "personal",
+};
+
+const inbox: Record<string, unknown> = {
+  sources: [{ id: "mail", name: "Mail", service: "generic", place: "" }],
+  rules: [],
+  list: [
+    {
+      id: 7,
+      title: "Quote",
+      body: "Can you send it?",
+      sender: "Alex",
+      place: "",
+      bucket: "reply",
+      score: 1,
+      unread: true,
+      canReply: true,
+      todo: null,
+      sourceName: "Mail",
+      replyState: null,
+    },
+  ],
+  draftReply: { ticket: "ticket-1", source: "Mail", target: "Alex", body: "Tomorrow." },
+};
+
+test("saving a rule, syncing a source and sending a reply in the inbox each announce new notices", async (t) => {
+  const notices = [{ topic: "noticeChange", detail: "personal" }];
+  const { press, type, pressRefusedThenAccepted, announced } = await screen(
+    t,
+    'import InboxPanel from "./features/inbox/InboxPanel";',
+    "<InboxPanel />",
+    (command, args) =>
+      command === "inbox_action" ? inbox[String((args.request as Args).kind)] : null,
+  );
+  await pressRefusedThenAccepted("Sync · Mail", "inbox_sync");
+  await announced("inbox_sync", notices);
+
+  await press("Notification rules");
+  await type("Match text", "invoice");
+  await pressRefusedThenAccepted("Save rule", "inbox_action");
+  await announced("inbox_action", notices);
+
+  await press("Reply");
+  await type("Reply text", "Tomorrow.");
+  await press("Review reply");
+  await pressRefusedThenAccepted("Confirm and send", "inbox_reply");
+  await announced("inbox_reply", notices);
+});
+
+test("importing keys or moving accounts from another profile announces the changed vault", async (t) => {
+  const entries = [{ id: "key-1", name: "EXAMPLE_KEY" }];
+  for (const [only, choose, accept, command] of [
+    ["api-key", "Import .env…", "Import selected keys", "import_env_credentials"],
+    [
+      "transfer",
+      "Transfer from a T2E profile…",
+      "Import selected accounts",
+      "apply_vault_transfer",
+    ],
   ] as const) {
-    const code = await readFile(join(src, file), "utf8");
-    assert.match(code, new RegExp(`publishOnSuccess\\(\\s*${command}`), file);
+    const { press, pressRefusedThenAccepted, announced } = await screen(
+      t,
+      'import { EnvImport } from "./features/organizations/EnvImport";',
+      `<EnvImport organization="personal" only="${only}" />`,
+      (asked) => (asked.startsWith("choose_") ? { ticket: "ticket-1", entries } : null),
+    );
+    await press(choose);
+    await press("EXAMPLE_KEY", "checkbox");
+    await pressRefusedThenAccepted(accept, command);
+    await announced(command, [{ topic: "vaultChange", detail: null }]);
   }
 });

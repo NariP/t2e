@@ -40,7 +40,7 @@ const log = (t: Parameters<typeof renderComponent>[0], rows: unknown[]) =>
 
 test("the work log tab lists title, date and source newest first and reads only", async (t) => {
   const view = await log(t, entries);
-  await waitFor(() => view.screen.getByText("v2.9 배포 확인"));
+  await view.screen.findByText("v2.9 배포 확인");
   const items = [...view.doc.querySelectorAll('[aria-label="작업 일지"] li')].map(
     (li) => li.textContent,
   );
@@ -53,7 +53,7 @@ test("the work log tab lists title, date and source newest first and reads only"
 
 test("searching the work log asks again with the query and shows the matches", async (t) => {
   const view = await log(t, entries);
-  await waitFor(() => view.screen.getByText("v2.9 배포 확인"));
+  await view.screen.findByText("v2.9 배포 확인");
   await view.user.type(view.screen.getByRole("searchbox", { name: "작업 일지 검색" }), "예전");
   await waitFor(() => view.doc.querySelectorAll('[aria-label="작업 일지"] li').length === 1);
   const queries = (view.doc.defaultView as unknown as { queries: [string, string][] }).queries;
@@ -63,6 +63,6 @@ test("searching the work log asks again with the query and shows the matches", a
 
 test("an empty log says so instead of showing a list", async (t) => {
   const view = await log(t, []);
-  await waitFor(() => view.screen.getByText("아직 작업 일지가 없어요."));
+  await view.screen.findByText("아직 작업 일지가 없어요.");
   assert.equal(view.doc.querySelectorAll('[aria-label="작업 일지"]').length, 0);
 });

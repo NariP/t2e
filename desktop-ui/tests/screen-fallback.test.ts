@@ -28,7 +28,6 @@ test("a screen that fails to draw says so, reports it once and lets its owner de
   const w = view.doc.defaultView;
   const retry = await waitFor(() => view.doc.querySelector("button"), "retry button", {
     doc: view.doc,
-    timeout: 5000,
   });
   assert.match(view.doc.body.textContent, /Importing a module script failed/);
   assert.equal(w.caught, 1, "the owner hears about the failure");

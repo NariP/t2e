@@ -4,11 +4,12 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { uiClock } from "../../tests/support/ui-clock.mjs";
+import { freezeClock, uiClock } from "../../tests/support/ui-clock.mjs";
 import { bundleUi } from "../../tests/support/ui.mjs";
 import type { GuideState } from "../src/features/onboarding/model.ts";
 
 const src = resolve(import.meta.dirname, "../src");
+const NOW = Date.UTC(2026, 0, 1);
 const bundle = bundleUi(`
       import { createRoot } from "react-dom/client";
       import { ConnectionGuide, ConnectionGuideLabel } from "./components/connection-guide";
@@ -116,7 +117,7 @@ async function setup(
         throw new Error(`Unexpected command ${command}`);
       },
     },
-    { events: true },
+    { events: true, configureWindow: freezeClock(NOW) },
   );
   t.after(() => view.close());
   Object.defineProperty(view.doc.defaultView.navigator, "language", { value: "ko-KR" });

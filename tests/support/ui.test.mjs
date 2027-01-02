@@ -23,16 +23,17 @@ test("a component receives fixture commands and exposes rendered output", async 
   await assert.rejects(invoke("unsupported"), /unsupported/u);
 });
 
-test("the UI clock moves the window's dates with it and leaves timers without a delay to run", async () => {
+test("the UI clock moves the window's dates with it and leaves timers without a delay to run, however long the test itself takes", async () => {
   const { uiClock } = await import("./ui-clock.mjs");
   const real = [];
   const started = 1_700_000_000_000;
+  let outside = started;
   class Frozen extends Date {
     constructor(...args) {
-      super(...(args.length ? args : [started]));
+      super(...(args.length ? args : [outside]));
     }
     static now() {
-      return started;
+      return outside;
     }
   }
   const window = {
@@ -44,6 +45,7 @@ test("the UI clock moves the window's dates with it and leaves timers without a 
   const clock = uiClock({ dates: true });
   clock.attach(window);
   const { Date: Moved, setTimeout: schedule } = window;
+  outside += 5000;
   let fired = false;
   schedule(() => {
     fired = true;
