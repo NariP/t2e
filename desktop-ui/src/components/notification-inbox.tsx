@@ -10,7 +10,7 @@ import { noticeService } from "@/lib/notice-services";
 import { OrganizationName } from "@/lib/orgs";
 import { type ComponentProps, useState, useSyncExternalStore } from "react";
 import { Collector } from "../features/inbox/Collector";
-import { Sources } from "../features/inbox/InboxPanel";
+import { Sources } from "../features/inbox/Sources";
 import { useDirectory } from "../features/organizations/store";
 import { ConnectorAccount } from "./connector-account";
 import { NoticeGroups } from "./today-notices";

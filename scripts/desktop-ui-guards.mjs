@@ -59,7 +59,7 @@ const RAW_FIELDS = {
   button: "Use Button, MenuButton, Item or Pressable from components/ui.",
 };
 
-export const ERROR_BUDGET = { raw: 27, silent: 6 };
+export const ERROR_BUDGET = { raw: 25, silent: 6 };
 const ERROR_HOME = "lib/error-text.ts";
 const ERROR_NAME = /^(?:e|err|error|reason|cause|ex|exception|failure)$/u;
 const SETTLE = new Set(["attempt", "attemptSync"]);
@@ -775,7 +775,6 @@ export const LEGACY_TSX_LINE_BUDGET = {
   "components/today-workspace.tsx": 851,
   "components/vault-panel.tsx": 678,
   "components/virtual-messages.tsx": 533,
-  "features/inbox/InboxPanel.tsx": 726,
   "features/onboarding/Onboarding.tsx": 472,
   "features/storage/WorkspaceMedia.tsx": 403,
   "features/usage/Panel.tsx": 468,

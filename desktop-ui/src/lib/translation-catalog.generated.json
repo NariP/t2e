@@ -160,7 +160,6 @@
       "label"
     ],
     "Added the provider but could not save its default profile. Check the alias in profile management and add it again.": [],
-    "Added to tasks": [],
     "Added to the bot chat.": [],
     "Added to the message box. Check it and send it.": [],
     "Added to the message box. Check the contents and send it.": [],
@@ -761,7 +760,6 @@
     "Claim time (seconds)": [],
     "Claimed": [],
     "Clarity project ID (to distinguish accounts)": [],
-    "Classification": [],
     "Claude Code and Codex read the same project memory as they work.": [],
     "Claude Code and Codex support {service} MCP.": [
       "service"
@@ -869,7 +867,6 @@
     "Confirm and send": [],
     "Confirm delete": [],
     "Confirm done": [],
-    "Confirm removal": [],
     "Confirm task": [],
     "Connect": [],
     "Connect @{login}": [
@@ -1186,7 +1183,6 @@
     "Create bot": [],
     "Create language pack": [],
     "Create organization": [],
-    "Create task": [],
     "Create · Change presets": [],
     "Creating": [],
     "Creating it doesn't start or schedule any work. It starts when you give it a task.": [],
@@ -1590,7 +1586,6 @@
     "Folder · {path}": [
       "path"
     ],
-    "For information": [],
     "Forget {request}": [
       "request"
     ],
@@ -1678,7 +1673,6 @@
     "Header": [],
     "Hello!": [],
     "Hidden": [],
-    "Hidden by rule": [],
     "Hidden profile": [],
     "Hide": [],
     "Hide code": [],
@@ -1760,9 +1754,7 @@
     "In use, so left out": [],
     "Inactive": [],
     "Inbox": [],
-    "Inbox organization": [],
     "Include direct messages and mentions": [],
-    "Include hidden": [],
     "Includes HTML, CSS, images and local scripts. Outside APIs and sign-ins don't run in this preview.": [],
     "Incomplete": [],
     "Inferred": [],
@@ -1965,7 +1957,6 @@
     "Manage session": [],
     "Manage sign-ins": [],
     "Manage skills": [],
-    "Manage sources": [],
     "Manage stored items": [],
     "Manage {name}": [
       "name"
@@ -1981,14 +1972,10 @@
     "Mark chosen mentions read": [],
     "Mark done": [],
     "Mark my step complete": [],
-    "Mark read": [],
-    "Mark unread": [],
     "Mark {title} done": [
       "title"
     ],
     "Marked done": [],
-    "Match field": [],
-    "Match text": [],
     "Max {value}": [
       "value"
     ],
@@ -2015,7 +2002,6 @@
     ],
     "Mentioned you": [],
     "Mentions": [],
-    "Mentions, mail and comments by platform.": [],
     "Mentions, mail and comments, gathered by platform.": [],
     "Menu": [],
     "Menu · Drag to move": [],
@@ -2196,7 +2182,6 @@
     "No matching chats.": [],
     "No matching command or skill.": [],
     "No matching command or skill. Check the list with /help.": [],
-    "No matching notifications.": [],
     "No matching place. Try the English name too.": [],
     "No matching records.": [],
     "No matching result has been shared.": [],
@@ -2301,7 +2286,6 @@
     "Notification": [],
     "Notification and task schedules in one place. They run only while the Mac and T2E are on. They're separate from outside calendar events.": [],
     "Notification reply": [],
-    "Notification rules": [],
     "Notification scheduled": [],
     "Notification service": [],
     "Notification view": [],
@@ -2763,12 +2747,9 @@
     "Remove project {name}": [
       "name"
     ],
-    "Remove rule": [],
     "Remove setting": [],
-    "Remove source": [],
     "Remove the preview copy and its link? The original file stays.": [],
     "Remove this collection setting and the notifications saved in T2E? The original service isn't changed.": [],
-    "Remove this source and its inbox records?": [],
     "Remove {app} from the chosen windows": [
       "app"
     ],
@@ -2823,7 +2804,6 @@
     "Reply ended · not confirmed done": [],
     "Reply in your thread": [],
     "Reply sent.": [],
-    "Reply status": [],
     "Reply text": [],
     "Reply to this message": [],
     "Reply to {author}’s message": [
@@ -3005,7 +2985,6 @@
     "Save name": [],
     "Save or cancel your changes before choosing another preset.": [],
     "Save routine": [],
-    "Save rule": [],
     "Save screen": [],
     "Save script": [],
     "Save skill": [],
@@ -3272,9 +3251,6 @@
     "Some hidden elements aren't connected.": [],
     "Some items couldn't be saved. The original stays in the chat.": [],
     "Some models": [],
-    "Some {service} searches were unavailable. Check the account’s search access and sync again.": [
-      "service"
-    ],
     "Something needs your attention.": [],
     "Source": [],
     "Source commit": [],
@@ -3376,7 +3352,6 @@
     "Switches {count} bots to the same preset at once.": [
       "count"
     ],
-    "Sync": [],
     "System status": [],
     "T2E": [],
     "T2E Mac app": [],
@@ -3730,7 +3705,6 @@
     "Unpin": [],
     "Unread": [],
     "Unread mentions": [],
-    "Unread only": [],
     "Unsupported browser request": [],
     "Untitled session": [],
     "Up": [],

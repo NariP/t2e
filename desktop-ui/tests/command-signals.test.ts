@@ -231,52 +231,6 @@ const directory = {
   current: "personal",
 };
 
-const inbox: Record<string, unknown> = {
-  sources: [{ id: "mail", name: "Mail", service: "generic", place: "" }],
-  rules: [],
-  list: [
-    {
-      id: 7,
-      title: "Quote",
-      body: "Can you send it?",
-      sender: "Alex",
-      place: "",
-      bucket: "reply",
-      score: 1,
-      unread: true,
-      canReply: true,
-      todo: null,
-      sourceName: "Mail",
-      replyState: null,
-    },
-  ],
-  draftReply: { ticket: "ticket-1", source: "Mail", target: "Alex", body: "Tomorrow." },
-};
-
-test("saving a rule, syncing a source and sending a reply in the inbox each announce new notices", async (t) => {
-  const notices = [{ topic: "noticeChange", detail: "personal" }];
-  const { press, type, pressRefusedThenAccepted, announced } = await screen(
-    t,
-    'import InboxPanel from "./features/inbox/InboxPanel";',
-    "<InboxPanel />",
-    (command, args) =>
-      command === "inbox_action" ? inbox[String((args.request as Args).kind)] : null,
-  );
-  await pressRefusedThenAccepted("Sync · Mail", "inbox_sync");
-  await announced("inbox_sync", notices);
-
-  await press("Notification rules");
-  await type("Match text", "invoice");
-  await pressRefusedThenAccepted("Save rule", "inbox_action");
-  await announced("inbox_action", notices);
-
-  await press("Reply");
-  await type("Reply text", "Tomorrow.");
-  await press("Review reply");
-  await pressRefusedThenAccepted("Confirm and send", "inbox_reply");
-  await announced("inbox_reply", notices);
-});
-
 test("importing keys or moving accounts from another profile announces the changed vault", async (t) => {
   const entries = [{ id: "key-1", name: "EXAMPLE_KEY" }];
   for (const [only, choose, accept, command] of [

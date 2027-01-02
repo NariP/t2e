@@ -35,6 +35,9 @@ const ALIASES = { "@/": "desktop-ui/src/" };
 const SCRIPT = /\.[cm]?[jt]sx?$/u;
 const EXPORTED =
   /^export\s+(?:async\s+)?(?:function\*?|const|let|class|enum)\s+([A-Za-z_$][\w$]*)/gmu;
+const DEFAULT = /^export\s+default\s+(?:async\s+)?(?:function\*?|class)\s+([A-Za-z_$][\w$]*)/mu;
+const TAKES_DEFAULT =
+  /(?:import\s+(?!type\b)[A-Za-z_$][\w$]*\s*(?:,\s*\{[^}]*\}\s*)?from\s*|(?:import|export)\s*\{[^}]*\bdefault\b[^}]*\}\s*from\s*|import\s*\(\s*)["'`]([^"'`$]+)["'`]/gu;
 const EXPORT_CHECKED = /^(?:desktop-ui\/src|integrations\/[^/]+|addons)\//u;
 const NOT_SOURCE = /(?:^|\/)(?:vendor|node_modules|dist)\/|\.generated\.|\.d\.m?ts$/u;
 const KEPT = "quality/test-only.json";
@@ -180,7 +183,10 @@ export function reachedOnlyByTests({ texts, paths }) {
     });
 }
 
+const moduleName = (path) => posix.basename(path).replace(SCRIPT, "");
+
 export function exportedOnlyForTests({ texts }) {
+  const defaults = new Map();
   const product = [];
   const tests = [];
   const defined = new Map();
@@ -193,6 +199,8 @@ export function exportedOnlyForTests({ texts }) {
     }
     product.push(text);
     if (!isScript || !EXPORT_CHECKED.test(path)) continue;
+    const main = DEFAULT.exec(text)?.[1];
+    if (main) defaults.set(path, main);
     for (const [, name] of text.matchAll(EXPORTED))
       defined.set(name, [...(defined.get(name) ?? []), path]);
   }
@@ -209,6 +217,17 @@ export function exportedOnlyForTests({ texts }) {
       found.push({ key, message });
     }
   }
+  const taken = new Set(
+    product.flatMap((text) =>
+      [...text.matchAll(TAKES_DEFAULT)].map(([, from]) => moduleName(from)),
+    ),
+  );
+  for (const [file, name] of defaults)
+    if (!taken.has(moduleName(file)))
+      found.push({
+        key: `${file}::${name}`,
+        message: `${file}::${name} is exported only for tests`,
+      });
   return found.sort((a, b) => a.key.localeCompare(b.key));
 }
 

@@ -194,3 +194,24 @@ test("an export is reported when only tests use it or nothing does", () => {
     ],
   );
 });
+
+test("a default export is reported when product code only takes other names from its file", () => {
+  const screen = "export default function Panel() {}\nexport function Part() {}\n";
+  const found = (user) =>
+    exportedOnlyForTests({
+      texts: new Map([
+        ["desktop-ui/src/inbox/Panel.tsx", screen],
+        ["desktop-ui/src/app.tsx", user],
+        ["desktop-ui/tests/panel.test.ts", 'import Panel from "../src/inbox/Panel";'],
+      ]),
+    }).map(({ message }) => message);
+  assert.deepEqual(found('import { Part } from "./inbox/Panel";\nPart();'), [
+    "desktop-ui/src/inbox/Panel.tsx::Panel is exported only for tests",
+  ]);
+  for (const user of [
+    'import Shown, { Part } from "./inbox/Panel";\nPart();',
+    'import { default as Shown, Part } from "./inbox/Panel.tsx";\nPart();',
+    'const Shown = lazy(() => import("./inbox/Panel"));\nPart();',
+  ])
+    assert.deepEqual(found(user), [], user);
+});
