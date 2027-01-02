@@ -77,8 +77,10 @@ pub(crate) fn table_exists(db: &Connection, table: &str) -> Result<bool> {
 }
 
 #[cfg(test)]
+type BusyWait = fn(i32) -> bool;
+#[cfg(test)]
 thread_local! {
-    pub(crate) static BUSY_WAIT_IN_THIS_TEST: std::cell::Cell<Option<fn(i32) -> bool>> =
+    pub(crate) static BUSY_WAIT_IN_THIS_TEST: std::cell::Cell<Option<BusyWait>> =
         const { std::cell::Cell::new(None) };
 }
 
