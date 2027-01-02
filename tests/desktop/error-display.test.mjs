@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import { bindConnector } from "../../desktop-ui/src/features/organizations/connector-policy.ts";
 import { emptyDirectory, saveAccount } from "../../desktop-ui/src/features/organizations/policy.ts";
 import { uiClock } from "../support/ui-clock.mjs";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { openConversation, seedConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
@@ -127,14 +127,13 @@ test("a failed run is told in one closable toast, with no box fixed over the con
   await view.find(() => toasts(view.doc, "error").length === 0, "the closed toast leaves");
 });
 
-const fixture = build({
-  stdin: {
-    contents: `
+const fixture = bundleUi(
+  `
     import { createRoot } from "react-dom/client";
-    import { Toaster, appToast, notify } from "./desktop-ui/src/components/ui/toast";
-    import { ConnectorKeySettings } from "./desktop-ui/src/features/organizations/ConnectorKeySettings";
-    import { ScreenFallback } from "./desktop-ui/src/components/ui/error-line";
-    import { err } from "./desktop-ui/src/lib/error-text";
+    import { Toaster, appToast, notify } from "./components/ui/toast";
+    import { ConnectorKeySettings } from "./features/organizations/ConnectorKeySettings";
+    import { ScreenFallback } from "./components/ui/error-line";
+    import { err } from "./lib/error-text";
     function Fragile() {
       if (window.broken) throw new TypeError("Cannot read properties of undefined (reading 'rows')");
       return <p>Screen ready</p>;
@@ -153,18 +152,7 @@ const fixture = build({
     }
     createRoot(document.getElementById("root")).render(<Fixture/>);
   `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  logLevel: "error",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-}).then((result) => result.outputFiles[0].text);
+);
 
 function directory() {
   const ref = {

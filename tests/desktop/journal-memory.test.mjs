@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { freezeClock } from "../support/ui-clock.mjs";
 import { openConversation, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { helpers } from "./bot-helpers.mjs";
@@ -49,17 +50,6 @@ const column = (view, title) =>
 const pad = (n) => String(n).padStart(2, "0");
 const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const TODAY = new Date(2026, 2, 10, 12).getTime();
-function freezeClock(window) {
-  const Real = window.Date;
-  window.Date = class extends Real {
-    constructor(...args) {
-      super(...(args.length ? args : [TODAY]));
-    }
-    static now() {
-      return TODAY;
-    }
-  };
-}
 
 async function pickDate(view, h, date) {
   const calendar = await view.find(() => {
@@ -107,7 +97,7 @@ async function write(view, h, kind, { title, tag, project, content }) {
 const messages = (view) => [...view.doc.querySelectorAll("article")].map((a) => a.textContent);
 
 test("the agent searches only its own project memory, asks before remembering, and saves memory and completed todos the screens then show", async (t) => {
-  const app = await conversationApp(t, { organizations }, { configureWindow: freezeClock });
+  const app = await conversationApp(t, { organizations }, { configureWindow: freezeClock(TODAY) });
   const briefs = await helpers(app).project("Briefs");
   const accounts = await helpers(app).project("Accounts");
   const remember = (space, text) =>
@@ -224,7 +214,7 @@ test("the journal keeps todos and notes by date, tag and project, moves a todo t
   const app = await openApp(t, {
     language: "ko",
     sections: { organizations },
-    configureWindow: freezeClock,
+    configureWindow: freezeClock(TODAY),
   });
   await helpers(app).project("Briefs");
   await helpers(app).project("Mood", "studio");

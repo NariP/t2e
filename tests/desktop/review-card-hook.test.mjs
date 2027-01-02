@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
-const fixture = build({
-  stdin: {
-    contents: `
+const fixture = bundleUi(
+  `
     import { useState } from "react";
     import { createRoot } from "react-dom/client";
-    import { signals } from "./desktop-ui/src/lib/signals";
-    import { call } from "./desktop-ui/src/lib/workspace";
-    import { useReviewCard } from "./desktop-ui/src/components/chat-blocks/use-review-card";
+    import { signals } from "./lib/signals";
+    import { call } from "./lib/workspace";
+    import { useReviewCard } from "./components/chat-blocks/use-review-card";
     const readProbe = (id) => call("probe_review", { id });
     function Probe() {
       const { review, loadError, failure, busy, update, refresh, run, live } = useReviewCard(
@@ -50,18 +48,7 @@ const fixture = build({
     }
     createRoot(document.getElementById("root")).render(<Host />);
   `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  logLevel: "error",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-}).then((result) => result.outputFiles[0].text);
+);
 
 function backend({ failLoad = false } = {}) {
   const calls = [];

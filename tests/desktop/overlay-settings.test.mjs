@@ -1,33 +1,21 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
 import { registeredCommands } from "../../scripts/desktop-commands.mjs";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
 const nativeCommands = registeredCommands(
   readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8"),
 );
 
-const bundlePromise = build({
-  stdin: {
-    contents: `
+const bundlePromise = bundleUi(
+  `
       import { createRoot } from "react-dom/client";
-      import { OverlaySettings } from "./desktop-ui/src/components/overlay-settings";
+      import { OverlaySettings } from "./components/overlay-settings";
       createRoot(document.getElementById("root")).render(<OverlaySettings />);
     `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-}).then((result) => result.outputFiles[0].text);
+);
 
 test("the Tii Overlay settings tab lists and removes selected windows and remembered requests", async () => {
   const windows = [

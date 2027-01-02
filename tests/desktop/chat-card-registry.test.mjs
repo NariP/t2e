@@ -1,21 +1,19 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
-const fixture = build({
-  stdin: {
-    contents: `
+const fixture = bundleUi(
+  `
     import { flushSync } from "react-dom";
     import { createRoot } from "react-dom/client";
-    import { ChatMarkdown } from "./desktop-ui/src/components/chat-blocks/markdown";
-    import { CHAT_CARDS } from "./desktop-ui/src/components/chat-blocks/cards";
-    import { publishRemoteWorkspace } from "./desktop-ui/src/lib/bots";
+    import { ChatMarkdown } from "./components/chat-blocks/markdown";
+    import { CHAT_CARDS } from "./components/chat-blocks/cards";
+    import { publishRemoteWorkspace } from "./lib/bots";
     window.publishWorkspace = publishRemoteWorkspace;
-    import { signals } from "./desktop-ui/src/lib/signals";
+    import { signals } from "./lib/signals";
     window.signals = signals;
-    import { PanelOpener } from "./desktop-ui/src/components/workbench";
+    import { PanelOpener } from "./components/workbench";
     window.opened = [];
     const root = createRoot(document.getElementById("root"));
     window.cardLanguages = CHAT_CARDS.map((card) => card.language);
@@ -36,28 +34,7 @@ const fixture = build({
         ),
       );
   `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  logLevel: "error",
-  loader: {
-    ".css": "empty",
-    ".md": "text",
-    ".png": "dataurl",
-    ".svg": "dataurl",
-    ".webp": "dataurl",
-  },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.MODE": '"test"',
-    "import.meta.env.DEV": "false",
-  },
-}).then((result) => result.outputFiles[0].text);
+);
 
 const json = (value) => JSON.stringify(value);
 const id = (value) => json({ id: value });

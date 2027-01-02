@@ -77,10 +77,10 @@ export function ui(view) {
     type(box, text);
     await view.click("요청 보내기");
   }
-  async function choose(label, option) {
-    const select = () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]`);
+  async function choose(label, option, root = view.doc) {
+    const select = () => root.querySelector(`[role="combobox"][aria-label="${label}"]`);
     const trigger = await view.find(
-      () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
+      () => root.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
       `${label} select`,
     );
     key(trigger, "Enter");

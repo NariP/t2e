@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
-const src = resolve("desktop-ui/src");
-const code = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const code = bundleUi(
+  `
 import {createRoot} from "react-dom/client";
 import {botAlerts} from "./lib/bots";
 window.botAlerts=botAlerts;
@@ -27,32 +22,10 @@ import {openPhonePanel} from "./lib/phone-panels";
 window.drafts=()=>createRoot(document.getElementById("root")).render(<PanelOpener open={(id,org)=>openPhonePanel(id,{},notifyMacOnly,org)}><ChatAddonDraft id="addon" canExecute/><ChatConnectorDraft id="connector" canExecute/><Toaster/></PanelOpener>);
 window.openCard=(canExecute)=>createRoot(document.getElementById("root")).render(<ChatSuggestion id="proposal-1" canExecute={canExecute}/>);
 `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: {
-    ".css": "empty",
-    ".md": "text",
-    ".woff2": "empty",
-    ".svg": "dataurl",
-    ".png": "dataurl",
-    ".webp": "dataurl",
-  },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.DEV": "false",
-    "import.meta.env.MODE": '"test"',
-  },
-});
+);
 for (const action of ["accept", "dismiss", "read"]) {
   test(`phone suggestion card sends registered RPC commands for ${action}`, async (t) => {
-    const view = mountDesktop(
-      (await code).outputFiles[0].text,
-      {},
-      { path: "/remote", visible: true },
-    );
+    const view = mountDesktop(await code, {}, { path: "/remote", visible: true });
     t.after(() => view.close());
     const w = view.doc.defaultView;
     const ops = [];
@@ -105,11 +78,7 @@ for (const action of ["accept", "dismiss", "read"]) {
 }
 
 test("bot alert list matches subscription cursor, Slack reply and pause state", async (t) => {
-  const view = mountDesktop(
-    (await code).outputFiles[0].text,
-    {},
-    { path: "/remote", visible: true },
-  );
+  const view = mountDesktop(await code, {}, { path: "/remote", visible: true });
   t.after(() => view.close());
   const bot = {
     status: "active",
@@ -139,11 +108,7 @@ test("bot alert list matches subscription cursor, Slack reply and pause state", 
 });
 
 async function mountedPhone(t, reply) {
-  const view = mountDesktop(
-    (await code).outputFiles[0].text,
-    {},
-    { path: "/remote", visible: true },
-  );
+  const view = mountDesktop(await code, {}, { path: "/remote", visible: true });
   t.after(() => view.close());
   const w = view.doc.defaultView;
   w.fetch = async (_url, init) => ({

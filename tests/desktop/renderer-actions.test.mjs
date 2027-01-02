@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
 import { registeredCommands } from "../../scripts/desktop-commands.mjs";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { mountDesktop as mountWithProfile } from "./dom-fixture.mjs";
 
 import { argumentContracts } from "../../scripts/tauri-arguments.mjs";
@@ -42,16 +41,15 @@ function mountDesktop(code, profile, options) {
     },
   };
 }
-const bundle = build({
-  stdin: {
-    contents: `
+const bundle = bundleUi(
+  `
     import React from "react";
     import { createRoot } from "react-dom/client";
-    import { BotsPanel } from "./desktop-ui/src/components/bots-panel";
-    import { SettingsPanel } from "./desktop-ui/src/components/settings-panel";
-    import { hostCommand } from "./desktop-ui/src/lib/host-commands";
+    import { BotsPanel } from "./components/bots-panel";
+    import { SettingsPanel } from "./components/settings-panel";
+    import { hostCommand } from "./lib/host-commands";
     window.testHost = hostCommand;
-    import { ConnectionGuide, ConnectionGuideLabel } from "./desktop-ui/src/components/connection-guide";
+    import { ConnectionGuide, ConnectionGuideLabel } from "./components/connection-guide";
     function Fixture() {
       const [id,select] = React.useState("");
       if(location.hash==="#settings")return <SettingsPanel initialTab="organizations"/>;
@@ -60,31 +58,26 @@ const bundle = build({
     }
     createRoot(document.getElementById("root")).render(<Fixture/>);
   `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-  plugins: [
-    {
-      name: "unrelated-bot-details",
-      setup(builder) {
-        builder.onResolve({ filter: /^\.\/(bot-settings|bot-home|chat-blocks\/bot)$/ }, (args) => ({
-          path: args.path,
-          namespace: "unrelated",
-        }));
-        builder.onLoad({ filter: /.*/, namespace: "unrelated" }, () => ({
-          contents: "export const BotSettings=()=>null, BotHome=()=>null, ChatBot=()=>null;",
-        }));
+  {
+    plugins: [
+      {
+        name: "unrelated-bot-details",
+        setup(builder) {
+          builder.onResolve(
+            { filter: /^\.\/(bot-settings|bot-home|chat-blocks\/bot)$/ },
+            (args) => ({
+              path: args.path,
+              namespace: "unrelated",
+            }),
+          );
+          builder.onLoad({ filter: /.*/, namespace: "unrelated" }, () => ({
+            contents: "export const BotSettings=()=>null, BotHome=()=>null, ChatBot=()=>null;",
+          }));
+        },
       },
-    },
-  ],
-}).then((result) => result.outputFiles[0].text);
+    ],
+  },
+);
 
 function fixture(code, language, path, calls = []) {
   return mountDesktop(
