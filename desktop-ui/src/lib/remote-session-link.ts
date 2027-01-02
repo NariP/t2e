@@ -1,4 +1,4 @@
-import type { Workspace } from "./workspace";
+import type { Session, Workspace } from "./workspace";
 
 export type RemoteTarget = { project: string; session: string };
 
@@ -35,12 +35,6 @@ export function withoutConversation(href: string) {
   return url.href;
 }
 
-export const AWAY_LIMIT_MS = 10 * 60 * 1000;
-
-export function wasAway(leftAt: number | null, now: number) {
-  return leftAt === null || now - leftAt > AWAY_LIMIT_MS;
-}
-
 export function buildSignature(html: string) {
   const scripts = [...html.matchAll(/<script\b[^>]*>/g)]
     .filter(([tag]) => /\btype="module"/.test(tag))
@@ -63,11 +57,16 @@ export function todayTarget(workspace: Workspace) {
   return { projectId: today.id, session };
 }
 
+export function targetAfterReturn(workspace: Workspace, viewed: Session | undefined) {
+  if (!viewed || viewed.archived) return null;
+  const now = workspace.sessions.find((s) => s.id === viewed.id);
+  return now && !now.archived ? null : todayTarget(workspace);
+}
+
 export function startTarget(
   workspace: Workspace,
   requested: string | null,
   remembered: RemoteTarget | null,
-  recent = false,
 ) {
   const open = openSessions(workspace);
   if (requested) {
@@ -80,9 +79,9 @@ export function startTarget(
   }
   const linked = remembered ? linkedSession(workspace, remembered) : undefined;
   const last = linked?.archived ? undefined : linked;
-  if (recent && last) return { projectId: last.projectId, session: last };
+  if (last) return { projectId: last.projectId, session: last };
   const today = todayTarget(workspace);
   if (today) return today;
-  const session = last ?? open.sort(latestFirst)[0];
+  const session = open.sort(latestFirst)[0];
   return { projectId: session?.projectId ?? workspace.projects[0]?.id ?? "", session };
 }

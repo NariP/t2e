@@ -4,19 +4,16 @@ import {
   buildSignature,
   conversationSearch,
   remoteTarget,
-  todayTarget,
-  wasAway,
+  targetAfterReturn,
   withoutConversation,
 } from "./remote-session-link";
 import { readStored, writeStored } from "./stored";
 import { useDocumentEvent, useVisibleInterval, useWindowEvent } from "./use-event";
-import { type Workspace, remoteFetch } from "./workspace";
+import { type Session, type Workspace, remoteFetch } from "./workspace";
 
 const LAST = "t2e.remote.lastConversation";
-const LEFT_AT = "t2e.remote.leftAt";
 const RETURN_WINDOW_MS = 15000;
 const BUILD_CHECK_MS = 60000;
-let reloading = false;
 let returnedAt = 0;
 
 export function rememberVisit(project: string, session = "") {
@@ -26,12 +23,8 @@ export function rememberVisit(project: string, session = "") {
 }
 export const forgetVisit = () => writeStored(LAST, null);
 
-const leftRecently = () => !wasAway(Number(readStored(LEFT_AT)) || null, Date.now());
-export function lastVisit(): [RemoteTarget | null, boolean] {
-  return [remoteTarget(readStored(LAST) || ""), leftRecently()];
-}
-function leave() {
-  if (!reloading) writeStored(LEFT_AT, String(Date.now()));
+export function lastVisit(): RemoteTarget | null {
+  return remoteTarget(readStored(LAST) || "");
 }
 
 function loadedBuild() {
@@ -50,38 +43,30 @@ async function servesAnotherBuild() {
   }
 }
 
-function reload(stayed: boolean) {
-  if (stayed) writeStored(LEFT_AT, String(Date.now()));
-  reloading = true;
-  location.reload();
-}
-export const reloadPhone = () => reload(true);
+export const reloadPhone = () => location.reload();
 export function recoverPhone() {
   void servesAnotherBuild().then((stale) => {
-    if (stale) reload(true);
+    if (stale) reloadPhone();
   });
 }
 
-export function returnTarget(workspace: Workspace) {
+export function returnTarget(workspace: Workspace, viewed: Session | undefined) {
   const isPending = Date.now() - returnedAt < RETURN_WINDOW_MS;
   returnedAt = 0;
-  return isPending ? todayTarget(workspace) : null;
+  return isPending ? targetAfterReturn(workspace, viewed) : null;
 }
 
 export function useReturn(canMove: boolean) {
-  const reloadIfStale = useEffectEvent((stale: boolean, stayed: boolean) => {
-    if (stale && !document.hidden && canMove) reload(stayed);
+  const reloadIfStale = useEffectEvent((stale: boolean) => {
+    if (stale && !document.hidden && canMove) reloadPhone();
   });
-  useWindowEvent("pagehide", leave);
   useWindowEvent("vite:preloadError", recoverPhone);
   useDocumentEvent("visibilitychange", () => {
-    if (document.hidden) return leave();
-    if (canMove && !leftRecently()) returnedAt = Date.now();
-    void servesAnotherBuild().then((stale) => reloadIfStale(stale, false));
+    if (document.hidden) return;
+    if (canMove) returnedAt = Date.now();
+    void servesAnotherBuild().then(reloadIfStale);
   });
-  useVisibleInterval(
-    () => void servesAnotherBuild().then((stale) => reloadIfStale(stale, true)),
-    BUILD_CHECK_MS,
-    { first: false },
-  );
+  useVisibleInterval(() => void servesAnotherBuild().then(reloadIfStale), BUILD_CHECK_MS, {
+    first: false,
+  });
 }

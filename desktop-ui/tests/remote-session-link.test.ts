@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  AWAY_LIMIT_MS,
   buildSignature,
   conversationSearch,
   linkedSession,
   remoteTarget,
   sessionLink,
   startTarget,
+  targetAfterReturn,
   todayTarget,
-  wasAway,
   withoutConversation,
 } from "../src/lib/remote-session-link.ts";
 import type { Session, Workspace } from "../src/lib/workspace.ts";
@@ -36,7 +35,7 @@ test("links use T2E session IDs and reopen the specified conversation within the
   assert.equal(remoteTarget("?project=today&preview=1"), null);
 });
 
-test("the phone starts in Today unless a project is requested or Today is not shared", () => {
+test("the phone starts in the last opened conversation, and in Today when there is none", () => {
   const at = (id: string, projectId: string, updatedAt: string, more: Partial<Session> = {}) =>
     ({ id, projectId, updatedAt, ...more }) as Session;
   const work = at("work", "project", "2026-01-03");
@@ -52,10 +51,8 @@ test("the phone starts in Today unless a project is requested or Today is not sh
     ],
   } as Workspace;
   const remembered = { project: "project", session: "work" };
-  assert.deepEqual(startTarget(shared, null, remembered), {
-    projectId: "today",
-    session: todayChat,
-  });
+  assert.deepEqual(startTarget(shared, null, remembered), { projectId: "project", session: work });
+  assert.deepEqual(startTarget(shared, null, null), { projectId: "today", session: todayChat });
   assert.deepEqual(startTarget(shared, "project", remembered), {
     projectId: "project",
     session: work,
@@ -77,7 +74,7 @@ test("the phone starts in Today unless a project is requested or Today is not sh
   );
 });
 
-test("the phone returns to the conversation it just left and to Today after a long absence", () => {
+test("the phone goes to Today only when the conversation it showed was archived or removed", () => {
   const at = (id: string, projectId: string, updatedAt: string, more: Partial<Session> = {}) =>
     ({ id, projectId, updatedAt, ...more }) as Session;
   const work = at("work", "project", "2026-01-03");
@@ -86,25 +83,23 @@ test("the phone returns to the conversation it just left and to Today after a lo
     projects: [{ id: "today", assistant: true }, { id: "project" }],
     sessions: [work, todayChat],
   } as Workspace;
+  const today = { projectId: "today", session: todayChat };
   const remembered = { project: "project", session: "work" };
-  assert.equal(startTarget(shared, null, remembered, true).session, work);
-  assert.equal(startTarget(shared, null, remembered, false).session, todayChat);
-  assert.equal(startTarget(shared, null, null, true).session, todayChat);
   const archived = { ...shared, sessions: [{ ...work, archived: true }, todayChat] } as Workspace;
-  assert.equal(startTarget(archived, null, remembered, true).session, todayChat);
+  const removed = { ...shared, sessions: [todayChat] } as Workspace;
+  for (const gone of [archived, removed]) {
+    assert.deepEqual(startTarget(gone, null, remembered), today);
+    assert.deepEqual(targetAfterReturn(gone, work), today);
+  }
+  assert.equal(targetAfterReturn(shared, work), null);
+  assert.equal(targetAfterReturn(archived, { ...work, archived: true }), null);
+  assert.equal(targetAfterReturn(removed, undefined), null);
   assert.equal(
-    startTarget(shared, "project", { project: "today", session: "today-chat" }, true).session,
+    startTarget(shared, "project", { project: "today", session: "today-chat" }).session,
     work,
   );
-
-  assert.deepEqual(todayTarget(shared), { projectId: "today", session: todayChat });
+  assert.deepEqual(todayTarget(shared), today);
   assert.equal(todayTarget({ projects: [{ id: "project" }], sessions: [work] } as Workspace), null);
-
-  const now = 1_800_000_000_000;
-  assert.equal(wasAway(null, now), true);
-  assert.equal(wasAway(now - AWAY_LIMIT_MS, now), false);
-  assert.equal(wasAway(now - AWAY_LIMIT_MS - 1, now), true);
-  assert.equal(wasAway(now + 5_000, now), false);
 });
 
 test("the phone's own address never names a conversation, so a reload is not read as a shared link", () => {

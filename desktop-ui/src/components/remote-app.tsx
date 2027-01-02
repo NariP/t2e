@@ -215,11 +215,12 @@ export default function RemoteApp() {
           (workspace.projects.length || workspace.sessions.length)
         ) {
           initialized.current = true;
-          const first = startTarget(workspace, requested.current, ...lastVisit());
+          const first = startTarget(workspace, requested.current, lastVisit());
           if (first.session) choose(first.session);
           else setProjectId(first.projectId);
         } else {
-          const back = returnTarget(workspace);
+          const viewed = data.sessions.find((s) => s.id === detailId.current);
+          const back = returnTarget(workspace, viewed);
           if (back) openConversation(back);
           setProjectId((id) =>
             workspace.projects.some((p) => p.id === id) ||

@@ -561,6 +561,10 @@ async function paired(
       syncError = status;
       w.dispatchEvent(new w.Event("online"));
     },
+    archive(id: string) {
+      const index = sessions.findIndex((s) => s.id === id);
+      sessions[index] = Object.assign({}, sessions[index], { archived: true });
+    },
     rename() {
       name = "Renamed Team";
       w.dispatchEvent(new w.Event("online"));
@@ -819,12 +823,11 @@ test("the phone offers Add to Home Screen only after the browser allows it, open
   await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark page");
   assert.equal(w.localStorage.getItem("t2e.remote.theme"), "dark");
 });
-test("the phone keeps a conversation it just left and returns to Today after a long absence", async (t) => {
+test("the phone keeps the last opened conversation however long it was left, and returns to Today once that conversation is archived", async (t) => {
   const view = await paired(t, true, true, true);
   const w = view.doc.defaultView;
   const opened = () => w.localStorage.getItem("t2e.remote.lastConversation") || "";
-  const comeBackAfter = (minutes: number) => {
-    w.localStorage.setItem("t2e.remote.leftAt", String(NOW - minutes * 60_000));
+  const comeBack = () => {
     view.doc.dispatchEvent(new w.Event("visibilitychange"));
     w.dispatchEvent(new w.Event("online"));
   };
@@ -832,7 +835,8 @@ test("the phone keeps a conversation it just left and returns to Today after a l
   const today = opened();
   w.openCaptureSource({ sessionId: "source", messageId: "1" });
   await view.find(() => opened().includes("source"), "source conversation");
-  comeBackAfter(1);
+  w.localStorage.setItem("t2e.remote.leftAt", String(NOW - 24 * 3_600_000));
+  comeBack();
   view.rename();
   await view.find(
     () =>
@@ -841,7 +845,8 @@ test("the phone keeps a conversation it just left and returns to Today after a l
     "a sync applied after coming back",
   );
   assert.match(opened(), /source/);
-  comeBackAfter(11);
+  view.archive("source");
+  comeBack();
   await view.find(() => opened() === today, "back in today");
   assert.equal(w.location.search, "");
 });
@@ -853,14 +858,17 @@ test("an open phone screen reloads itself when a part it needs is gone because t
   loaded.setAttribute("type", "module");
   loaded.setAttribute("src", "/assets/old.js");
   view.doc.head.append(loaded);
-  const keptPlaceAt = () => Number(w.localStorage.getItem("t2e.remote.leftAt")) || 0;
+  let reloads = 0;
+  t.mock.method(console, "error", (...parts: unknown[]) => {
+    if (parts.some((part) => String(part).includes("navigation"))) reloads++;
+  });
   view.page.html = '<script type="module" src="/assets/old.js"></script>';
   w.dispatchEvent(new w.Event("vite:preloadError"));
   await view.find(() => view.page.checks === 1, "build check");
-  assert.equal(keptPlaceAt(), 0, "the same build is left alone");
+  assert.equal(reloads, 0, "the same build is left alone");
   view.page.html = '<script type="module" src="/assets/new.js"></script>';
   w.dispatchEvent(new w.Event("vite:preloadError"));
-  await view.find(() => keptPlaceAt() === NOW, "reload that keeps the open conversation");
+  await view.find(() => reloads === 1, "reload");
 });
 test("the phone opens routines from its menu and asks twice before removing one", async (t) => {
   const view = await paired(t, true, true, true);
