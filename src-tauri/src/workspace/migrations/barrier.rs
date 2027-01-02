@@ -9,6 +9,7 @@ use std::{
 };
 
 const SCHEMA: &str = "schema.lock";
+const UPGRADE_WAITING: &str = "upgrade-waiting.lock";
 pub(super) const RETRY: Duration = Duration::from_millis(100);
 #[cfg(test)]
 thread_local! {
@@ -74,6 +75,14 @@ pub(super) fn share(root: &Path) -> Result<Option<FileLock>> {
 
 pub(super) fn exclusive(root: &Path) -> Result<Option<FileLock>> {
     exclusive_file(root, SCHEMA)
+}
+
+pub(super) fn announce_waiting(root: &Path) -> Result<Option<FileLock>> {
+    exclusive_file(root, UPGRADE_WAITING)
+}
+
+pub(crate) fn upgrade_is_waiting(root: &Path) -> bool {
+    matches!(share_file(root, UPGRADE_WAITING), Ok(None))
 }
 
 pub(crate) fn share_file(root: &Path, name: &str) -> Result<Option<FileLock>> {

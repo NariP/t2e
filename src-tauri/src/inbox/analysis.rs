@@ -161,6 +161,9 @@ pub(super) fn process(
 ) -> Result<()> {
     let mut selected = None;
     for _ in 0..64 {
+        if workspace::migrations::upgrade_is_waiting(&root.0) {
+            break;
+        }
         let batch = claim(db, now)?;
         let Some(first) = batch.first() else { break };
         let options = match selected.get_or_insert_with(|| options(root)) {

@@ -20,7 +20,11 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::path::Path;
 
 pub use backup::write as write_backup;
-pub(crate) use barrier::{exclusive_file, live_workers, share_file, until};
+pub(crate) use barrier::{exclusive_file, live_workers, share_file, until, upgrade_is_waiting};
+#[cfg(test)]
+pub(crate) fn wait_like_an_app_that_wants_to_upgrade(root: &Path) -> crate::file_lock::FileLock {
+    barrier::announce_waiting(root).unwrap().unwrap()
+}
 pub(crate) use open::{database, reader, reopen, Reader};
 pub use open::{forbid_upgrades, is_behind, restore};
 pub use rebuild::rebuild;

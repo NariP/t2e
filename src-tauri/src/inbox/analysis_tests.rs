@@ -379,6 +379,64 @@ fn subscribe(db: &mut Connection, id: &str, mode: &str, revision: i64) {
 }
 
 #[test]
+fn analysis_stops_before_the_next_ai_call_when_an_app_waits_to_upgrade() {
+    let (dir, mut db) = profile();
+    let root = configured(&dir);
+    let id = source(&mut db, "org");
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('watcher','bot','Support','org');",
+    )
+    .unwrap();
+    subscribe(&mut db, &id, "auto", 0);
+    let data = json!({"messages":(0..12).map(|i|json!({"ts":format!("n{i}"),"user":"Guest","text":"금요일까지 확인 부탁드려요"})).collect::<Vec<_>>()});
+    ingest(&mut db, "org", &id, &data).unwrap();
+    let calls_before_it_leaves = |db: &mut Connection, now: i64, stop_at: fn(&Value) -> bool| {
+        let mut waiting = None;
+        let (mut classified, mut alerted) = (0, 0);
+        analysis::process(&root, db, now, |ctx, options| {
+            let packet = answer(&ctx, &options);
+            if stop_at(&packet) {
+                waiting = Some(
+                    crate::workspace::migrations::wait_like_an_app_that_wants_to_upgrade(
+                        dir.path(),
+                    ),
+                );
+            }
+            if packet["records"].is_array() {
+                classified += 1;
+                return Ok(reply(&packet));
+            }
+            alerted += 1;
+            Ok("답장 초안 확인".into())
+        })
+        .unwrap();
+        (classified, alerted)
+    };
+    let count =
+        |db: &Connection, sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(
+        calls_before_it_leaves(&mut db, 100, |packet| packet["records"].is_array()),
+        (1, 0)
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM inbox_analysis WHERE result IS NULL AND attempts=0"
+        ),
+        6,
+        "the batch left behind has used no attempt"
+    );
+    assert_eq!(
+        calls_before_it_leaves(&mut db, 101, |packet| packet["alerts"].is_array()),
+        (1, 1)
+    );
+    assert_eq!(count(&db, "SELECT count(*) FROM inbox_watch_claims"), 0);
+    let (classified, alerted) = calls_before_it_leaves(&mut db, 102, |_| false);
+    assert_eq!(classified, 0);
+    assert!(alerted > 0, "the alerts left behind are sent next time");
+}
+
+#[test]
 fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
     let (dir, mut db) = profile();
     let root = configured(&dir);

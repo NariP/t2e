@@ -931,6 +931,30 @@ fn collector_polls_shared_inputs_once_but_keeps_distinct_targets_and_backoff() {
 }
 
 #[test]
+fn a_collection_leaves_the_remaining_sources_when_an_app_waits_to_upgrade() {
+    let (dir, mut db) = profile();
+    let root = crate::profile::ProfileRoot(dir.path().into());
+    for target in ["first", "second", "third"] {
+        shared_source(&mut db, "a", "slack", target, target);
+    }
+    super::collector::set_enabled(&root, "a", true, |_| Ok(())).unwrap();
+    let mut waiting = None;
+    let summary = super::collector::tick(&root, 1000, |_, _, _| {
+        waiting =
+            Some(crate::workspace::migrations::wait_like_an_app_that_wants_to_upgrade(dir.path()));
+        Ok(1)
+    })
+    .unwrap();
+    assert_eq!(summary, json!({"attempted":1,"failed":0}));
+    drop(waiting);
+    assert_eq!(
+        super::collector::tick(&root, 1001, |_, _, _| Ok(1)).unwrap()["attempted"],
+        2,
+        "the sources left behind are still due"
+    );
+}
+
+#[test]
 fn inbox_todo_keeps_original_metadata_without_completing_or_duplicating_the_todo() {
     let (dir, mut db) = profile();
     let src = source(&mut db, "a");

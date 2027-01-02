@@ -1,5 +1,5 @@
 use super::{database, model::Result};
-use crate::profile::ProfileRoot;
+use crate::{profile::ProfileRoot, workspace::migrations::upgrade_is_waiting};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -157,6 +157,9 @@ pub fn tick(
     let mut attempted = 0;
     let mut failed = 0;
     for ids in candidates {
+        if upgrade_is_waiting(&root.0) {
+            break;
+        }
         let acquired = claim_due(&db, &ids, now)?;
         if acquired.is_empty() {
             continue;
