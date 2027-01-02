@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { showIn } from "../../integrations/agent-bridge/language.ts";
 import { apiEndpoint, runApiLoop } from "../../integrations/agent-bridge/run-api.ts";
 import { isolatedEnv } from "../support/isolated-env.mjs";
 import { killGroup } from "../support/processes.mjs";
@@ -12,10 +13,12 @@ import { declared } from "./fixtures/scripted-run.mjs";
 
 async function serve(t, replies) {
   const requests = [];
+  const arrivals = new EventEmitter();
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     requests.push({ url: request.url, headers: request.headers, body: JSON.parse(body) });
+    arrivals.emit("request");
     const reply = replies[requests.length - 1];
     if (reply === "hang") return;
     if (reply.redirect) return response.writeHead(307, { location: reply.redirect }).end();
@@ -28,7 +31,10 @@ async function serve(t, replies) {
     server.closeAllConnections();
     server.close();
   });
-  return { requests, url: `http://127.0.0.1:${server.address().port}` };
+  const received = async () => {
+    if (!requests.length) await once(arrivals, "request");
+  };
+  return { requests, received, url: `http://127.0.0.1:${server.address().port}` };
 }
 
 const tools = [{ name: "lookup", description: "Find a record", inputSchema: { type: "object" } }];
@@ -229,7 +235,7 @@ test("cancelling stops a waiting request and a running tool, and leaves a histor
   const stop = new AbortController();
   const api = (url) => ({ protocol: "anthropic-api", baseUrl: url, model: "m" });
   const waiting = loop(api(hanging.url), { signal: stop.signal });
-  while (!hanging.requests.length) await new Promise((resolve) => setTimeout(resolve, 5));
+  await hanging.received();
   stop.abort();
   assert.equal((await waiting.run).status, "stopped");
 
@@ -244,15 +250,19 @@ test("cancelling stops a waiting request and a running tool, and leaves a histor
     ),
   ]);
   const second = new AbortController();
+  const running = Promise.withResolvers();
   let started = 0;
   const { run } = loop(api(server.url), {
     signal: second.signal,
     callTool: () => {
       started += 1;
-      setTimeout(() => second.abort(), 5);
+      running.resolve();
       return new Promise(() => {});
     },
   });
+  await running.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  second.abort();
   const result = await run;
   assert.equal(result.status, "stopped");
   assert.equal(started, 1);
@@ -267,16 +277,25 @@ test("cancelling stops a waiting request and a running tool, and leaves a histor
 });
 
 test("a cut-off, refused, failed or unreadable reply ends the run with a reason and never runs its tools", async (t) => {
+  t.after(() => showIn(undefined));
   const tool = [{ type: "tool_use", id: "t1", name: "lookup", input: {} }];
   const cases = [
-    [claude(tool, {}, "max_tokens"), /길이/],
-    [claude([], {}, "refusal"), /거절/],
-    [claude([], {}, "model_context_window_exceeded"), /맥락/],
-    [{ status: 429, body: { error: { message: "rate limit for synthetic-key" } } }, /429/],
-    [{ raw: "<html>" }, /읽을 수 없/],
-    [{ body: { unexpected: true } }, /읽을 수 없/],
-  ];
-  for (const [reply, reason] of cases) {
+    [claude(tool, {}, "max_tokens"), /길이/, /length limit/],
+    [claude([], {}, "refusal"), /거절/, /refused/],
+    [claude([], {}, "model_context_window_exceeded"), /맥락/, /context/],
+    [
+      { status: 429, body: { error: { message: "rate limit for synthetic-key" } } },
+      /429/,
+      /failed \(429\)/,
+    ],
+    [{ raw: "<html>" }, /읽을 수 없/, /Couldn't read/],
+    [{ body: { unexpected: true } }, /읽을 수 없/, /Couldn't read/],
+  ].flatMap(([reply, ko, en]) => [
+    ["ko", reply, ko],
+    ["en", reply, en],
+  ]);
+  for (const [language, reply, reason] of cases) {
+    showIn(language);
     const server = await serve(t, [reply]);
     const { run, calls } = loop({
       protocol: "anthropic-api",
@@ -315,8 +334,14 @@ test("keys only go to https or this Mac, and never follow a redirect", async (t)
     );
   assert.throws(
     () => apiEndpoint({ protocol: "other", baseUrl: "https://example.test" }),
+    /protocol is not supported/,
+  );
+  showIn("ko");
+  assert.throws(
+    () => apiEndpoint({ protocol: "other", baseUrl: "https://example.test" }),
     /프로토콜/,
   );
+  showIn(undefined);
   for (const refused of [
     "http://api.example.test/v1",
     "http://127.0.0.1.example.test",
@@ -432,7 +457,7 @@ test("a run with an API provider uses the app tools with the same approval and n
   assert.equal(events.findLast((event) => event.type === "message").text, "Not saved");
   assert.equal(server.requests[0].headers.authorization, "Bearer synthetic-key");
   assert.match(server.requests[0].body.messages[0].content, /Project rules/);
-  assert.match(server.requests[1].body.messages.at(-1).content, /취소/);
+  assert.match(server.requests[1].body.messages.at(-1).content, /canceled/);
   assert.doesNotMatch(JSON.stringify(events), /synthetic-key/);
   const readOnly = await serve(t, [openai({ content: "Read" }, {})]);
   await bridge(t, readOnly, { readOnly: true });
@@ -478,3 +503,19 @@ for (const [protocol, reply] of [
     const roles = requests[2].body.messages.map((message) => message.role);
     assert.equal(roles.at(-1), "user");
   });
+
+test("Usage limits require a matching phrase in either language", async () => {
+  const { isUsageLimit } = await import("../../integrations/agent-bridge/limit-detect.ts");
+  for (const word of [
+    "사용한도",
+    "사용량 한도",
+    "한도에 도달",
+    "한도를 초과",
+    "usage limit",
+    "quota reached",
+    "rate_limit",
+  ])
+    assert.equal(isUsageLimit(word), true, word);
+  for (const word of ["한도를 확인", "한도를 변경", "quota available", null])
+    assert.equal(isUsageLimit(word), false);
+});

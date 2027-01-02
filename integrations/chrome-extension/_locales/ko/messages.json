@@ -1,0 +1,188 @@
+{
+  "title": {
+    "message": "T2E 연결"
+  },
+  "checking": {
+    "message": "확인 중…"
+  },
+  "pairingCode": {
+    "message": "T2E 연결 코드"
+  },
+  "connect": {
+    "message": "티투이에 연결"
+  },
+  "explanation": {
+    "message": "연결한 Chrome 프로필에서 요청한 웹 작업을 수행해요. 다른 앱이나 활성 탭을 앞으로 가져오지 않아요."
+  },
+  "inspect": {
+    "message": "이 탭 검토"
+  },
+  "shareTab": {
+    "message": "현재 사이트 공유"
+  },
+  "pause": {
+    "message": "일시정지"
+  },
+  "resume": {
+    "message": "다시 연결"
+  },
+  "revoke": {
+    "message": "연결 해제"
+  },
+  "connected": {
+    "message": "연결됨"
+  },
+  "paused": {
+    "message": "일시정지됨"
+  },
+  "pairingNeeded": {
+    "message": "연결 필요"
+  },
+  "webTab": {
+    "message": "웹페이지(HTTP/HTTPS) 탭에서 열어 주세요."
+  },
+  "expired": {
+    "message": "연결 코드가 올바르지 않거나 만료됐어요. 티투이에서 코드를 다시 확인해 주세요."
+  },
+  "pairFirst": {
+    "message": "먼저 이 Chrome 프로필을 연결해 주세요."
+  },
+  "disconnected": {
+    "message": "이 Chrome 프로필의 연결이 해제됐어요."
+  },
+  "resumeProfile": {
+    "message": "일시정지된 프로필을 다시 연결해 주세요."
+  },
+  "failed": {
+    "message": "확인 실패"
+  },
+  "unavailable": {
+    "message": "티투이와 통신하지 못했어요. 앱을 열고 다시 시도해 주세요."
+  },
+  "shared": {
+    "message": "공유 완료: $1"
+  },
+  "review": {
+    "message": "탭 검토"
+  },
+  "scroll": {
+    "message": "스크롤"
+  },
+  "search": {
+    "message": "검색어 입력"
+  },
+  "navigate": {
+    "message": "페이지 이동"
+  },
+  "click": {
+    "message": "버튼 누르기"
+  },
+  "attach": {
+    "message": "첨부 파일 선택"
+  },
+  "publish": {
+    "message": "게시"
+  },
+  "https": {
+    "message": "HTTPS 웹페이지 탭에서 열어 주세요."
+  },
+  "reviewAgain": {
+    "message": "이 탭을 다시 검토해 주세요."
+  },
+  "permission": {
+    "message": "이 탭에서 작업하려면 페이지 작업 권한을 허용해 주세요."
+  },
+  "resumePaired": {
+    "message": "일시정지된 프로필을 다시 연결해 주세요."
+  },
+  "tabChanged": {
+    "message": "선택한 탭이 바뀌었어요. 이 탭을 다시 검토해 주세요."
+  },
+  "link": {
+    "message": "검토한 사이트 안의 링크를 선택해 주세요."
+  },
+  "action": {
+    "message": "현재 사용할 수 있는 작업을 선택해 주세요."
+  },
+  "procedure": {
+    "message": "검토한 브라우저 절차를 선택해 주세요."
+  },
+  "version": {
+    "message": "다른 사이트나 버전에서 저장한 절차예요."
+  },
+  "fallback": {
+    "message": "페이지 작업을 완료하지 못했어요. 이 탭을 다시 검토해 주세요."
+  },
+  "pairChrome": {
+    "message": "이 Chrome 프로필을 먼저 연결해 주세요."
+  },
+  "profileChanged": {
+    "message": "프로필 연결이 바뀌었어요. 이 탭을 다시 검토해 주세요."
+  },
+  "shareStep": {
+    "message": "마지막 단계 결과 공유"
+  },
+  "connectionChanged": {
+    "message": "Chrome 연결이 바뀌었어요. 이 탭을 다시 검토해 주세요."
+  },
+  "expiredGrant": {
+    "message": "공유 권한이 만료됐거나 이미 사용됐어요."
+  },
+  "result": {
+    "message": "대화에서 실행 결과를 확인할 수 있어요."
+  },
+  "profileUnavailable": {
+    "message": "프로필 연결이 해제됐거나 일시정지됐어요."
+  },
+  "clickInput": {
+    "message": "페이지에서 선택된 파일 입력란을 눌러 파일을 고른 뒤 이 탭을 다시 검토해 주세요."
+  },
+  "chooseAgain": {
+    "message": "파일을 고른 뒤 이 탭을 다시 검토해 주세요."
+  },
+  "sent": {
+    "message": "게시 요청을 보냈어요. 사이트에서 결과를 확인해 주세요."
+  },
+  "up": {
+    "message": "위로 스크롤"
+  },
+  "down": {
+    "message": "아래로 스크롤"
+  },
+  "query": {
+    "message": "검색어"
+  },
+  "chooseFile": {
+    "message": "페이지에서 첨부 파일 선택"
+  },
+  "reviewPost": {
+    "message": "게시 내용 검토"
+  },
+  "confirmPost": {
+    "message": "선택한 파일 게시 확정"
+  },
+  "saveSteps": {
+    "message": "검토한 단계 저장"
+  },
+  "saved": {
+    "message": "이 사이트에서 검토한 단계를 저장했어요."
+  },
+  "dispatched": {
+    "message": "요청 보냄"
+  },
+  "uncertain": {
+    "message": "결과 미확인"
+  },
+  "history": {
+    "message": "저장한 절차 보기"
+  },
+  "download": {
+    "message": "SKILL.md 다운로드"
+  },
+  "publishQuestion": {
+    "message": "선택한 파일 $1개를 $2에 게시할까요?"
+  },
+  "previous": {
+    "message": "이전 게시: $1 · $2"
+  }
+}

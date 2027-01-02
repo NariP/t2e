@@ -33,6 +33,25 @@ export async function buildDesktop(replaced = {}) {
   });
   return bundle.outputFiles[0].text;
 }
+export const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+export function buttons(doc, wait) {
+  const within = (root) => (typeof root === "function" ? root() : root) ?? doc();
+  const button = (name, root) =>
+    wait(
+      () =>
+        [...within(root).querySelectorAll("button")].find(
+          (el) =>
+            (el.getAttribute("aria-label") === name || el.textContent.trim() === name) &&
+            !el.disabled,
+        ),
+      name,
+    );
+  const click = async (name, root) => {
+    (await button(name, root)).click();
+    await nextTask();
+  };
+  return { button, click };
+}
 export async function waitFor(read, description, { timeout = 30000, interval = 25, doc } = {}) {
   const deadline = Date.now() + timeout * waitScale;
   for (;;) {
@@ -47,10 +66,17 @@ export async function waitFor(read, description, { timeout = 30000, interval = 2
 export function mountDesktop(
   code,
   profile,
-  { events = false, path = "/", visible = false, storage = {}, configureWindow } = {},
+  {
+    events = false,
+    path = "/",
+    visible = false,
+    storage = {},
+    configureWindow,
+    language = "ko",
+  } = {},
 ) {
   const dom = new JSDOM(
-    '<!doctype html><html lang="en"><body><div id="root"></div></body></html>',
+    `<!doctype html><html lang="${language}"><body><div id="root"></div></body></html>`,
     {
       url: new URL(path, "https://fixture.invalid").href,
       runScripts: "outside-only",
@@ -155,20 +181,11 @@ export function mountDesktop(
   configureWindow?.(w);
   new Script(code).runInContext(dom.getInternalVMContext());
   const doc = w.document;
-  const find = (fn, name) => waitFor(fn, name, { timeout: 15000, interval: 12, doc });
-  const button = (name) =>
-    find(
-      () =>
-        [...doc.querySelectorAll("button")].find(
-          (el) =>
-            (el.getAttribute("aria-label") === name || el.textContent.trim() === name) &&
-            !el.disabled,
-        ),
-      name,
-    );
-  const click = async (name) => {
-    (await button(name)).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  const find = (fn, name) => waitFor(fn, name, { interval: 12, doc });
+  const { button, click } = buttons(() => doc, find);
+  const type = (el, value, event = "input") => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
+    el.dispatchEvent(new w.Event(event, { bubbles: true }));
   };
   async function field(label, value) {
     const input = await find(() => {
@@ -183,11 +200,7 @@ export function mountDesktop(
         return null;
       return control;
     }, label);
-    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
-    setter.call(input, value);
-    input.dispatchEvent(
-      new w.Event(input.tagName === "SELECT" ? "change" : "input", { bubbles: true }),
-    );
+    type(input, value, input.tagName === "SELECT" ? "change" : "input");
     return input;
   }
   return {
@@ -196,6 +209,7 @@ export function mountDesktop(
     find,
     button,
     click,
+    type,
     field,
     close: () => {
       closed = true;

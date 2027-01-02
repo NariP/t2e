@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
-import { panelCatalog } from "../src/lib/panel-catalog.ts";
+import { bundleUi } from "../../tests/support/ui.mjs";
+import { panelCatalog, panelTitle } from "../src/lib/panel-catalog.ts";
 import { matchSlash } from "../src/lib/slash-commands.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 const projectScope = "alpha:project:repo:thread-a";
 const ref = { thread: "thread-a", boardId: "release" };
@@ -19,46 +19,35 @@ const incoming = ["m1", "m2"].map((id) => ({
 }));
 
 async function bundle() {
-  const dir = resolve(import.meta.dirname, "..");
-  const result = await build({
-    stdin: {
-      resolveDir: dir,
-      loader: "tsx",
-      contents: `
+  return bundleUi(
+    `
    import {createRoot} from "react-dom/client";
    import {flushSync} from "react-dom";
-   import {SwarmBoardPanel} from "./src/components/swarm-board-panel";
+   import {SwarmBoardPanel} from "./components/swarm-board-panel";
    document.documentElement.lang="ko";
    const root=createRoot(document.querySelector("#root"));
    window.showPanel = scope=>flushSync(()=>root.render(<SwarmBoardPanel scope={scope}/>));
   `,
-    },
-    plugins: [
-      {
-        name: "workspace",
-        setup(builder) {
-          builder.onResolve({ filter: /^@\/lib\/use-workspace$/ }, () => ({
-            path: "workspace",
-            namespace: "fixture",
-          }));
-          builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
-            contents: `
+    {
+      plugins: [
+        {
+          name: "workspace",
+          setup(builder) {
+            builder.onResolve({ filter: /^@\/lib\/use-workspace$/ }, () => ({
+              path: "workspace",
+              namespace: "fixture",
+            }));
+            builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
+              contents: `
       export const useWorkspaceProjects=()=>({projects:[{id:"repo",name:"Demo",org:"alpha",path:"/fixture/demo"}]});
       export const useOrgSessionRows=(_,row)=>["thread-a","peer"].map(id=>row({id,projectId:"repo",title:id,archived:false})).filter(Boolean);
     `,
-          }));
+            }));
+          },
         },
-      },
-    ],
-    alias: { "@": resolve(dir, "src") },
-    bundle: true,
-    write: false,
-    format: "iife",
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
-  return result.outputFiles[0].text;
+      ],
+    },
+  );
 }
 let source: Promise<string> | undefined;
 async function fixture(t: TestContext, scope = projectScope) {
@@ -141,7 +130,8 @@ async function fixture(t: TestContext, scope = projectScope) {
 test("/board opens the registered agent panel", () => {
   assert.equal(matchSlash("/board")?.panel, "swarm");
   assert.equal(matchSlash("/swarm"), undefined);
-  assert.deepEqual(panelCatalog.swarm, { title: "협업 보드", agent: true });
+  assert.deepEqual(panelCatalog.swarm, { agent: true });
+  assert.equal(panelTitle(textFor("ko"), "swarm"), "협업 보드");
 });
 
 test("create a scoped board, add a task, lease it and report completion with paths", async (t) => {

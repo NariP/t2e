@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 const EXAMPLES: &str = include_str!("../../../declarations/generation-examples.json");
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connector_draft_targets(draft TEXT PRIMARY KEY,connector TEXT NOT NULL,revision INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS connector_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,template TEXT,region TEXT,hint TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()))";
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let folder = crate::artifacts::templates::folder().ok();
@@ -39,6 +38,10 @@ pub(super) fn call_with(
                 let mut entry = json!({"id": t["id"], "name": t["name"], "actions": actions});
                 if t["regions"].is_array() {
                     entry["regions"] = t["regions"].clone();
+                }
+                if t["manifest"]["transport"].is_object() {
+                    entry["peer"] = json!(true);
+                    entry["names"] = t["manifest"]["names"].clone();
                 }
                 entry
             })
@@ -92,11 +95,10 @@ pub(super) fn call_with(
         .iter()
         .map(|a| json!({"id": a.id, "title": a.title, "operation": a.operation}))
         .collect();
-    ctx.db.execute_batch(SCHEMA).map_err(error)?;
     let id = uuid::Uuid::new_v4().to_string();
     ctx.db
         .execute(
-            "INSERT INTO connector_drafts(id,thread,org,project,bundle,template,region,hint) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO connector_drafts(id,thread_id,org,project_id,bundle,template,region,hint) VALUES(?,?,?,?,?,?,?,?)",
             params![
                 id,
                 ctx.thread,
@@ -156,10 +158,9 @@ type DraftRow = (
 );
 
 fn load(db: &Connection, id: &str) -> Result<Draft> {
-    db.execute_batch(SCHEMA).map_err(error)?;
     let row: Option<DraftRow> = db
         .query_row(
-            "SELECT org,project,bundle,template,region,hint,state,artifact FROM connector_drafts WHERE id=?",
+            "SELECT org,project_id AS project,bundle,template,region,hint,state,artifact FROM connector_drafts WHERE id=?",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )
@@ -225,7 +226,7 @@ fn view(root: &Path, id: &str, draft: &Draft) -> Result<Value> {
         "origin": base_url,
         "accounts": accounts(root, &draft.org)?,
         "state": draft.state,
-        "context": {"organization": draft.org, "project": draft.project},
+        "context": {"org": draft.org, "projectId": draft.project},
     });
     if let Some(engine) = engine {
         out["engine"] = engine.choices();
@@ -277,8 +278,7 @@ fn bind(root: &Path, org: &str, artifact: &str, base_url: &str, account: &str) -
         .and_then(|a| a["service"].as_str())
         .ok_or("Choose an account available in this organization.")?
         .to_owned();
-    let origin = url::Url::parse(base_url)
-        .map_err(|_| "Invalid connector base URL")?
+    let origin = crate::artifacts::manifest::credential_url(base_url)?
         .origin()
         .ascii_serialization();
     let mut bindings: Vec<Value> = settings["connectorBindings"]
@@ -286,9 +286,10 @@ fn bind(root: &Path, org: &str, artifact: &str, base_url: &str, account: &str) -
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .filter(|b| !(b["connectorId"] == artifact && b["organization"] == org))
-        .collect();
-    bindings.push(json!({"connectorId": artifact, "organization": org, "origin": origin, "service": service, "keyId": account}));
+        .map(crate::organizations::connector::canonical_binding)
+        .collect::<Result<Vec<_>>>()?;
+    bindings.retain(|b| !(b["connectorId"] == artifact && b["org"] == org));
+    bindings.push(json!({"connectorId": artifact, "org": org, "origin": origin, "service": service, "keyId": account}));
     settings["connectorBindings"] = json!(bindings);
     profile.write("organizations", &settings).map_err(error)
 }
@@ -302,8 +303,8 @@ pub fn decide(
 ) -> Result<Value> {
     let db = crate::workspace::model::database(root)?;
     let draft = load(&db, id)?;
-    if context["organization"] != draft.org.as_str()
-        || context["project"].as_str() != draft.project.as_deref()
+    if !serde_json::from_value::<crate::artifacts::ArtifactContext>(context.clone())
+        .is_ok_and(|scope| scope.matches_scope(&draft.org, draft.project.as_deref()))
     {
         return Err("Register this draft in the conversation's own organization.".into());
     }
@@ -333,7 +334,7 @@ pub fn decide(
             return Err("Choose an account available in this organization.".into());
         }
     }
-    let context = json!({"organization": draft.org, "project": draft.project});
+    let context = json!({"org": draft.org, "projectId": draft.project});
     let created = crate::artifacts::handle(
         root,
         match &draft.target {
@@ -360,15 +361,62 @@ pub fn decide(
     view(root, id, &load(&db, id)?)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectorDraftAccount {
+    id: Option<String>,
+    name: Option<String>,
+    service: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectorChanges {
+    name: String,
+    origin: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectorDraftReply {
+    id: String,
+    bundle: Bundle,
+    requires_auth: bool,
+    origin: String,
+    accounts: Vec<ConnectorDraftAccount>,
+    state: String,
+    context: crate::artifacts::ArtifactContext,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    engine: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    changes: Option<ConnectorChanges>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    template: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    region: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    auth_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    artifact_id: Option<String>,
+}
+
 #[tauri::command]
 pub async fn connector_draft_review(
     root: tauri::State<'_, ProfileRoot>,
     id: String,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<ConnectorDraftReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || review(&path, &id))
+    let value = tauri::async_runtime::spawn_blocking(move || review(&path, &id))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(error)
 }
 
 #[tauri::command]
@@ -378,13 +426,14 @@ pub async fn connector_draft_decide(
     decision: String,
     account: Option<String>,
     context: Value,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<ConnectorDraftReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         decide(&path, &id, &decision, account.as_deref(), &context)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(error)
 }
 
 #[cfg(test)]

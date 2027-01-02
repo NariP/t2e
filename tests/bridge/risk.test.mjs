@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ensureGeminiProxy } from "../../integrations/agent-bridge/gemini-tools.ts";
 import {
   classifyAppTool,
   classifyFileWrite,
@@ -56,25 +55,6 @@ test("background_run inspects the package.json script body instead of only the s
       "high",
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("ensureGeminiProxy writes inside T2E_PROFILE_ROOT when isolated", () => {
-  const dir = mkdtempSync(join(tmpdir(), "t2e-gemini-"));
-  const proxyPath = join(dir, "proxy.mjs");
-  writeFileSync(proxyPath, "");
-  const previous = process.env.T2E_PROFILE_ROOT;
-  process.env.T2E_PROFILE_ROOT = dir;
-  try {
-    assert.equal(ensureGeminiProxy({ proxyPath }), true);
-    const isolated = join(dir, "gemini", "mcp_config.json");
-    assert.equal(existsSync(isolated), true);
-    const parsed = JSON.parse(readFileSync(isolated, "utf8"));
-    assert.equal(parsed.mcpServers.t2e.args[0], proxyPath);
-  } finally {
-    if (previous === undefined) Reflect.deleteProperty(process.env, "T2E_PROFILE_ROOT");
-    else process.env.T2E_PROFILE_ROOT = previous;
     rmSync(dir, { recursive: true, force: true });
   }
 });

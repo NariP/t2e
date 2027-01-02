@@ -2,334 +2,455 @@ use super::{
     execution::HttpAction,
     manifest::{Action, Operation},
 };
-use serde_json::{json, Value};
+pub use crate::artifacts::oci::RegionalCli;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use url::Url;
+
 type Result<T> = std::result::Result<T, String>;
-#[derive(PartialEq, Eq, Clone, Copy)]
-enum Service {
-    Run,
-    Compute,
-    Build,
-    Actions,
-    Vercel,
-    Oracle,
-    Pipeline,
+type Fields = BTreeMap<String, String>;
+type Matches = BTreeMap<String, Value>;
+type Query = Vec<(String, String)>;
+
+const STATUS: &str = "status";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Deployment {
+    path: Vec<String>,
+    pub cli: Option<RegionalCli>,
+    lookup: Option<Lookup>,
+    status: Vec<Listing>,
+    #[serde(default)]
+    actions: BTreeMap<String, Decision>,
 }
-fn atom(v: &str) -> bool {
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lookup {
+    take: BTreeMap<String, Take>,
+    error: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Take {
+    at: String,
+    #[serde(default)]
+    segment: bool,
+    #[serde(default)]
+    prefix: String,
+    fallback: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Listing {
+    path: String,
+    #[serde(default)]
+    query: Query,
+    #[serde(default)]
+    checks: Vec<Check>,
+    each: String,
+    #[serde(default)]
+    single: bool,
+    #[serde(default)]
+    when: Matches,
+    #[serde(default)]
+    numeric_id: bool,
+    row: Row,
+    #[serde(default)]
+    actions: Vec<String>,
+    nested: Option<Box<Nested>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nested {
+    when: Matches,
+    carry: Fields,
+    list: Listing,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Row {
+    text: Fields,
+    copy: Fields,
+    fill: Fields,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    #[serde(default)]
+    inputs: BTreeMap<String, Input>,
+    review: Vec<Review>,
+    send: Vec<Write>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Input {
+    Exact,
+    Digits { error: String },
+    Integer { error: String },
+    Ref { error: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    path: String,
+    #[serde(default)]
+    query: Query,
+    checks: Vec<Check>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Check {
+    any_of: Option<String>,
+    fields: Matches,
+    error: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Write {
+    #[serde(default)]
+    when: Matches,
+    path: String,
+    #[serde(default)]
+    query: Query,
+    body: Value,
+}
+
+pub fn atom(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 160
         && v.as_bytes()[0].is_ascii_alphanumeric()
         && v.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
-fn service(base: &str, path: &str) -> Option<Service> {
-    let segs: Vec<_> = path.strip_prefix('/')?.split('/').collect();
-    if !segs.iter().all(|v| atom(v)) {
-        return None;
-    }
-    match (base, segs.as_slice()) {
-        ("https://run.googleapis.com", ["v2", "projects", _, "locations", _, "services"]) => {
-            Some(Service::Run)
-        }
-        (
-            "https://compute.googleapis.com",
-            ["compute", "v1", "projects", _, "aggregated", "instances"],
-        ) => Some(Service::Compute),
-        ("https://cloudbuild.googleapis.com", ["v1", "projects", _, "locations", _, "builds"]) => {
-            Some(Service::Build)
-        }
-        ("https://api.github.com", ["repos", _, _, "actions"]) => Some(Service::Actions),
-        ("https://api.vercel.com", ["v9", "projects", _]) => Some(Service::Vercel),
-        (x, ["20160918", "instances", _]) if region(x, "iaas.", ".oraclecloud.com").is_some() => {
-            Some(Service::Oracle)
-        }
-        (x, ["20210630", "deployPipelines", _])
-            if region(x, "devops.", ".oci.oraclecloud.com").is_some() =>
-        {
-            Some(Service::Pipeline)
-        }
-        _ => None,
+
+fn text(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(v) => v.as_u64().map(|n| n.to_string()).unwrap_or_default(),
+        None => String::new(),
     }
 }
-pub(super) fn uses_cli(url: &Url) -> bool {
-    url.host_str()
-        .is_some_and(|h| h.ends_with(".oraclecloud.com"))
-}
-pub fn region<'a>(origin: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
-    origin
-        .strip_prefix("https://")?
-        .strip_prefix(prefix)?
-        .strip_suffix(suffix)
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() < 50
-                && s.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'-' || b.is_ascii_digit())
-        })
-}
-pub fn allowed(base: &str, a: &Action) -> bool {
-    let Some(s) = service(base, &a.path) else {
-        return false;
+
+fn items<'a>(source: &'a Value, pointer: &str) -> Vec<&'a Value> {
+    let Some((before, after)) = pointer.split_once("/*") else {
+        return source
+            .pointer(pointer)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .collect();
     };
-    if a.id == "status" {
-        return a.operation == Operation::Read;
+    source
+        .pointer(before)
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Map::values)
+        .flat_map(|group| items(group, after))
+        .collect()
+}
+
+struct Scope<'a> {
+    args: &'a Value,
+    inputs: Option<&'a BTreeMap<String, Input>>,
+    values: BTreeMap<String, Value>,
+}
+
+impl Scope<'_> {
+    fn selected(&self) -> Result<&str> {
+        self.args["id"]
+            .as_str()
+            .filter(|s| atom(s))
+            .ok_or_else(|| "Select a deployment resource.".into())
     }
-    a.operation == Operation::Create
-        && matches!(
-            (s, a.id.as_str()),
-            (Service::Build, "approve" | "reject")
-                | (
-                    Service::Actions,
-                    "dispatch" | "approve-environment" | "reject-environment"
-                )
-                | (Service::Vercel, "redeploy" | "promote")
-                | (Service::Pipeline, "release")
-        )
-}
-fn value(v: &Value, k: &str) -> String {
-    let item = &v[k];
-    if let Some(s) = item.as_str() {
-        s.to_owned()
-    } else {
-        item.as_u64().map(|i| i.to_string()).unwrap_or_default()
+
+    fn value(&self, name: &str) -> Result<Value> {
+        if let Some(value) = self.values.get(name) {
+            return Ok(value.clone());
+        }
+        let given = &self.args[name];
+        match self.inputs.and_then(|inputs| inputs.get(name)) {
+            Some(Input::Exact) => Ok(given.clone()),
+            Some(Input::Digits { error }) => self
+                .selected()?
+                .parse::<u64>()
+                .map(Value::from)
+                .map_err(|_| error.clone()),
+            Some(Input::Integer { error }) => {
+                given.as_u64().map(Value::from).ok_or_else(|| error.clone())
+            }
+            Some(Input::Ref { error }) => given
+                .as_str()
+                .filter(|s| s.len() < 256 && s.split('/').all(atom))
+                .map(Value::from)
+                .ok_or_else(|| error.clone()),
+            None if name == "id" => self.selected().map(Value::from),
+            None => Err("Unknown deployment value.".into()),
+        }
+    }
+
+    fn text(&self, template: &str) -> Result<String> {
+        let mut out = String::new();
+        let mut rest = template;
+        while let Some((before, tail)) = rest.split_once("{{") {
+            let (name, after) = tail
+                .split_once("}}")
+                .ok_or("Invalid deployment template.")?;
+            out.push_str(before);
+            out.push_str(&text(Some(&self.value(name)?)));
+            rest = after;
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
+    fn fill(&self, template: &Value) -> Result<Value> {
+        Ok(match template {
+            Value::String(s) => match s.strip_prefix("{{").and_then(|s| s.strip_suffix("}}")) {
+                Some(name) if !name.contains("{{") => self.value(name)?,
+                _ => Value::String(self.text(s)?),
+            },
+            Value::Array(list) => list.iter().map(|v| self.fill(v)).collect::<Result<_>>()?,
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(k, v)| Ok((k.clone(), self.fill(v)?)))
+                    .collect::<Result<_>>()?,
+            ),
+            _ => template.clone(),
+        })
+    }
+
+    fn expected<'m>(&self, fields: &'m Matches) -> Result<Vec<(&'m str, Value)>> {
+        fields
+            .iter()
+            .map(|(pointer, value)| Ok((pointer.as_str(), self.fill(value)?)))
+            .collect()
+    }
+
+    fn check(&self, checks: &[Check], live: &Value) -> Result<()> {
+        for check in checks {
+            let expected = self.expected(&check.fields)?;
+            let holds = match &check.any_of {
+                Some(pointer) => items(live, pointer).iter().any(|v| matches(v, &expected)),
+                None => matches(live, &expected),
+            };
+            if !holds {
+                return Err(check.error.clone());
+            }
+        }
+        Ok(())
     }
 }
-fn rows(v: &Value, k: &str) -> Vec<Value> {
-    v[k].as_array().cloned().unwrap_or_default()
+
+fn matches(live: &Value, expected: &[(&str, Value)]) -> bool {
+    expected
+        .iter()
+        .all(|(pointer, value)| !value.is_null() && live.pointer(pointer) == Some(value))
 }
-fn one(r: &Value, id: &str, name: &str, state: &str, actions: &[&str]) -> Value {
-    json!({"id":value(r,id),"title":value(r,name),"state":value(r,state),"actions":actions})
-}
-fn id(args: &Value) -> Result<&str> {
-    args["id"]
-        .as_str()
-        .filter(|s| atom(s))
-        .ok_or("Select a deployment resource.".into())
-}
+
 struct Client<F> {
     call: HttpAction,
     send: F,
 }
+
 impl<F: FnMut(&HttpAction) -> Result<Value>> Client<F> {
-    fn request(&mut self, path: &str, body: Option<Value>) -> Result<Value> {
+    fn request(
+        &mut self,
+        scope: &Scope,
+        path: &str,
+        query: &Query,
+        body: Option<Value>,
+    ) -> Result<Value> {
         let mut call = self.call.clone();
-        let target = Url::parse(&format!(
-            "{}{path}",
-            call.url.origin().ascii_serialization()
+        let mut target = Url::parse(&format!(
+            "{}{}",
+            call.url.origin().ascii_serialization(),
+            scope.text(path)?
         ))
         .map_err(|_| "Invalid service path.")?;
         if target.origin() != call.url.origin() {
             return Err("Wrong deployment origin.".into());
+        }
+        for (key, value) in query {
+            let value = scope.text(value)?;
+            if !value.is_empty() {
+                target.query_pairs_mut().append_pair(key, &value);
+            }
         }
         call.url = target;
         call.method = if body.is_some() { "POST" } else { "GET" };
         call.body = body;
         (self.send)(&call)
     }
-}
-pub fn run(
-    mut call: HttpAction,
-    op: &str,
-    send: impl FnMut(&HttpAction) -> Result<Value>,
-) -> Result<Value> {
-    let args = call.body.take().unwrap_or(Value::Null);
-    let base = call.url.origin().ascii_serialization();
-    let path = call.url.path().to_owned();
-    let kind = service(&base, &path).ok_or("Unsupported deployment scope.")?;
-    let mut c = Client { call, send };
-    match kind {
-        Service::Run => {
-            let result = c.request(&path, None)?;
-            Ok(json!(rows(&result,"services").iter().map(|r|json!({"id":r["name"],"title":r["name"],"state":r["terminalCondition"]["state"],"actions":[]})).collect::<Vec<_>>()))
-        }
-        Service::Compute => {
-            let result = c.request(&path, None)?;
-            let mut list = vec![];
-            if let Some(zones) = result["items"].as_object() {
-                for zone in zones.values() {
-                    for r in rows(zone, "instances") {
-                        list.push(one(&r, "id", "name", "status", &[]));
-                    }
-                }
-            }
-            Ok(json!(list))
-        }
-        Service::Build => {
-            if op == "status" {
-                let result = c.request(
-                    &format!("{path}?filter=status%3DPENDING&pageSize=100"),
-                    None,
-                )?;
-                return Ok(json!(rows(&result, "builds")
-                    .iter()
-                    .filter(|r| r["approval"]["state"] == "PENDING")
-                    .map(|r| {
-                        let mut v = one(r, "id", "id", "status", &["approve", "reject"]);
-                        v["version"] = r["createTime"].clone();
-                        v
-                    })
-                    .collect::<Vec<_>>()));
-            }
-            let item = id(&args)?;
-            let endpoint = format!("{path}/{item}");
-            let live = c.request(&endpoint, None)?;
-            if live["id"] != item
-                || live["approval"]["state"] != "PENDING"
-                || live["createTime"] != args["version"]
-            {
-                return Err("The build is no longer awaiting this decision.".into());
-            }
-            c.request(&format!("{endpoint}:approve"),Some(json!({"approvalResult":{"decision":if op=="approve"{"APPROVED"}else{"REJECTED"}}})))
-        }
-        Service::Actions => actions(&mut c, &path, op, &args),
-        Service::Vercel => vercel(&mut c, &path, op, &args),
-        Service::Oracle => {
-            let result = c.request(&path, None)?;
-            Ok(json!(rows(&result, "data")
-                .iter()
-                .map(|r| one(r, "id", "display-name", "lifecycle-state", &[]))
-                .collect::<Vec<_>>()))
-        }
-        Service::Pipeline => {
-            let result = c.request(&path, None)?;
-            let r = &result["data"];
-            if r["id"].as_str() != path.rsplit('/').next() {
-                return Err("Oracle pipeline is unavailable.".into());
-            }
-            if op == "status" {
-                return Ok(json!([one(
-                    r,
-                    "id",
-                    "display-name",
-                    "lifecycle-state",
-                    &["release"]
-                )]));
-            }
-            if r["id"] != id(&args)? || r["lifecycle-state"] != "ACTIVE" {
-                return Err("Oracle pipeline is not active.".into());
-            }
-            c.request(&path, Some(json!({"pipelineId":r["id"]})))
-        }
-    }
-}
-fn actions(
-    c: &mut Client<impl FnMut(&HttpAction) -> Result<Value>>,
-    path: &str,
-    op: &str,
-    a: &Value,
-) -> Result<Value> {
-    if op == "status" {
-        let workflows = c.request(&format!("{path}/workflows?per_page=100"), None)?;
-        let mut data: Vec<Value> = rows(&workflows, "workflows")
-            .iter()
-            .filter(|r| r["state"] == "active")
-            .map(|r| one(r, "id", "name", "state", &["dispatch"]))
-            .collect();
-        let runs = c.request(&format!("{path}/runs?per_page=30"), None)?;
-        for r in rows(&runs, "workflow_runs") {
-            let run = value(&r, "id");
-            if !run.bytes().all(|b| b.is_ascii_digit()) || run.is_empty() {
+
+    fn list(&mut self, scope: &mut Scope, listing: &Listing, out: &mut Vec<Value>) -> Result<()> {
+        let live = self.request(scope, &listing.path, &listing.query, None)?;
+        scope.check(&listing.checks, &live)?;
+        let found = if listing.single {
+            live.pointer(&listing.each).into_iter().collect()
+        } else {
+            items(&live, &listing.each)
+        };
+        let when = scope.expected(&listing.when)?;
+        for item in found {
+            if !matches(item, &when) {
                 continue;
             }
-            data.push(one(&r, "id", "display_title", "status", &[]));
-            if r["status"] == "waiting" {
-                let waiting = c.request(&format!("{path}/runs/{run}/pending_deployments"), None)?;
-                for env in waiting
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|e| e["current_user_can_approve"] == true)
-                {
-                    data.push(json!({"id":run,"title":env["environment"]["name"],"state":"waiting","environment":env["environment"]["id"],"version":r["head_sha"],"actions":["approve-environment","reject-environment"]}));
+            let row = listing.row.read(scope, item, &listing.actions)?;
+            let id = text(row.get("id"));
+            if listing.numeric_id && (id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit())) {
+                continue;
+            }
+            out.push(row);
+            let Some(nested) = &listing.nested else {
+                continue;
+            };
+            if !matches(item, &scope.expected(&nested.when)?) {
+                continue;
+            }
+            scope.values.insert("parentId".into(), Value::from(id));
+            let start = out.len();
+            self.list(scope, &nested.list, out)?;
+            for child in &mut out[start..] {
+                for (key, pointer) in &nested.carry {
+                    child[key] = if key == "id" {
+                        Value::from(text(item.pointer(pointer)))
+                    } else {
+                        item.pointer(pointer).cloned().unwrap_or_default()
+                    };
                 }
             }
         }
-        return Ok(json!(data));
+        Ok(())
     }
-    let number = id(a)?
-        .parse::<u64>()
-        .map_err(|_| "Select a GitHub Actions item.")?;
-    if op == "dispatch" {
-        let w = c.request(&format!("{path}/workflows/{number}"), None)?;
-        if w["id"] != number || w["state"] != "active" {
-            return Err("Workflow is no longer active.".into());
+
+    fn decide(&mut self, scope: &Scope, decision: &Decision) -> Result<Value> {
+        let mut live = Value::Null;
+        for review in &decision.review {
+            live = self.request(scope, &review.path, &review.query, None)?;
+            scope.check(&review.checks, &live)?;
         }
-        let r = a["branch"]
-            .as_str()
-            .filter(|s| {
-                !s.is_empty() && s.len() < 256 && !s.starts_with('-') && s.split('/').all(atom)
-            })
-            .ok_or("Choose a valid workflow branch or tag.")?;
-        return c.request(
-            &format!("{path}/workflows/{number}/dispatches"),
-            Some(json!({"ref":r})),
-        );
+        for write in &decision.send {
+            if matches(&live, &scope.expected(&write.when)?) {
+                let body = scope.fill(&write.body)?;
+                return self.request(scope, &write.path, &write.query, Some(body));
+            }
+        }
+        Err("This deployment action is unavailable.".into())
     }
-    let run = c.request(&format!("{path}/runs/{number}"), None)?;
-    if run["head_sha"] != a["version"] || run["status"] != "waiting" {
-        return Err("The workflow run changed after review.".into());
-    }
-    let pending = format!("{path}/runs/{number}/pending_deployments");
-    let items = c.request(&pending, None)?;
-    let environment = a["environment"].as_u64().ok_or("Choose an environment.")?;
-    if !items.as_array().is_some_and(|e| {
-        e.iter()
-            .any(|x| x["environment"]["id"] == environment && x["current_user_can_approve"] == true)
-    }) {
-        return Err("This environment is no longer awaiting your review.".into());
-    }
-    c.request(&pending,Some(json!({"environment_ids":[environment],"state":if op=="approve-environment"{"approved"}else{"rejected"},"comment":"Reviewed in t2e"})))
 }
-fn vercel(
-    c: &mut Client<impl FnMut(&HttpAction) -> Result<Value>>,
-    path: &str,
-    op: &str,
-    a: &Value,
-) -> Result<Value> {
-    let scope = path.rsplit('/').next().ok_or("Project required.")?;
-    let project = c.request(path, None)?;
-    let project_id = project["id"]
-        .as_str()
-        .filter(|p| atom(p))
-        .ok_or("Vercel project is unavailable.")?;
-    let team = project["accountId"]
-        .as_str()
-        .filter(|s| s.starts_with("team_") && atom(s));
-    let suffix = team.map(|s| format!("?teamId={s}")).unwrap_or_default();
-    if op == "status" {
-        let mut query = format!("/v6/deployments?projectId={project_id}&limit=30");
-        if let Some(team) = team {
-            query.push_str(&format!("&teamId={team}"));
+
+impl Row {
+    fn read(&self, scope: &Scope, item: &Value, actions: &[String]) -> Result<Value> {
+        let mut row = json!({ "actions": actions });
+        for (key, pointer) in &self.text {
+            row[key] = Value::from(text(item.pointer(pointer)));
         }
-        let rows = c.request(&query, None)?;
-        return Ok(json!(self::rows(&rows, "deployments")
+        for (key, pointer) in &self.copy {
+            row[key] = item.pointer(pointer).cloned().unwrap_or_default();
+        }
+        for (key, template) in &self.fill {
+            row[key] = Value::from(scope.text(template)?);
+        }
+        Ok(row)
+    }
+}
+
+impl Deployment {
+    pub fn validate(&self) -> Result<()> {
+        let decided = self.actions.iter().all(|(id, action)| {
+            id != STATUS
+                && !action.review.is_empty()
+                && action
+                    .review
+                    .iter()
+                    .all(|r| !r.checks.is_empty() && r.checks.iter().all(|c| !c.fields.is_empty()))
+                && action.send.last().is_some_and(|w| w.when.is_empty())
+        });
+        let offered = self
+            .status
             .iter()
-            .map(|r| {
-                let mut v = one(r, "uid", "name", "state", &["redeploy", "promote"]);
-                v["version"] = r["created"].clone();
-                v["project"] = json!(project_id);
-                v
-            })
-            .collect::<Vec<_>>()));
+            .flat_map(|l| &l.actions)
+            .all(|id| self.actions.contains_key(id));
+        if self.path.is_empty() || self.status.is_empty() || !decided || !offered {
+            return Err("Invalid deployment declaration".into());
+        }
+        Ok(())
     }
-    let deployment = id(a)?;
-    let r = c.request(&format!("/v13/deployments/{deployment}{suffix}"), None)?;
-    if r["id"] != deployment
-        || r["projectId"] != project_id
-        || project_id != a["project"]
-        || r["createdAt"] != a["version"]
-    {
-        return Err("Vercel deployment changed after review.".into());
+
+    pub fn target<'a>(&self, path: &'a str) -> Option<&'a str> {
+        let segments: Vec<_> = path.strip_prefix('/')?.split('/').collect();
+        let fits = segments.len() == self.path.len()
+            && segments
+                .iter()
+                .zip(&self.path)
+                .all(|(given, declared)| atom(given) && (declared == "_" || declared == given));
+        segments.last().copied().filter(|_| fits)
     }
-    if op == "promote" && r["target"] == "production" {
-        return c.request(
-            &format!("/v10/projects/{project_id}/promote/{deployment}{suffix}"),
-            Some(json!({})),
-        );
+
+    pub fn allowed(&self, a: &Action) -> bool {
+        let operation = if a.id == STATUS {
+            Operation::Read
+        } else if self.actions.contains_key(&a.id) {
+            Operation::Create
+        } else {
+            return false;
+        };
+        a.operation == operation && self.target(&a.path).is_some()
     }
-    let mut body = json!({"deploymentId":deployment,"name":project["name"].as_str().unwrap_or(scope),"meta":{"action":op}});
-    if op == "promote" || r["target"] == "production" {
-        body["target"] = json!("production");
+
+    pub fn run(
+        &self,
+        mut call: HttpAction,
+        op: &str,
+        send: impl FnMut(&HttpAction) -> Result<Value>,
+    ) -> Result<Value> {
+        let args = call.body.take().unwrap_or(Value::Null);
+        let path = call.url.path().to_owned();
+        let target = self.target(&path).ok_or("Unsupported deployment scope.")?;
+        let decision = self.actions.get(op);
+        let mut scope = Scope {
+            args: &args,
+            inputs: decision.map(|d| &d.inputs),
+            values: BTreeMap::from([
+                ("path".into(), Value::from(path.as_str())),
+                ("target".into(), Value::from(target)),
+            ]),
+        };
+        let mut client = Client { call, send };
+        if let Some(lookup) = &self.lookup {
+            let live = client.request(&scope, "{{path}}", &vec![], None)?;
+            for (name, take) in &lookup.take {
+                let found = live
+                    .pointer(&take.at)
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with(&take.prefix) && (!take.segment || atom(s)));
+                let value = match (found, &take.fallback) {
+                    (Some(value), _) => value.to_owned(),
+                    (None, Some(fallback)) => scope.text(fallback)?,
+                    (None, None) => return Err(lookup.error.clone()),
+                };
+                scope.values.insert(name.clone(), Value::from(value));
+            }
+        }
+        if op == STATUS {
+            let mut out = vec![];
+            for listing in &self.status {
+                client.list(&mut scope, listing, &mut out)?;
+            }
+            return Ok(Value::Array(out));
+        }
+        client.decide(&scope, decision.ok_or("Unsupported deployment action.")?)
     }
-    c.request(&format!("/v13/deployments{suffix}"), Some(body))
 }

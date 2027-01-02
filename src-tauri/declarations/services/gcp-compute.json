@@ -1,0 +1,39 @@
+{
+  "id": "gcp-compute",
+  "legacyProvider": "deployment",
+  "names": {
+    "en": "Compute Engine instances",
+    "ko": "Compute Engine 인스턴스"
+  },
+  "origins": [
+    "https://compute.googleapis.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "does": {
+    "deployment": {
+      "path": [
+        "compute",
+        "v1",
+        "projects",
+        "_",
+        "aggregated",
+        "instances"
+      ],
+      "status": [
+        {
+          "path": "{{path}}",
+          "each": "/items/*/instances",
+          "row": {
+            "text": {
+              "id": "/id",
+              "title": "/name",
+              "state": "/status"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

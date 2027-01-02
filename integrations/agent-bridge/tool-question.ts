@@ -16,7 +16,7 @@ export async function answerToolQuestion(result: unknown, input: Input, ask: Ask
   if (!question) return {result, input};
   const reply = await ask('question', question.question, undefined, [{question: question.question, multiSelect: false, options: question.choices.map(c => ({label: c.label}))}]);
   const chosen = reply.allow ? question.choices.find(c => c.label === reply.answers?.[question.question]) : undefined;
-  if (!chosen) return {result: {error: '사용자가 고르지 않았어요. 추측해서 다시 부르지 마세요.'}, input};
+  if (!chosen) return {result: {error: 'The user did not choose. Do not guess and call again.'}, input};
   const next = {...input, [question.field]: chosen.value};
   return {result: await again(next), input: next};
 }

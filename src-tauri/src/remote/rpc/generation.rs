@@ -17,7 +17,7 @@ impl Rpc<'_> {
                     let thread: String = self
                         .db
                         .query_row(
-                            "SELECT thread FROM creative_jobs WHERE id=? AND org=?",
+                            "SELECT thread_id AS thread FROM creative_jobs WHERE id=? AND org=?",
                             [id, org],
                             |r| r.get(0),
                         )
@@ -26,13 +26,20 @@ impl Rpc<'_> {
                 }
                 let mut result = creative::handle(&self.root, action)?;
                 if let Some(rows) = result.as_array_mut() {
-                    rows.retain(|row| self.session(row["thread"].as_str().unwrap_or("")).is_ok());
+                    rows.retain(|row| {
+                        self.session(row["sessionId"].as_str().unwrap_or(""))
+                            .is_ok()
+                    });
                 }
                 Ok(result)
             }
             "creative_index" => {
                 let org = field(args, "organization")?;
-                self.org(org)?;
+                if org != creative::EVERY_ORGANIZATION {
+                    self.org(org)?;
+                } else if !self.shares_all()? {
+                    return Ok(json!({"items":[],"total":0,"unavailable":[]}));
+                }
                 let mut result = creative::results(
                     &self.root,
                     org,

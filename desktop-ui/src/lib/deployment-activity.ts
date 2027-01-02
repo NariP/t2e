@@ -1,10 +1,7 @@
-const deploymentActivities = new Set([
-  "T2E · deployments",
-  "T2E · cloud_builds",
-  "T2E · github_actions",
-  "T2E · cloud_releases",
-]);
-
+import deployment from "../../../src-tauri/declarations/deployment-services.json" with {
+  type: "json",
+};
+const deploymentActivities = new Set([...deployment.ui.activities, deployment.ui.workflowActivity]);
 export function isDeploymentActivity(text: string): boolean {
   return deploymentActivities.has(text);
 }

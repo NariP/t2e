@@ -9,7 +9,7 @@ use crate::{
             database,
             fallback::{
                 self, ActiveProfileCrossRunnerStrategy, FallbackContext, FallbackStrategy,
-                LocalRunnerReadiness, CONTINUE_PROMPT,
+                LocalRunnerReadiness,
             },
             followups, turn_with_options, Turn,
         },
@@ -35,7 +35,7 @@ fn conversation(db: &mut Connection) -> String {
 fn fallback_requires_installation_and_login_and_never_rotates_profiles() {
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
-    profiles::ensure_schema(&db).unwrap();
+    profiles::ensure_defaults(&db).unwrap();
     db.execute("INSERT INTO runner_profiles(id,runner,label,account_hint,is_active,created_at,updated_at) VALUES('prof_claude_spare','claude','Spare','fixture',0,0,0)",[]).unwrap();
     let strategy = ActiveProfileCrossRunnerStrategy::new(LocalRunnerReadiness);
     let select = |current: RunnerId| {
@@ -83,7 +83,10 @@ fn fallback_requires_installation_and_login_and_never_rotates_profiles() {
     let next = followups::claim(&mut db, &source.id).unwrap().unwrap();
     assert_eq!(next.options.runner, Gemini);
     assert!(next.options.custom_profile_id.is_none());
-    assert_eq!(next.text, CONTINUE_PROMPT);
+    assert_eq!(
+        next.text,
+        fallback::continue_prompt(crate::language::Language::English)
+    );
     assert_eq!(
         profiles::active_profile(root.path(), Claude).unwrap().id,
         profiles::default_id(Claude)
@@ -118,7 +121,10 @@ fn fallback_finishes_the_limited_followup_before_later_requests_without_replayin
         calls,
         [
             ("first".into(), Claude),
-            (CONTINUE_PROMPT.into(), Codex),
+            (
+                fallback::continue_prompt(crate::language::Language::English).into(),
+                Codex,
+            ),
             ("second".into(), Claude),
             ("third".into(), Claude)
         ]
@@ -282,13 +288,13 @@ fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
         .to_owned();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','one');
-        INSERT INTO threads(id,space,title) VALUES('parent','bot','Plan');",
+        INSERT INTO threads(id,space_id,title) VALUES('parent','bot','Plan');",
     )
     .unwrap();
     let definition =
         json!({"name":"Planner","duty":"Plan","skills":[],"projects":[project],"runner":null});
     db.execute(
-        "INSERT INTO bot_config(bot,definition,revision) VALUES('bot',?,1)",
+        "INSERT INTO bot_config(bot_id,definition,revision) VALUES('bot',?,1)",
         [definition.to_string()],
     )
     .unwrap();
@@ -298,12 +304,12 @@ fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
         .unwrap()
         .to_owned();
     db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Analyze Slack','submitted')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,'Analyze Slack','submitted')",
         params![task, child],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?)",
+        "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?,?,?)",
         params![
             child,
             task,
@@ -311,7 +317,7 @@ fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
         ],
     )
     .unwrap();
-    db.execute("INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,'reading','',unixepoch())",params![child,task]).unwrap();
+    db.execute("INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,?,'reading','',unixepoch())",params![child,task]).unwrap();
     drop(db);
     assert_eq!(
         recover_after_restart(root.path()).unwrap(),
@@ -355,7 +361,7 @@ fn restarted_delegation_keeps_its_root_through_retry_and_reports_once() {
     assert_eq!(status, ("done".into(), true));
     let reports: i64 = db
         .query_row(
-            "SELECT count(*) FROM bot_receipts WHERE parent='parent' AND body='Analysis complete'",
+            "SELECT count(*) FROM bot_receipts WHERE parent_thread_id='parent' AND body='Analysis complete'",
             [],
             |r| r.get(0),
         )
@@ -368,14 +374,14 @@ fn request_roots_follow_mixed_links_and_stop_at_cycles_or_eight_hops() {
     use crate::workspace::model::decisions::root_request;
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(
-        "CREATE TABLE thread_decisions(thread TEXT,resume TEXT,root TEXT);
+        "CREATE TABLE thread_decisions(thread_id TEXT,resume TEXT,root TEXT);
         INSERT INTO thread_decisions VALUES('t','decision','restart');",
     )
     .unwrap();
     assert_eq!(root_request(&db, "t", "decision").unwrap(), "restart");
     db.execute_batch(
-        "CREATE TABLE restart_resume_links(thread TEXT,target TEXT,root TEXT);
-        CREATE TABLE runner_switches(thread TEXT,target TEXT,root TEXT);
+        "CREATE TABLE restart_resume_links(thread_id TEXT,target TEXT,root TEXT);
+        CREATE TABLE runner_switches(thread_id TEXT,target TEXT,root TEXT);
         INSERT INTO restart_resume_links VALUES('t','restart','switch');
         INSERT INTO runner_switches VALUES('t','switch','original');",
     )
@@ -392,37 +398,6 @@ fn request_roots_follow_mixed_links_and_stop_at_cycles_or_eight_hops() {
         .unwrap();
     }
     assert_eq!(root_request(&db, "t", "0").unwrap(), "8");
-}
-
-#[test]
-fn fixture_engines_require_a_test_or_isolated_environment() {
-    use fallback::RunnerReadiness;
-    let root = tempdir().unwrap();
-    std::fs::write(
-        root.path().join("fixture-engines.json"),
-        json!({"claude":{"installed":true,"subscription":true}}).to_string(),
-    )
-    .unwrap();
-    for (test, isolated, custom_root, expected_fixture) in [
-        (false, false, false, false),
-        (true, false, false, true),
-        (false, true, false, true),
-        (false, false, true, true),
-    ] {
-        let mut probed = false;
-        let ready = LocalRunnerReadiness::ready_with_probe(
-            Some(root.path()),
-            Claude,
-            fallback::fixture_allowed(test, isolated, custom_root),
-            || {
-                probed = true;
-                false
-            },
-        );
-        assert_eq!(probed, !expected_fixture);
-        assert_eq!(ready, expected_fixture);
-    }
-    assert!(LocalRunnerReadiness.is_ready(Some(root.path()), Claude));
 }
 
 #[test]
@@ -460,7 +435,7 @@ fn return_waits_for_last_window_and_never_overrides_manual_runner_after_restart(
     for manual in [false, true] {
         let home = tempdir().unwrap();
         let mut db = database(home.path()).unwrap();
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::test_support::NOW;
         let turn = Turn {
             id: conversation(&mut db),
             request: "limited".into(),
@@ -562,7 +537,7 @@ fn reselecting_the_automatic_runner_clears_return_even_after_quota_refresh() {
 fn bot_composer_preview_matches_the_next_run_without_changing_saved_returns() {
     let home = tempdir().unwrap();
     let db = database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('lead-bot','bot','Lead','org');INSERT INTO threads(id,space,title) VALUES('lead-chat','lead-bot','Chat'),('plain','today','Plain');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('lead-bot','bot','Lead','org');INSERT INTO threads(id,space_id,title) VALUES('lead-chat','lead-bot','Chat'),('plain','today','Plain');").unwrap();
     crate::profile::ProfileRoot(home.path().to_owned())
         .write(
             "preferences",
@@ -590,8 +565,8 @@ fn bot_composer_preview_matches_the_next_run_without_changing_saved_returns() {
     );
     let saved = serde_json::to_string(&Options::builtin(Gemini)).unwrap();
     db.execute(
-        "INSERT INTO runner_returns(thread,origin,profile,settings,target,reset,since) VALUES('lead-chat','old',?,?,'codex',?,0)",
-        rusqlite::params![profiles::default_id(Gemini), saved, chrono::Utc::now().timestamp() + 600],
+        "INSERT INTO runner_returns(thread_id,origin,profile,settings,target,reset,since) VALUES('lead-chat','old',?,?,'codex',?,0)",
+        rusqlite::params![profiles::default_id(Gemini), saved, crate::test_support::FAR],
     )
     .unwrap();
     let before = db.total_changes();
@@ -609,9 +584,9 @@ fn bot_composer_preview_matches_the_next_run_without_changing_saved_returns() {
 }
 
 fn p78_bot(db: &Connection) {
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Lead','org'),('p','project','Site','org');INSERT INTO threads(id,space,title) VALUES('chat','b','Chat');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Lead','org'),('p','project','Site','org');INSERT INTO threads(id,space_id,title) VALUES('chat','b','Chat');").unwrap();
     db.execute(
-        "INSERT INTO bot_config(bot,definition)VALUES('b',?)",
+        "INSERT INTO bot_config(bot_id,definition)VALUES('b',?)",
         [
             json!({"name":"Lead","runner":"gemini","duty":"Plan","skills":[],"projects":[]})
                 .to_string(),
@@ -674,8 +649,27 @@ fn p78_a7_followup_preserves_manual_runner() {
 }
 #[test]
 fn p78_a8_archived_parent_does_not_lose_design() {
-    for deletion in [false, true] {
+    for (deletion, language, notice) in [
+        (
+            false,
+            "en",
+            "The parent chat was archived or deleted, so the design review was skipped.",
+        ),
+        (
+            true,
+            "en",
+            "The parent chat was archived or deleted, so the design review was skipped.",
+        ),
+        (
+            false,
+            "ko",
+            "부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.",
+        ),
+    ] {
         let home = tempdir().unwrap();
+        crate::profile::ProfileRoot(home.path().into())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
         let mut db = database(home.path()).unwrap();
         p78_bot(&db);
         let child = crate::workspace::model::delegation::create(&db, "chat", "p", "plan", "design")
@@ -705,7 +699,7 @@ fn p78_a8_archived_parent_does_not_lose_design() {
             Ok("design answer".into())
         })
         .unwrap();
-        assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread=? AND (body='design answer' OR (role='system' AND body LIKE '%검토%'))",[&child],|r|r.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread_id=? AND (body='design answer' OR (role='system' AND body=?))",rusqlite::params![&child, notice],|r|r.get::<_,i64>(0)).unwrap(),2);
         assert_eq!(
             db.query_row("SELECT count(*) FROM bot_design_reviews", [], |r| r
                 .get::<_, i64>(0))
@@ -722,7 +716,7 @@ fn p78_a10_automatic_turns_do_not_count_as_repeat_requests() {
     let key = || uuid::Uuid::new_v4().to_string();
     let routine = key();
     let bot = key();
-    db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES(?,'x','b','chat','p','review','review','plan','check','running')",[&bot]).unwrap();
+    db.execute("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state) VALUES(?,'x','b','chat','p','review','review','plan','check','running')",[&bot]).unwrap();
     db.execute(
         "INSERT INTO restart_resume_links VALUES(?,'chat','root')",
         [&routine],

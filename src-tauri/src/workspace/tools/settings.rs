@@ -1,24 +1,110 @@
 use super::{approval, error, Context, Result};
 use crate::artifacts::manifest::{Content, SettingKind};
+use crate::language::Language;
+use crate::language::{packs, words};
+use crate::onboarding::RunnerId;
 use crate::profile::ProfileRoot;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
-const TIERS: [&str; 5] = ["lead", "design", "review", "build", "light"];
+const TIERS: [&str; 6] = ["lead", "design", "review", "build", "light", "polish"];
+
 const EFFORTS: [&str; 9] = [
     "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];
-const SCREEN: &str = "앱 화면에 바로 반영";
+#[path = "settings_git.rs"]
+mod git;
+#[path = "settings_presets.rs"]
+mod presets;
+
+#[derive(Clone, Copy)]
+enum Applied {
+    Screen,
+    AccountScope,
+    RunnerProfile,
+    Addon,
+    NextScoring,
+    NextCheck,
+    NextRun,
+    GuideAndMenu,
+    PetWindow,
+    RemoteAccess,
+    NextLaunch,
+    KeepAwake,
+    StallWarning,
+    NextReply,
+    PresetRemoved,
+}
+
+impl Applied {
+    fn said(self, language: Language) -> &'static str {
+        match self {
+            Self::Screen => language.text(
+                "Applies to the app screen right away",
+                "앱 화면에 바로 반영",
+            ),
+            Self::AccountScope => language.text(
+                "Applies right away to the shared account's organizations and connector choices",
+                "공용 계정 사용 조직과 커넥터 선택에 바로 반영",
+            ),
+            Self::RunnerProfile => language.text(
+                "Applies right away to the chat composer and the AI · Profiles settings",
+                "대화 입력창과 AI · 프로필 설정에 바로 반영",
+            ),
+            Self::Addon => language.text(
+                "Applies right away to the installed add-on's settings",
+                "설치된 애드온 설정에 바로 반영",
+            ),
+            Self::NextScoring => {
+                language.text("Applies from the next scoring", "다음 점수 매기기부터 적용")
+            }
+            Self::NextCheck => language.text("Applies from the next check", "다음 확인부터 적용"),
+            Self::NextRun => language.text("Applies from the next run", "다음 실행부터 적용"),
+            Self::GuideAndMenu => language.text(
+                "Applies right away to the connection guide and menu language",
+                "연결 가이드와 메뉴 언어에 바로 반영",
+            ),
+            Self::PetWindow => language.text(
+                "Applies right away to the T2E pet window on the desktop",
+                "바탕화면의 티투이 펫 창에 바로 반영",
+            ),
+            Self::RemoteAccess => language.text(
+                "Applies right away to remote access",
+                "원격 연결 상태에 바로 반영",
+            ),
+            Self::NextLaunch => language.text(
+                "Applies the next time the app opens",
+                "다음에 앱을 열 때부터 적용",
+            ),
+            Self::KeepAwake => language.text(
+                "Applies to keep awake within a minute",
+                "1분 안에 잠자기 방지에 반영",
+            ),
+            Self::StallWarning => language.text(
+                "Applies right away to stall warnings in run status",
+                "실행 현황의 멈춤 경고에 바로 반영",
+            ),
+            Self::NextReply => language.text(
+                "Applies from the next reply and newly assigned tasks",
+                "다음 답과 새로 맡기는 일부터 반영",
+            ),
+            Self::PresetRemoved => language.text(
+                "Bots that used this preset go back to the default preset",
+                "이 프리셋을 쓰던 봇은 기본 프리셋으로 돌아감",
+            ),
+        }
+    }
+}
 
 struct Item {
     key: String,
     label: String,
     choices: &'static str,
 }
-fn item(key: &str, label: &str, choices: &'static str) -> Item {
+fn item(key: &str, label: String, choices: &'static str) -> Item {
     Item {
         key: key.into(),
-        label: label.into(),
+        label,
         choices,
     }
 }
@@ -45,11 +131,11 @@ fn addon_choices(
         SettingKind::Enum => choices.join(" | "),
         SettingKind::Integer => match (min, max) {
             (Some(lo), Some(hi)) => format!("{lo}-{hi}"),
-            (Some(lo), None) => format!("{lo} 이상"),
-            (None, Some(hi)) => format!("{hi} 이하"),
-            (None, None) => "정수".into(),
+            (Some(lo), None) => format!("{lo} or more"),
+            (None, Some(hi)) => format!("{hi} or less"),
+            (None, None) => "integer".into(),
         },
-        SettingKind::String => "텍스트".into(),
+        SettingKind::String => "text".into(),
     }
 }
 
@@ -57,16 +143,17 @@ fn installed_addon_fields(root: &std::path::Path) -> Result<Vec<AddonField>> {
     let listed = crate::artifacts::handle(root, json!({"op":"list","context":null}))?;
     let mut fields = Vec::new();
     let mut seen = BTreeSet::new();
+    let language = Language::read(root);
     for item in listed.as_array().into_iter().flatten() {
         let Ok(manifest) = serde_json::from_value::<crate::artifacts::manifest::Manifest>(
             item["bundle"]["manifest"].clone(),
         ) else {
             continue;
         };
+        let addon_name = manifest.display_name(language).trim().to_owned();
         let Content::Addon { settings, .. } = manifest.content else {
             continue;
         };
-        let addon_name = manifest.name.trim().to_owned();
         let package_id = manifest.package_id;
         for spec in settings {
             let full_key = format!("addon.{package_id}.{}", spec.key);
@@ -89,103 +176,208 @@ fn installed_addon_fields(root: &std::path::Path) -> Result<Vec<AddonField>> {
     Ok(fields)
 }
 
+static RUNNER_CHOICES: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| RunnerId::ALL.map(RunnerId::name).join(" | "));
+static PREFERRED_CHOICES: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("{} | unset", *RUNNER_CHOICES));
+
 fn catalog(
+    language: Language,
     pet: bool,
     orgs_doc: &Value,
     addon_fields: &[AddonField],
     hidden_orgs: &BTreeSet<String>,
+    bots: &[(String, String)],
 ) -> Vec<Item> {
+    let text = |english: &str, korean: &str| language.text(english, korean).to_owned();
     let mut items = vec![
-        item("ui.theme", "테마", "light | dark"),
-        item("sidebar.collapsed", "사이드바 접기", "on | off"),
-        item("bot.motion", "봇 움직임", "on | off"),
+        item("ui.theme", text("Theme", "테마"), "light | dark"),
+        item(
+            "sidebar.collapsed",
+            text("Collapse sidebar", "사이드바 접기"),
+            "on | off",
+        ),
+        item("bot.motion", text("Bot motion", "봇 움직임"), "on | off"),
         item(
             "history.days",
-            "실행 기록 보관 일수",
-            "0-3650 (0 = 계속 보관)",
+            text("Days to keep run records", "실행 기록 보관 일수"),
+            "0-3650 (0 = keep forever)",
         ),
-        item("review.first", "첫 리뷰 실행기", "claude | codex | gemini"),
+        item(
+            "review.first",
+            text("First review runner", "첫 리뷰 실행기"),
+            &RUNNER_CHOICES,
+        ),
         item(
             "review.second",
-            "교차 리뷰 실행기",
-            "claude | codex | gemini",
+            text("Cross-review runner", "교차 리뷰 실행기"),
+            &RUNNER_CHOICES,
         ),
     ];
-    for runner_id in crate::onboarding::RunnerId::ALL {
+    for runner_id in RunnerId::ALL {
         let adapter = runner_id.adapter();
         let (id, name) = (adapter.name(), adapter.label());
         items.push(Item {
             key: format!("profile.{id}"),
-            label: format!("{name} 활성 프로필"),
-            choices: "프로필 ID 또는 별칭",
+            label: language.fill(
+                "{name} active profile",
+                "{name} 활성 프로필",
+                &[("name", &name)],
+            ),
+            choices: "profile ID or alias",
         });
         items.push(Item {
             key: format!("model.{id}"),
-            label: format!("{name} 기본 모델"),
-            choices: "모델 ID | default",
+            label: language.fill(
+                "{name} default model",
+                "{name} 기본 모델",
+                &[("name", &name)],
+            ),
+            choices: "model ID | default",
         });
         items.push(Item {
             key: format!("effort.{id}"),
-            label: format!("{name} 기본 에포트"),
+            label: language.fill(
+                "{name} default effort",
+                "{name} 기본 에포트",
+                &[("name", &name)],
+            ),
             choices: "default | none | minimal | low | medium | high | xhigh | max | ultra",
         });
     }
     for tier in TIERS {
-        for runner_id in crate::onboarding::RunnerId::ALL {
+        items.push(Item {
+            key: format!("tier.{tier}.preferred"),
+            label: language.fill(
+                "{tier} tier preferred AI",
+                "{tier} 등급 우선 AI",
+                &[("tier", &tier)],
+            ),
+            choices: &PREFERRED_CHOICES,
+        });
+        for runner_id in RunnerId::ALL {
             let adapter = runner_id.adapter();
             let (id, name) = (adapter.name(), adapter.label());
             items.push(Item {
                 key: format!("tier.{tier}.{id}.model"),
-                label: format!("{tier} 등급 {name} 모델"),
-                choices: "모델 ID | default",
+                label: language.fill(
+                    "{tier} tier {name} model",
+                    "{tier} 등급 {name} 모델",
+                    &[("tier", &tier), ("name", &name)],
+                ),
+                choices: "model ID | default",
             });
             items.push(Item {
                 key: format!("tier.{tier}.{id}.effort"),
-                label: format!("{tier} 등급 {name} 에포트"),
+                label: language.fill(
+                    "{tier} tier {name} effort",
+                    "{tier} 등급 {name} 에포트",
+                    &[("tier", &tier), ("name", &name)],
+                ),
                 choices: "default | none | minimal | low | medium | high | xhigh | max | ultra",
             });
         }
     }
+    items.push(item(
+        "tier-preset",
+        presets::label(&presets::Key::Names, bots, language),
+        presets::HOW,
+    ));
+    for (id, _) in bots {
+        items.push(Item {
+            key: format!("bot.{id}.tier-preset"),
+            label: presets::label(&presets::Key::Bot(id), bots, language),
+            choices: "preset name | default",
+        });
+    }
     items.extend([
-        item("debug.stalls", "디버그 (막힘 측정)", "on | off"),
-        item("privacy.enabled", "가리기", "on | off"),
         item(
-            "privacy.organizations",
-            "가릴 조직",
-            "조직 ID 목록 (쉼표) | none",
-        ),
-        item("privacy.bots", "가릴 봇", "봇 ID 목록 (쉼표) | none"),
-        item(
-            "privacy.shared",
-            "가린 봇이 다른 프로젝트에서 한 일도 가리기",
+            "debug.stalls",
+            text("Debug (measure stutter)", "디버그 (막힘 측정)"),
             "on | off",
         ),
-        item("language", "언어", "en | ko"),
-        item("remote.enabled", "원격 연결", "on | off"),
-        item("remote.restore", "원격 연결 자동 시작", "on | off"),
-        item("sleep.during-work", "작업 중 잠자기 방지", "on | off"),
-        item("sleep.window", "잠자기 방지 시간", "HH:MM-HH:MM | off"),
-        item("jobs.stall-minutes", "멈춤 경고 (분)", "1-1440"),
-        item("tasks.stale-hours", "멈춘 맡긴 일 정리 (시간)", "1-168"),
+        item(
+            "privacy.enabled",
+            text("Privacy mode", "가리기"),
+            "on | off",
+        ),
+        item(
+            "privacy.organizations",
+            text("Organizations to hide", "가릴 조직"),
+            "organization IDs (comma-separated) | none",
+        ),
+        item(
+            "privacy.bots",
+            text("Bots to hide", "가릴 봇"),
+            "bot IDs (comma-separated) | none",
+        ),
+        item(
+            "privacy.shared",
+            text(
+                "Also hide what hidden bots did in other projects",
+                "가린 봇이 다른 프로젝트에서 한 일도 가리기",
+            ),
+            "on | off",
+        ),
+        item("language", text("Language", "언어"), ""),
+        item(
+            "remote.enabled",
+            text("Remote access", "원격 연결"),
+            "on | off",
+        ),
+        item(
+            "remote.restore",
+            text("Start remote access automatically", "원격 연결 자동 시작"),
+            "on | off",
+        ),
+        item(
+            "sleep.during-work",
+            text("Keep awake while working", "작업 중 잠자기 방지"),
+            "on | off",
+        ),
+        item(
+            "sleep.window",
+            text("Keep-awake hours", "잠자기 방지 시간"),
+            "HH:MM-HH:MM | off",
+        ),
+        item(
+            "jobs.stall-minutes",
+            text("Stall warning (minutes)", "멈춤 경고 (분)"),
+            "1-1440",
+        ),
+        item(
+            "tasks.stale-hours",
+            text(
+                "Clear stalled assigned tasks (hours)",
+                "멈춘 맡긴 일 정리 (시간)",
+            ),
+            "1-168",
+        ),
         item(
             "learning.low-score",
-            "대화 반응 낮음 기준 (고침으로 봄)",
+            text(
+                "Low chat reaction threshold (counts as a correction)",
+                "대화 반응 낮음 기준 (고침으로 봄)",
+            ),
             "0-99",
         ),
         item(
             "learning.high-score",
-            "대화 반응 높음 기준 (통한 방법으로 봄)",
+            text(
+                "High chat reaction threshold (counts as what worked)",
+                "대화 반응 높음 기준 (통한 방법으로 봄)",
+            ),
             "1-100",
         ),
         item(
             "runs.heavy-slots",
-            "무거운 명령 동시 실행 수",
-            "0-8 (0 = 끄기)",
+            text("Heavy commands running at once", "무거운 명령 동시 실행 수"),
+            "0-8 (0 = off)",
         ),
         item(
             "runs.heavy-commands",
-            "무거운 명령 규칙",
-            "default | 프로그램 하위명령·옵션… ; …",
+            text("Heavy command rules", "무거운 명령 규칙"),
+            "default | program subcommand-option… ; …",
         ),
     ]);
     for org in orgs_doc["organizations"].as_array().into_iter().flatten() {
@@ -198,12 +390,20 @@ fn catalog(
         let name = org["name"].as_str().unwrap_or(id);
         items.push(Item {
             key: format!("org.{id}.name"),
-            label: format!("조직 이름 ({name})"),
-            choices: "텍스트 (1-120자)",
+            label: language.fill(
+                "Organization name ({name})",
+                "조직 이름 ({name})",
+                &[("name", &name)],
+            ),
+            choices: "text (1-120 characters)",
         });
         items.push(Item {
             key: format!("org.{id}.color"),
-            label: format!("조직 색 ({name})"),
+            label: language.fill(
+                "Organization color ({name})",
+                "조직 색 ({name})",
+                &[("name", &name)],
+            ),
             choices: "#RRGGBB",
         });
     }
@@ -228,14 +428,21 @@ fn catalog(
         let label = account["label"].as_str().unwrap_or(id);
         items.push(Item {
             key: format!("account.{id}.organizations"),
-            label: format!("계정 사용 조직 ({label})"),
-            choices: "조직 ID 목록 (쉼표) | all | none",
+            label: language.fill(
+                "Organizations using the account ({label})",
+                "계정 사용 조직 ({label})",
+                &[("label", &label)],
+            ),
+            choices: "organization IDs (comma-separated) | all | none",
         });
     }
     if pet {
         items.push(item(
             "addon.pet.window",
-            "데스크톱 펫 (바탕화면에서 보기)",
+            text(
+                "Desktop pet (show on desktop)",
+                "데스크톱 펫 (바탕화면에서 보기)",
+            ),
             "on | off",
         ));
     }
@@ -259,7 +466,8 @@ fn alias(key: &str) -> String {
         "t2e.bot-motion" => "bot.motion".into(),
         "t2e.debug" => "debug.stalls".into(),
         _ => {
-            if key.starts_with("org.") || key.starts_with("account.") || key.starts_with("addon.") {
+            let keeps_case = ["org.", "account.", "addon.", "tier-preset."];
+            if keeps_case.iter().any(|prefix| key.starts_with(prefix)) {
                 key.into()
             } else {
                 match key.strip_prefix("my-agent.") {
@@ -272,10 +480,14 @@ fn alias(key: &str) -> String {
 }
 
 fn defaults() -> Value {
+    let empty: Map<String, Value> = RunnerId::ALL
+        .into_iter()
+        .map(|id| (id.name().into(), json!("")))
+        .collect();
     json!({
-        "theme":"system","botMotion":true,"runHistoryDays":30,"firstReviewer":"claude","tiers":{},
-        "sidebarCollapsed":false,"models":{"claude":"","codex":"","gemini":""},
-        "efforts":{"claude":"","codex":"","gemini":""},"debug":false,
+        "theme":"system","botMotion":true,"runHistoryDays":30,"firstReviewer":RunnerId::ALL[0],"tiers":{},
+        "sidebarCollapsed":false,"models":empty,
+        "efforts":empty,"debug":false,
         "privacy":{"enabled":false,"organizations":[],"bots":[],"shared":true}
     })
 }
@@ -310,10 +522,13 @@ fn on(value: bool) -> String {
     if value { "on" } else { "off" }.into()
 }
 fn truth(raw: &str) -> Result<bool> {
-    match raw.trim().to_lowercase().as_str() {
-        "on" | "true" | "yes" | "켜기" | "켜" | "켬" | "켜짐" => Ok(true),
-        "off" | "false" | "no" | "끄기" | "꺼" | "끔" | "꺼짐" => Ok(false),
-        _ => Err("on 또는 off로 알려 주세요.".into()),
+    let input = raw.trim().to_lowercase();
+    if words("setting_on").contains(&input.as_str()) {
+        Ok(true)
+    } else if words("setting_off").contains(&input.as_str()) {
+        Ok(false)
+    } else {
+        Err("Use on or off.".into())
     }
 }
 fn default_text(value: &Value) -> String {
@@ -321,6 +536,35 @@ fn default_text(value: &Value) -> String {
         "" => "default".into(),
         v => v.into(),
     }
+}
+fn preferred_text(value: &Value, language: Language) -> String {
+    match value.as_str().and_then(|raw| raw.parse::<RunnerId>().ok()) {
+        Some(runner) => runner.name().into(),
+        None => language
+            .text(
+                "Not set (keeps the conversation's AI)",
+                "지정 안 함 (대화의 AI 그대로)",
+            )
+            .into(),
+    }
+}
+fn parse_runner(raw: &str) -> Result<RunnerId> {
+    raw.parse::<RunnerId>()
+        .map_err(|_| "Use claude, codex or gemini.".into())
+}
+fn set_preferred(runners: &mut Value, tier: &str, raw: &str) -> Result<()> {
+    if raw == "unset" {
+        if let Some(rows) = runners.as_object_mut() {
+            rows.remove(tier);
+        }
+    } else {
+        let runner = parse_runner(raw)?;
+        if !runners.is_object() {
+            *runners = json!({});
+        }
+        runners[tier] = json!(runner.name());
+    }
+    Ok(())
 }
 fn list_text(value: &Value) -> String {
     let rows: Vec<&str> = value
@@ -342,13 +586,13 @@ fn parse_clock(raw: &str) -> Result<u16> {
     let (h, m) = raw
         .trim()
         .split_once(':')
-        .ok_or("HH:MM-HH:MM 형식으로 알려 주세요.")?;
+        .ok_or("Use the HH:MM-HH:MM format.")?;
     let (h, m): (u16, u16) = (
-        h.parse().map_err(|_| "시간을 확인해 주세요.")?,
-        m.parse().map_err(|_| "분을 확인해 주세요.")?,
+        h.parse().map_err(|_| "Check the hour.")?,
+        m.parse().map_err(|_| "Check the minute.")?,
     );
     if h > 23 || m > 59 {
-        return Err("시간을 확인해 주세요.".into());
+        return Err("Check the time.".into());
     }
     Ok(h * 60 + m)
 }
@@ -382,6 +626,31 @@ fn load_organizations(profile: &ProfileRoot) -> Result<Value> {
     Ok(doc)
 }
 
+fn visible_bots(
+    db: &rusqlite::Connection,
+    hidden_orgs: &BTreeSet<String>,
+) -> Result<Vec<(String, String)>> {
+    let mut query = db
+        .prepare("SELECT id,name,org FROM spaces WHERE kind='bot' AND connected=1 ORDER BY name,id")
+        .map_err(error)?;
+    let rows = query
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(error)?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, _, org)| !hidden_orgs.contains(org))
+        .map(|(id, name, _)| (id, name))
+        .collect())
+}
+
 fn org_key(key: &str) -> Option<(&str, &str)> {
     let rest = key.strip_prefix("org.")?;
     let (id, field) = rest.rsplit_once('.')?;
@@ -394,13 +663,8 @@ fn account_key(key: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
-fn profile_key(key: &str) -> Option<crate::onboarding::RunnerId> {
-    match key.strip_prefix("profile.")? {
-        "claude" => Some(crate::onboarding::RunnerId::Claude),
-        "codex" => Some(crate::onboarding::RunnerId::Codex),
-        "gemini" => Some(crate::onboarding::RunnerId::Gemini),
-        _ => None,
-    }
+fn profile_key(key: &str) -> Option<RunnerId> {
+    key.strip_prefix("profile.")?.parse().ok()
 }
 
 struct Store<'a, F, G>
@@ -409,14 +673,16 @@ where
     G: FnMut(&std::path::Path, bool) -> Result<()>,
 {
     ctx: &'a Context<'a>,
+    language: Language,
     profile: ProfileRoot,
     preferences: Value,
-    onboarding: Value,
+    selected_language: String,
     organizations: Value,
     addon_settings: Value,
     addon_fields: Vec<AddonField>,
     runner_profiles: Vec<crate::onboarding::profiles::RunnerProfile>,
     hidden_orgs: BTreeSet<String>,
+    bots: Vec<(String, String)>,
     profile_selections: std::collections::BTreeMap<String, String>,
     pet: bool,
     sleep: (bool, Option<(u16, u16)>),
@@ -445,10 +711,7 @@ where
         } else {
             BTreeSet::new()
         };
-        let onboarding = profile
-            .read("onboarding")
-            .map_err(error)?
-            .unwrap_or(json!({}));
+        let selected_language = packs::current_code(&profile);
         let organizations = load_organizations(&profile)?;
         let addon_settings = profile
             .read("addon-settings")
@@ -463,13 +726,15 @@ where
         let sleep = crate::storage::sleep_preference(ctx.root, None)?;
         Ok(Self {
             ctx,
+            language: Language::read(ctx.root),
             profile,
             preferences,
-            onboarding,
+            selected_language,
             organizations,
             addon_settings,
             addon_fields,
             runner_profiles,
+            bots: visible_bots(ctx.db, &hidden_orgs)?,
             hidden_orgs,
             profile_selections: Default::default(),
             pet,
@@ -486,6 +751,14 @@ where
         self.remote_live.unwrap_or_else(|| (self.remote_status)())
     }
     fn get(&self, key: &str) -> Result<String> {
+        if let Some(preset) = presets::parse(key) {
+            return Ok(presets::get(
+                &self.preferences,
+                &preset,
+                &self.bots,
+                self.language,
+            ));
+        }
         if let Some((org_id, field)) = org_key(key) {
             let org = self.organizations["organizations"]
                 .as_array()
@@ -550,13 +823,17 @@ where
             "history.days" => p["runHistoryDays"].to_string(),
             "review.first" => default_text(&p["firstReviewer"]),
             "review.second" => {
-                let first = p["firstReviewer"].as_str().unwrap_or("claude");
-                match p["secondReviewer"].as_str() {
-                    Some(second @ ("claude" | "codex" | "gemini")) if second != first => second,
-                    _ if first == "codex" => "claude",
-                    _ => "codex",
-                }
-                .into()
+                let first = p["firstReviewer"]
+                    .as_str()
+                    .and_then(|s| s.parse::<RunnerId>().ok())
+                    .unwrap_or(RunnerId::ALL[0]);
+                p["secondReviewer"]
+                    .as_str()
+                    .and_then(|s| s.parse::<RunnerId>().ok())
+                    .filter(|second| *second != first)
+                    .unwrap_or(first.definition().reviewer)
+                    .name()
+                    .into()
             }
             "debug.stalls" => on(p["debug"] == true),
             "tasks.stale-hours" => crate::workspace::model::stale_tasks::hours(p).to_string(),
@@ -576,10 +853,7 @@ where
             "privacy.organizations" => list_text(&p["privacy"]["organizations"]),
             "privacy.bots" => list_text(&p["privacy"]["bots"]),
             "privacy.shared" => on(p["privacy"]["shared"] != false),
-            "language" => match self.onboarding["language"].as_str() {
-                Some("ko") => "ko".into(),
-                _ => "en".into(),
-            },
+            "language" => self.selected_language.clone(),
             "addon.pet.window" => on(self.pet),
             "remote.enabled" => on(self.remote_connected()),
             "remote.restore" => on(match self.remote {
@@ -605,6 +879,9 @@ where
                 match parts.as_slice() {
                     ["model", runner] => default_text(&p["models"][*runner]),
                     ["effort", runner] => default_text(&p["efforts"][*runner]),
+                    ["tier", tier, "preferred"] => {
+                        preferred_text(&p["tierRunners"][*tier], self.language)
+                    }
                     ["tier", tier, runner, field] => {
                         default_text(&p["tiers"][*tier][*runner][*field])
                     }
@@ -613,13 +890,22 @@ where
             }
         })
     }
-    fn set(&mut self, key: &str, raw: &str) -> Result<&'static str> {
+    fn set(&mut self, key: &str, raw: &str) -> Result<Applied> {
         let raw = raw.trim();
+        if let Some(preset) = presets::parse(key) {
+            if let presets::Key::Bot(id) = &preset {
+                if !self.bots.iter().any(|(bot, _)| bot == id) {
+                    return Err("Bot not found. Call bots to list the bot IDs.".into());
+                }
+            }
+            self.dirty.insert("preferences");
+            return presets::set(&mut self.preferences, &preset, raw, &EFFORTS);
+        }
         if let Some((org_id, field)) = org_key(key) {
             if field == "name" {
                 if raw.is_empty() || raw.chars().count() > 120 || raw.chars().any(char::is_control)
                 {
-                    return Err("조직 이름은 1자 이상 120자 이하로 알려 주세요.".into());
+                    return Err("Use an organization name of 1 to 120 characters.".into());
                 }
                 let duplicate = self.organizations["organizations"]
                     .as_array()
@@ -632,7 +918,7 @@ where
                                 .is_some_and(|n| n.trim().eq_ignore_ascii_case(raw))
                     });
                 if duplicate {
-                    return Err("이미 사용 중인 조직 이름이에요.".into());
+                    return Err("That organization name is already in use.".into());
                 }
             } else {
                 let lower = raw.to_ascii_lowercase();
@@ -640,7 +926,7 @@ where
                     || !lower.starts_with('#')
                     || !lower[1..].bytes().all(|b| b.is_ascii_hexdigit())
                 {
-                    return Err("색상은 #RRGGBB 형식으로 알려 주세요.".into());
+                    return Err("Use a color in the #RRGGBB format.".into());
                 }
             }
             let row = self.organizations["organizations"]
@@ -653,7 +939,7 @@ where
                 raw.to_owned()
             });
             self.dirty.insert("organizations");
-            return Ok(SCREEN);
+            return Ok(Applied::Screen);
         }
         if let Some(acc_id) = account_key(key) {
             let valid_orgs: Vec<String> = self.organizations["organizations"]
@@ -665,10 +951,12 @@ where
             let mut next_scope: Vec<String> = Vec::new();
             if raw.eq_ignore_ascii_case("all") {
                 next_scope = valid_orgs.clone();
-            } else if !matches!(raw.to_ascii_lowercase().as_str(), "none" | "없음" | "") {
+            } else if !raw.is_empty()
+                && !words("setting_none").contains(&raw.to_ascii_lowercase().as_str())
+            {
                 for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     if !valid_orgs.iter().any(|o| o == entry) {
-                        return Err(format!("알 수 없는 조직 ID예요: {entry}"));
+                        return Err(format!("Unknown organization ID: {entry}"));
                     }
                     if !next_scope.iter().any(|o| o == entry) {
                         next_scope.push(entry.to_owned());
@@ -696,14 +984,15 @@ where
                 });
             }
             self.dirty.insert("organizations");
-            return Ok("공용 계정 사용 조직과 커넥터 선택에 바로 반영");
+            return Ok(Applied::AccountScope);
         }
         if let Some(runner_id) = profile_key(key) {
             if raw.is_empty() {
-                return Err("전환할 프로필 ID나 이름을 알려 주세요.".into());
+                return Err("Give the profile ID or name to switch to.".into());
             }
             if crate::onboarding::profiles::is_busy(runner_id) {
-                return Err(crate::onboarding::profiles::BUSY_ERROR.into());
+                return Err(crate::onboarding::profiles::Refusal::Busy
+                    .said(crate::language::Language::read(self.ctx.root)));
             }
             let candidates: Vec<_> = self
                 .runner_profiles
@@ -721,15 +1010,11 @@ where
                     [only] => *only,
                     [] => {
                         return Err(format!(
-                            "일치하는 {} 프로필이 없어요: {raw}",
+                            "No {} profile matches: {raw}",
                             runner_id.adapter().label()
                         ))
                     }
-                    _ => {
-                        return Err(
-                            "같은 이름의 프로필이 여럿 있어요. 프로필 ID로 알려 주세요.".into()
-                        )
-                    }
+                    _ => return Err("Several profiles have this name. Use the profile ID.".into()),
                 }
             };
             let is_hidden = chosen
@@ -737,40 +1022,35 @@ where
                 .as_deref()
                 .is_some_and(|org| self.hidden_orgs.contains(org));
             if !chosen.is_active && is_hidden {
-                return Err("가린 조직의 프로필은 선택할 수 없어요.".into());
+                return Err("A profile in a hidden organization can't be chosen.".into());
             }
             self.profile_selections
                 .insert(key.to_owned(), chosen.id.clone());
             self.dirty.insert("runner_profiles");
-            return Ok("대화 입력창과 AI · 프로필 설정에 바로 반영");
+            return Ok(Applied::RunnerProfile);
         }
         if key != "addon.pet.window" {
             if let Some(spec) = self.addon_fields.iter().find(|f| f.full_key == key) {
                 let value = match spec.kind {
                     SettingKind::Boolean => json!(truth(raw)?),
                     SettingKind::Enum => {
-                        let matched =
-                            spec.choices
-                                .iter()
-                                .find(|c| c.as_str() == raw)
-                                .ok_or_else(|| {
-                                    format!(
-                                        "다음 중 하나로 알려 주세요: {}",
-                                        spec.choices.join(", ")
-                                    )
-                                })?;
+                        let matched = spec
+                            .choices
+                            .iter()
+                            .find(|c| c.as_str() == raw)
+                            .ok_or_else(|| format!("Use one of: {}", spec.choices.join(", ")))?;
                         json!(matched)
                     }
                     SettingKind::Integer => {
-                        let n: i64 = raw.parse().map_err(|_| "정수로 알려 주세요.".to_owned())?;
+                        let n: i64 = raw.parse().map_err(|_| "Use a whole number.".to_owned())?;
                         if spec.min.is_some_and(|m| n < m) || spec.max.is_some_and(|m| n > m) {
-                            return Err("허용 범위를 벗어난 숫자예요.".into());
+                            return Err("The number is outside the allowed range.".into());
                         }
                         json!(n)
                     }
                     SettingKind::String => {
                         if raw.len() > 512 || raw.chars().any(char::is_control) {
-                            return Err("텍스트는 512자 이하로 알려 주세요.".into());
+                            return Err("Use text of 512 characters or fewer.".into());
                         }
                         json!(raw)
                     }
@@ -783,7 +1063,7 @@ where
                 }
                 self.addon_settings[&spec.package_id][&spec.setting_key] = value;
                 self.dirty.insert("addon-settings");
-                return Ok("설치된 애드온 설정에 바로 반영");
+                return Ok(Applied::Addon);
             }
         }
         let store = match key {
@@ -801,30 +1081,29 @@ where
         match key {
             "ui.theme" => match raw {
                 "light" | "dark" => p["theme"] = json!(raw),
-                _ => return Err("light 또는 dark로 알려 주세요.".into()),
+                _ => return Err("Use light or dark.".into()),
             },
             "sidebar.collapsed" => p["sidebarCollapsed"] = json!(truth(raw)?),
             "bot.motion" => p["botMotion"] = json!(truth(raw)?),
             "history.days" => match raw.parse::<u16>() {
                 Ok(days) if days <= 3650 => p["runHistoryDays"] = json!(days),
-                _ => return Err("0에서 3650 사이의 일수로 알려 주세요.".into()),
+                _ => return Err("Use a number of days from 0 to 3650.".into()),
             },
             "review.first" => {
-                if !matches!(raw, "claude" | "codex" | "gemini") {
-                    return Err("claude, codex 또는 gemini로 알려 주세요.".into());
-                }
+                let id = parse_runner(raw)?;
                 p["firstReviewer"] = json!(raw);
                 if p["secondReviewer"].as_str() == Some(raw) {
-                    p["secondReviewer"] = json!(if raw == "claude" { "codex" } else { "claude" });
+                    p["secondReviewer"] = json!(id.definition().first_reviewer);
                 }
             }
             "review.second" => {
-                if !matches!(raw, "claude" | "codex" | "gemini") {
-                    return Err("claude, codex 또는 gemini로 알려 주세요.".into());
-                }
-                let current_first = p["firstReviewer"].as_str().unwrap_or("claude").to_owned();
+                let id = parse_runner(raw)?;
+                let current_first = p["firstReviewer"]
+                    .as_str()
+                    .unwrap_or(RunnerId::ALL[0].name())
+                    .to_owned();
                 if current_first == raw {
-                    p["firstReviewer"] = json!(if raw == "claude" { "codex" } else { "claude" });
+                    p["firstReviewer"] = json!(id.definition().first_reviewer);
                 }
                 p["secondReviewer"] = json!(raw);
             }
@@ -835,34 +1114,34 @@ where
                     .parse::<i64>()
                     .ok()
                     .filter(|n| (0..=100).contains(n))
-                    .ok_or("0에서 100 사이의 점수로 알려 주세요.")?;
+                    .ok_or("Use a score from 0 to 100.")?;
                 let (low, high) = if key == "learning.low-score" {
                     (value, current.high)
                 } else {
                     (current.low, value)
                 };
                 if low >= high {
-                    return Err("낮음 기준은 높음 기준보다 작아야 해요.".into());
+                    return Err("The low threshold must be lower than the high threshold.".into());
                 }
                 p["learning"] = json!({"low":low,"high":high});
-                return Ok("다음 점수 매기기부터 적용");
+                return Ok(Applied::NextScoring);
             }
             "tasks.stale-hours" => {
                 match raw.parse::<u8>() {
                     Ok(hours) if (1..=168).contains(&hours) => p["taskStaleHours"] = json!(hours),
-                    _ => return Err("1에서 168 사이의 시간으로 알려 주세요.".into()),
+                    _ => return Err("Use a number of hours from 1 to 168.".into()),
                 }
-                return Ok("다음 확인부터 적용");
+                return Ok(Applied::NextCheck);
             }
             "runs.heavy-slots" => {
                 match raw.parse::<u8>() {
                     Ok(slots) if slots <= 8 => p["heavySlots"] = json!(slots),
-                    _ => return Err("0에서 8 사이의 수로 알려 주세요 (0 = 끄기).".into()),
+                    _ => return Err("Use a number from 0 to 8 (0 turns it off).".into()),
                 }
-                return Ok("다음 실행부터 적용");
+                return Ok(Applied::NextRun);
             }
             "runs.heavy-commands" => {
-                if matches!(raw, "default" | "자동" | "기본값") {
+                if words("setting_auto").contains(&raw) {
                     p["heavyCommands"] = Value::Null;
                 } else {
                     let rules = crate::heavy_gate::parse_rules(raw)?;
@@ -871,12 +1150,12 @@ where
                         .map(|rule| crate::heavy_gate::rules_text(std::slice::from_ref(rule)))
                         .collect::<Vec<_>>());
                 }
-                return Ok("다음 실행부터 적용");
+                return Ok(Applied::NextRun);
             }
             "privacy.enabled" => p["privacy"]["enabled"] = json!(truth(raw)?),
             "privacy.shared" => p["privacy"]["shared"] = json!(truth(raw)?),
             "privacy.organizations" | "privacy.bots" => {
-                let ids: Vec<String> = if matches!(raw, "none" | "없음" | "") {
+                let ids: Vec<String> = if raw.is_empty() || words("setting_none").contains(&raw) {
                     vec![]
                 } else {
                     raw.split(',')
@@ -885,24 +1164,29 @@ where
                         .collect()
                 };
                 if ids.iter().any(|id| id.len() > 80) {
-                    return Err("ID를 확인해 주세요.".into());
+                    return Err("Check the IDs.".into());
                 }
                 p["privacy"][key.trim_start_matches("privacy.")] = json!(ids);
             }
-            "language" => match raw {
-                "en" | "ko" => {
-                    self.onboarding["language"] = json!(raw);
-                    return Ok("연결 가이드와 메뉴 언어에 바로 반영");
+            "language" => {
+                let status = packs::chat_status(&self.profile)?;
+                if status.name(raw).is_none() {
+                    return Err(self.language.fill(
+                        "Choose one of these languages: {choices}.",
+                        "다음 언어 중 하나를 골라 주세요: {choices}.",
+                        &[("choices", &status.choices())],
+                    ));
                 }
-                _ => return Err("en 또는 ko로 알려 주세요.".into()),
-            },
+                self.selected_language = raw.into();
+                return Ok(Applied::GuideAndMenu);
+            }
             "addon.pet.window" => {
                 self.pet = truth(raw)?;
-                return Ok("바탕화면의 티투이 펫 창에 바로 반영");
+                return Ok(Applied::PetWindow);
             }
             "remote.enabled" => {
                 self.remote_live = Some(truth(raw)?);
-                return Ok("원격 연결 상태에 바로 반영");
+                return Ok(Applied::RemoteAccess);
             }
             "remote.restore" => {
                 let enabled = truth(raw)?;
@@ -910,40 +1194,45 @@ where
                     && !crate::remote::restore_on_launch_with(self.ctx.db, None, connected)?
                     && !connected
                 {
-                    return Err("원격 연결을 먼저 켠 뒤에 자동 시작을 켤 수 있어요.".into());
+                    return Err("Turn on remote access before turning on automatic start.".into());
                 }
                 self.remote = Some(enabled);
-                return Ok("다음에 앱을 열 때부터 적용");
+                return Ok(Applied::NextLaunch);
             }
             "sleep.during-work" => {
                 self.sleep.0 = truth(raw)?;
-                return Ok("1분 안에 잠자기 방지에 반영");
+                return Ok(Applied::KeepAwake);
             }
             "sleep.window" => {
-                self.sleep.1 = if matches!(raw, "off" | "끄기" | "없음") {
+                self.sleep.1 = if words("sleep_off").contains(&raw) {
                     None
                 } else {
-                    let (start, end) = raw
-                        .split_once('-')
-                        .ok_or("HH:MM-HH:MM 형식으로 알려 주세요.")?;
+                    let (start, end) = raw.split_once('-').ok_or("Use the HH:MM-HH:MM format.")?;
                     let window = (parse_clock(start)?, parse_clock(end)?);
                     if window.0 == window.1 {
-                        return Err("시작과 끝 시간을 다르게 알려 주세요.".into());
+                        return Err("Use different start and end times.".into());
                     }
                     Some(window)
                 };
-                return Ok("1분 안에 잠자기 방지에 반영");
+                return Ok(Applied::KeepAwake);
             }
             "jobs.stall-minutes" => {
                 match raw.parse::<i64>() {
                     Ok(minutes) if (1..=1440).contains(&minutes) => self.stall = Some(minutes),
-                    _ => return Err("1에서 1440 사이의 분으로 알려 주세요.".into()),
+                    _ => return Err("Use a number of minutes from 1 to 1440.".into()),
                 }
-                return Ok("실행 현황의 멈춤 경고에 바로 반영");
+                return Ok(Applied::StallWarning);
             }
             _ => {
                 let parts: Vec<&str> = key.split('.').collect();
-                let value = if matches!(raw, "default" | "자동" | "기본값") {
+                if let ["tier", tier, "preferred"] = parts.as_slice() {
+                    if !TIERS.contains(tier) {
+                        return Err(format!("Unknown setting: {key}"));
+                    }
+                    set_preferred(&mut p["tierRunners"], tier, raw)?;
+                    return Ok(Applied::Screen);
+                }
+                let value = if words("setting_auto").contains(&raw) {
                     ""
                 } else {
                     raw
@@ -954,7 +1243,10 @@ where
                     _ => return Err(format!("Unknown setting: {key}")),
                 };
                 if field == "effort" && !EFFORTS.contains(&value) {
-                    return Err("에포트 값을 확인해 주세요.".into());
+                    return Err(
+                        "Use an effort of default, none, minimal, low, medium, high, xhigh, max or ultra."
+                            .into(),
+                    );
                 }
                 if field == "model"
                     && (value.len() > 128
@@ -962,7 +1254,7 @@ where
                             c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-')
                         }))
                 {
-                    return Err("모델 ID를 확인해 주세요.".into());
+                    return Err("Check the model ID.".into());
                 }
                 match parts.as_slice() {
                     ["model", runner] => p["models"][*runner] = json!(value),
@@ -978,7 +1270,7 @@ where
                 }
             }
         }
-        Ok(SCREEN)
+        Ok(Applied::Screen)
     }
     fn save(&mut self) -> Result<()> {
         if self.dirty.contains("remote_live") {
@@ -993,10 +1285,7 @@ where
                     .profile
                     .write("preferences", &self.preferences)
                     .map_err(error)?,
-                "onboarding" => self
-                    .profile
-                    .write("onboarding", &self.onboarding)
-                    .map_err(error)?,
+                "onboarding" => packs::chat_choose(&self.profile, &self.selected_language)?,
                 "organizations" => self
                     .profile
                     .write("organizations", &self.organizations)
@@ -1057,6 +1346,19 @@ pub(super) fn call_with_remote(
     remote_set: impl FnMut(&std::path::Path, bool) -> Result<()>,
 ) -> Result<Value> {
     let changes = requested(args);
+    for (key, value) in &changes {
+        if key == "language"
+            && (value.starts_with("create:") || value.starts_with("delete:") || value == "cancel")
+        {
+            if ctx.read_only {
+                return Err("This conversation is read-only; it cannot change settings.".into());
+            }
+            if changes.len() != 1 {
+                return Err("Submit each language pack action separately.".into());
+            }
+            return pack_action(ctx, args, value);
+        }
+    }
     if args["key"] == "chrome.links" || changes.iter().any(|(key, _)| key == "chrome.links") {
         if !changes.is_empty() && ctx.read_only {
             return Err("This conversation is read-only; it cannot change settings.".into());
@@ -1074,6 +1376,13 @@ pub(super) fn call_with_remote(
     }
     let installed = crate::desktop_pet::require(&ProfileRoot(ctx.root.to_path_buf())).is_ok();
     let mut store = Store::open(ctx, remote_status, remote_set)?;
+    if args["key"]
+        .as_str()
+        .is_some_and(|key| git::matches(&alias(key)))
+        || changes.iter().any(|(key, _)| git::matches(key))
+    {
+        return git::call(&mut store, args, &changes);
+    }
     let hidden_orgs: BTreeSet<String> = if store.preferences["privacy"]["enabled"] == true {
         store.preferences["privacy"]["organizations"]
             .as_array()
@@ -1084,17 +1393,29 @@ pub(super) fn call_with_remote(
     } else {
         BTreeSet::new()
     };
-    let items = catalog(
+    let bots = store.bots.clone();
+    let language = store.language;
+    let mut items = catalog(
+        language,
         installed,
         &store.organizations,
         &store.addon_fields,
         &hidden_orgs,
+        &bots,
     );
+    if let Some(key) = args["key"].as_str() {
+        if let Some(preset @ presets::Key::Preferred { .. }) = presets::parse(key) {
+            items.push(item(
+                key,
+                presets::label(&preset, &bots, language),
+                "claude | codex | gemini | unset",
+            ));
+        }
+    }
     let label = |key: &str| {
-        items
-            .iter()
-            .find(|i| i.key == key)
-            .map(|i| i.label.clone())
+        let listed = items.iter().find(|i| i.key == key).map(|i| i.label.clone());
+        listed
+            .or_else(|| presets::parse(key).map(|preset| presets::label(&preset, &bots, language)))
             .ok_or_else(|| {
                 format!("Unknown setting: {key}. Call settings with {{}} to list every key.")
             })
@@ -1110,24 +1431,59 @@ pub(super) fn call_with_remote(
     if changes.is_empty() {
         let only = args["key"].as_str().map(alias);
         let mut rows = vec![];
-        let mut show = String::from("현재 설정");
+        let mut show = String::from(language.text("Current settings", "현재 설정"));
         for i in items
             .iter()
             .filter(|i| only.as_deref().is_none_or(|k| k == i.key))
         {
             let value = store.get(&i.key)?;
-            let choices = choices_for(&i.key, i.choices);
             show.push_str(&format!("\n- {} ({}): {}", i.label, i.key, value));
+            let choices = if i.key == "language" {
+                let status = packs::chat_status(&store.profile)?;
+                if let Some(name) = status.name(&value) {
+                    show.push_str(&format!(" · {name}"));
+                }
+                let choices = status.choices();
+                show.push_str(" · ");
+                show.push_str(&language.fill(
+                    "Choose from {choices}.",
+                    "{choices} 중에서 고를 수 있어요.",
+                    &[("choices", &choices)],
+                ));
+                choices
+            } else {
+                choices_for(&i.key, i.choices)
+            };
             rows.push(json!({"key":i.key,"label":i.label,"value":value,"choices":choices}));
         }
         if only.is_none() {
-            rows.push(json!({"key":"chrome.links","label":"Chrome 링크 기본 프로필","choices":"settings {key: chrome.links}"}));
-            show.push_str("\n- Chrome 링크 기본 프로필 (chrome.links)");
+            for (key, label) in [
+                ("git.authors", language.text("Git authors", "Git 작성자")),
+                (
+                    "git.default",
+                    language.text("Default Git author", "기본 Git 작성자"),
+                ),
+            ] {
+                rows.push(json!({"key":key,"label":label,"choices":"settings {key: git.authors}"}));
+                show.push_str(&format!("\n- {label} ({key})"));
+            }
+            let chrome = language.text(
+                "Default Chrome profile for links",
+                "Chrome 링크 기본 프로필",
+            );
+            rows.push(json!({"key":"chrome.links","label":chrome,"choices":"settings {key: chrome.links}"}));
+            show.push_str(&format!("\n- {chrome} (chrome.links)"));
         }
         if rows.is_empty() {
             label(only.as_deref().unwrap_or(""))?;
         }
-        return Ok(json!({"settings":rows,"show":show}));
+        let mut result = json!({"settings":rows,"show":show});
+        if only.as_deref() == Some("language") || only.is_none() {
+            let status = packs::chat_status(&store.profile)?;
+            result["job"] = json!(status.job());
+            result["packError"] = json!(status.error);
+        }
+        return Ok(result);
     }
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot change settings.".into());
@@ -1139,7 +1495,7 @@ pub(super) fn call_with_remote(
         for (key, _) in &changes {
             if let Some((org_id, _)) = org_key(key) {
                 if org_id != scope_org {
-                    return Err("이 대화에서는 다른 조직의 설정을 바꿀 수 없어요.".into());
+                    return Err("This chat can't change another organization's settings.".into());
                 }
             }
             if let Some(acc_id) = account_key(key) {
@@ -1154,7 +1510,9 @@ pub(super) fn call_with_remote(
                             .is_some_and(|s| s.iter().any(|o| o == scope_org.as_str()))
                     });
                 if !in_scope {
-                    return Err("이 대화의 조직에 연결된 계정만 바꿀 수 있어요.".into());
+                    return Err(
+                        "Only accounts linked to this chat's organization can be changed.".into(),
+                    );
                 }
             }
         }
@@ -1165,21 +1523,20 @@ pub(super) fn call_with_remote(
         .collect::<Result<_>>()?;
     let mut applied = vec![];
     for (key, value) in &changes {
-        let scope = store
-            .set(key, value)
-            .map_err(|e| format!("{}: {e}", label(key).unwrap_or_default()))?;
+        let scope = store.set(key, value).map_err(|e| format!("{key}: {e}"))?;
         applied.push(scope);
     }
     let needs_approval = changes.iter().any(|(key, _)| {
         key == "remote.enabled" || account_key(key).is_some() || profile_key(key).is_some()
     });
     let mut rows = vec![];
-    let mut show = String::from("바꾼 설정");
+    let mut show = String::from(language.text("Changed settings", "바꾼 설정"));
     let mut preview = Vec::new();
     let mut seen = Map::new();
     for (((key, _), old), scope) in changes.iter().zip(before).zip(applied) {
         let value = store.get(key)?;
         let name = label(key)?;
+        let scope = scope.said(language);
         show.push_str(&format!("\n- {name} ({key}): {old} → {value} · {scope}"));
         preview.push(format!("{name} ({key}): {old} → {value}"));
         seen.insert(key.clone(), json!(value));
@@ -1190,7 +1547,9 @@ pub(super) fn call_with_remote(
         let request = approval::Ask {
             tool: "settings",
             call: &call_key,
-            title: "티투이 설정 변경".into(),
+            title: language
+                .text("Change T2E settings", "티투이 설정 변경")
+                .into(),
             details: preview.join("\n"),
             operation: "update",
         };
@@ -1201,6 +1560,82 @@ pub(super) fn call_with_remote(
     store.save()?;
     Ok(json!({"changed":rows,"values":seen,"show":show}))
 }
+fn pack_action(ctx: &Context, args: &Value, value: &str) -> Result<Value> {
+    let root = ProfileRoot(ctx.root.into());
+    let language = Language::read(ctx.root);
+    let status = packs::chat_status(&root)?;
+    let show = if value == "cancel" {
+        if status.job().is_none_or(|job| !job.running) {
+            return Err(language
+                .text(
+                    "No language pack is being created.",
+                    "만드는 중인 언어팩이 없어요.",
+                )
+                .into());
+        }
+        packs::chat_cancel(&root)?;
+        language
+            .text("Cancellation requested.", "취소를 요청했어요.")
+            .to_owned()
+    } else {
+        let (action, key) = value.split_once(':').ok_or("Specify a language.")?;
+        let (title, details) = if action == "create" {
+            (
+                language.text("Create language pack", "언어팩 만들기"),
+                language.fill(
+                    "Create the {name} language pack? This counts toward your light AI usage limit.",
+                    "{name} 언어팩을 만들면 가벼움 등급 AI 사용량이 차감돼요.",
+                    &[("name", &key)],
+                ),
+            )
+        } else {
+            let name = status
+                .name(key)
+                .filter(|_| !matches!(key, "en" | "ko"))
+                .ok_or("Choose an installed language pack.")?;
+            (
+                language.text("Delete language pack", "언어팩 지우기"),
+                language.fill(
+                    "Delete the {name} language pack ({code})?",
+                    "{name} 언어팩({code})을 지울까요?",
+                    &[("name", &name), ("code", &key)],
+                ),
+            )
+        };
+        let call = json!({"language":value}).to_string();
+        if let Some(ask) = approval::granted(
+            ctx,
+            args,
+            approval::Ask {
+                tool: "settings",
+                call: &call,
+                title: title.into(),
+                details,
+                operation: "update",
+            },
+        )? {
+            return Ok(ask);
+        }
+        if action == "create" {
+            let name = packs::chat_create(&root, key)?;
+            language.fill(
+                "Started creating the {name} language pack.",
+                "{name} 언어팩을 만들기 시작했어요.",
+                &[("name", &name)],
+            )
+        } else {
+            packs::chat_delete(&root, key)?;
+            Language::read(ctx.root).fill(
+                "Deleted the {code} language pack.",
+                "{code} 언어팩을 지웠어요.",
+                &[("code", &key)],
+            )
+        }
+    };
+    let current = packs::chat_status(&root)?;
+    Ok(json!({"show":show,"values":{"language":current.active_code()},"job":current.job()}))
+}
+
 pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
     call_with_remote(
         ctx,

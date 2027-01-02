@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planPresentation } from "../../integrations/agent-bridge/approval-plan.ts";
 import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
+import { showIn } from "../../integrations/agent-bridge/language.ts";
 import {
   RunApprovals,
   approvalScope,
@@ -220,7 +221,7 @@ test("only an explicit run-wide answer stops later asks for the same kind, and l
   assert.equal(h.asked.length, 3);
   assert.equal(h.activity.length, 1);
   assert.equal(h.activity[0].type, "activity");
-  assert.match(h.activity[0].text, /자동 허용/);
+  assert.match(h.activity[0].text, /^Allowed automatically · /);
   assert.match(h.activity[0].detail, /pnpm test --filter ui/);
   const other = step("pnpm build");
   await h.approvals.approve(h.ask, "Bash", other.card, { scope: other.scope });
@@ -266,7 +267,7 @@ test("an approved plan lets its own steps run and keeps asking for anything outs
   );
   assert.equal(plan.presentation.steps.length, 3);
   assert.equal(plan.presentation.steps[0].caution, undefined);
-  assert.match(plan.presentation.steps[2].caution, /주의/);
+  assert.match(plan.presentation.steps[2].caution, /^Caution: /);
   assert.equal(plan.presentation.description, "Run the checks and open the changelog page");
   h.replies.push({ allow: true });
   assert.equal((await h.approvals.approvePlan(h.ask, plan)).allow, true);
@@ -286,7 +287,7 @@ test("an approved plan lets its own steps run and keeps asking for anything outs
   assert.equal(h.asked.length, 1);
   assert.deepEqual(
     h.activity.map((e) => e.text.split(" · ")[0]),
-    ["계획대로 실행", "계획대로 실행", "계획대로 실행", "계획대로 실행"],
+    ["Ran as planned", "Ran as planned", "Ran as planned", "Ran as planned"],
   );
   await run("Bash", { command: "pnpm test --watch" });
   await run("browser", { action: "evaluate", tabId: "t1" }, { tab: tab("docs.test") });
@@ -373,7 +374,7 @@ test("after three cards without an approved plan, the next uncovered step is ref
   assert.equal(refused.refusal.useInstead, "approval_plan");
   assert.match(refused.refusal.error, /approval_plan/);
   assert.equal(h.asked.length, 3);
-  assert.match(h.activity.at(-1).text, /계획 먼저/);
+  assert.match(h.activity.at(-1).text, /^Plan first · /);
 });
 
 test("an approved plan lifts the refusal and its loop and pipe commands match by exact text", async () => {
@@ -441,8 +442,8 @@ test("an approved plan registers optional probe and fallback steps together", as
     { cwd },
   );
   assert.equal(plan.keys.length, 3);
-  assert.match(plan.presentation.steps[0].summary, /^\[사전 확인\]/);
-  assert.match(plan.presentation.steps[2].summary, /^\[대체 경로\]/);
+  assert.match(plan.presentation.steps[0].summary, /^\[Check first\]/);
+  assert.match(plan.presentation.steps[2].summary, /^\[Fallback\]/);
   h.replies.push({ allow: true });
   await h.approvals.approvePlan(h.ask, plan);
   for (const command of [
@@ -459,4 +460,16 @@ test("an approved plan registers optional probe and fallback steps together", as
     assert.equal(reply.allow, true);
   }
   assert.equal(h.asked.length, 1);
+});
+
+test("estimate checks recognize both languages on an English screen", (t) => {
+  showIn("en");
+  t.after(() => showIn(undefined));
+  const plan = { summary: "Inspect", chosen: "inspect", steps: [] };
+  for (const reason of ["예상 5분", "약 3", "estimated 5 minutes", "approx 2"]) {
+    assert.throws(() => planPresentation({ ...plan, reason }, {}), /Do not compare/);
+  }
+  for (const reason of ["3시간-long", "2ms-old", "10 files", "파일 10개"]) {
+    assert.throws(() => planPresentation({ ...plan, reason }, {}), /steps must hold/);
+  }
 });

@@ -1,3 +1,4 @@
+use rusqlite::OptionalExtension;
 #[path = "task_brief.rs"]
 mod task_brief;
 use super::{error, Context, Effect, Result, Scope};
@@ -13,7 +14,7 @@ use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
     if scope.space == "today" && scope.org.is_empty() {
-        let mut stmt=ctx.db.prepare("SELECT s.id,s.name,s.org,json_extract(c.definition,'$.duty'),json_extract(c.definition,'$.projects') FROM spaces s LEFT JOIN bot_config c ON c.bot=s.id WHERE s.kind='bot' AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1) ORDER BY s.name,s.id").map_err(error)?;
+        let mut stmt=ctx.db.prepare("SELECT s.id,s.name,s.org,json_extract(c.definition,'$.duty'),json_extract(c.definition,'$.projects') FROM spaces s LEFT JOIN bot_config c ON c.bot_id=s.id WHERE s.kind='bot' AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=s.id AND paused=1) ORDER BY s.name,s.id").map_err(error)?;
         let mut rows = stmt.query([]).map_err(error)?;
         let mut bots = Vec::new();
         while let Some(row) = rows.next().map_err(error)? {
@@ -120,13 +121,18 @@ fn resolve_task_grants(
     }
 }
 
+const NAME_THE_CHANGES: &str = "Every repository of this project folder got a worktree because changes was not given. Next time pass changes with only the repository folders the task edits, or [] when it edits none.";
+
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start bot tasks.".into());
     }
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
-    let brief = task_brief::read(args)?;
+    if project.is_empty() {
+        return Err("Choose a projectId.".into());
+    }
+    let brief = task_brief::read(args, crate::language::Language::for_database(ctx.db))?;
     let prompt = brief.text.as_str();
     super::write_paths::check(ctx.db, project, prompt)?;
     let tier = args["tier"].as_str().unwrap_or("build");
@@ -134,6 +140,62 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         return Err("tier must be design, review or build.".into());
     }
     let chosen = chosen_runner(ctx, args)?;
+    let changes = project_git::named_changes(&args["changes"])?;
+    if let Some(names) = &changes {
+        project_git::check_changes(ctx.db, project, names)?;
+    }
+    let target_org: String = ctx
+        .db
+        .query_row(
+            "SELECT org FROM spaces WHERE id=? AND kind='project' AND connected=1",
+            [project],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if let Some((actor, org)) = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)? {
+        if target_org != org || !crate::today::bots::covers(ctx.db, &actor, &org, project)? {
+            return Err("Choose a project within this bot's scope.".into());
+        }
+    }
+    let handoff:Option<String>=ctx.db.query_row("SELECT source_thread_id FROM bot_handoffs WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1",[ctx.thread],|r|r.get(0)).optional().map_err(error)?;
+    let source = args["sessionId"]
+        .as_str()
+        .or(args["parentId"].as_str())
+        .or(handoff.as_deref())
+        .unwrap_or(ctx.thread);
+    if let Some(parent) = args["parentId"].as_str() {
+        if !ctx.db.query_row("SELECT EXISTS(SELECT 1 FROM tasks a JOIN threads p ON p.id=a.parent_thread_id JOIN threads b ON b.id=?1 JOIN threads c ON c.id=a.child_thread_id WHERE a.child_thread_id=?2 AND p.space_id=b.space_id AND c.space_id=?3)",rusqlite::params![ctx.thread,parent,project],|r|r.get::<_,bool>(0)).map_err(error)?{return Err("Choose a parent task of this bot and project.".into())}
+    }
+    let mut wanted = args["feature"].clone();
+    if args["sessionId"].is_string() {
+        if let Some(prior) = project_git::feature_id(ctx.db, source)? {
+            if project_git::list_features(ctx.db, project)?
+                .iter()
+                .any(|spec| spec["id"] == prior)
+            {
+                wanted = json!({"id":prior});
+            }
+        }
+    }
+    let known: bool = ctx
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE request=?)",
+            [request],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let choose = !known
+        && tier == "build"
+        && match &changes {
+            Some(repos) => !repos.is_empty(),
+            None => project_git::has_repository(ctx.db, project)?,
+        };
+    let selection = project_git::selection(ctx.db, project, source, &wanted, choose)?;
+    if selection["chooseFeature"] == true {
+        return Ok(selection);
+    }
+    let writes = tier == "build" && changes.as_ref().is_none_or(|v| !v.is_empty());
     let (effective_grants, merge_allowed) =
         resolve_task_grants(ctx.db, ctx.thread, brief.grants.as_deref())?;
     if let Some(session) = args.get("sessionId") {
@@ -143,7 +205,27 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
                 .map_err(error)?;
         let (bot, _) = crate::today::bots::calls::this_bot(&tx, ctx.thread)?
             .ok_or("Only the assigning bot can resume a task.")?;
-        let mut result = delegation::resume(&tx, &bot, project, child, prompt, request)?;
+        let mut result = delegation::resume_in_tx(&tx, &bot, project, child, prompt, request)?;
+        if !selection.is_null() {
+            project_git::bind_feature(ctx.root, &tx, child, &selection, writes)?;
+        }
+        let named = changes.as_deref().filter(|names| !names.is_empty());
+        if let (Some(names), Some(followup)) = (named, result["followupId"].as_i64()) {
+            if let Some(info) = project_git::isolate_changes(ctx.root, &tx, child, names)? {
+                tx.execute(
+                    "UPDATE followups SET text=text||?2 WHERE id=?1",
+                    rusqlite::params![
+                        followup,
+                        format!(
+                            "\n\n{}",
+                            project_git::worktree_instruction_with_merge(&info, merge_allowed)
+                        )
+                    ],
+                )
+                .map_err(error)?;
+                result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path,"repositories":info.repositories});
+            }
+        }
         if brief.grants.is_some() || !brief.refs.is_empty() {
             delegation::save_envelope(&tx, child, &effective_grants, &brief.refs)?;
         }
@@ -155,18 +237,29 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         }
         return Ok(result);
     }
-    let known: bool = ctx
-        .db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM tasks WHERE request=?)",
-            [request],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
     let created = delegation::create(ctx.db, ctx.thread, project, prompt, request)?;
     let child = created["id"].as_str().ok_or("The task was not created.")?;
-    let isolation = if tier == "build" {
-        match project_git::isolate_for_task(ctx.root, ctx.db, child) {
+    let fid = if known {
+        project_git::feature_id(ctx.db, child)?
+    } else {
+        match project_git::bind_feature(ctx.root, ctx.db, child, &selection, writes) {
+            Ok(fid) => fid,
+            Err(reason) => {
+                delegation::abandon(ctx.db, child, request, &reason)?;
+                return Err(reason);
+            }
+        }
+    };
+
+    if !writes && changes.as_ref().is_some_and(Vec::is_empty) && fid.is_none() {
+        project_git::apply_changes(ctx.root, ctx.db, child, Some(&[]))?;
+    }
+    let isolation = if writes {
+        let made = match &changes {
+            Some(names) => project_git::isolate_changes(ctx.root, ctx.db, child, names),
+            None => project_git::isolate_for_task(ctx.root, ctx.db, child),
+        };
+        match made {
             Ok(info) => info,
             Err(reason) => {
                 if !known {
@@ -201,11 +294,16 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
             thread: child,
             request,
             text: &text,
-            options: match chosen {
+            options: Box::new(match chosen {
                 Some(runner) => crate::workspace::Options::builtin(runner)
+                    .in_bot_preset(ctx.db, ctx.root, ctx.thread)
                     .apply_tier_for_current_runner(ctx.root, tier),
-                None => ctx.options.fresh().with_tier(ctx.root, tier),
-            },
+                None => ctx
+                    .options
+                    .fresh()
+                    .in_bot_preset(ctx.db, ctx.root, ctx.thread)
+                    .with_tier(ctx.root, tier),
+            }),
         });
     }
     let mut result = json!({
@@ -213,8 +311,12 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         "sessionId":child,
         "started":!known,
     });
+    result["featureId"] = json!(fid.or(project_git::feature_id(ctx.db, child)?));
     if let Some(info) = isolation {
-        result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path});
+        result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path,"repositories":info.repositories});
+        if changes.is_none() && info.repositories.len() > 1 {
+            result["note"] = json!(NAME_THE_CHANGES);
+        }
     }
     Ok(result)
 }
@@ -228,30 +330,43 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
     }
     let dropped = delegation::stop(ctx.db, ctx.thread, child)?;
     let _ = crate::workspace::cancel::stop_work(child.to_owned());
+    super::login_code::close(ctx.db, child);
     Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))
 }
 
-pub(in crate::workspace) fn install_profiles(db: &rusqlite::Connection) -> Result<()> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS bot_profile_revisions(
-        bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,revision INTEGER NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS bot_memory_revision AFTER UPDATE OF memory ON spaces
-        WHEN new.kind='bot' AND new.memory!=old.memory BEGIN
-          INSERT INTO bot_profile_revisions VALUES(new.id,1)
-            ON CONFLICT(bot) DO UPDATE SET revision=revision+1;
-        END;
-        CREATE TABLE IF NOT EXISTS soul_change_notice(
-          id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
-          org TEXT NOT NULL,before_rev INTEGER NOT NULL,after_rev INTEGER NOT NULL,
-          diff_summary TEXT NOT NULL,acknowledged INTEGER NOT NULL DEFAULT 0,
-          message INTEGER NOT NULL,UNIQUE(bot,after_rev))",
-    )
-    .map_err(error)
+pub(super) fn settle(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot stop leftover work.".into());
+    }
+    let child = args["sessionId"].as_str().unwrap_or("");
+    let note = args["note"].as_str().unwrap_or("").trim();
+    if note.is_empty() || note.chars().count() > 200 {
+        return Err("Give note: the user's reason in 1 to 200 characters.".into());
+    }
+    let (bot, _) = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?
+        .ok_or("Only the assigning bot can stop leftover work.")?;
+    let owned: bool = ctx
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks k JOIN threads p ON p.id=k.parent_thread_id WHERE k.child_thread_id=?1 AND p.space_id=?2)",
+            rusqlite::params![child, bot],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if !owned {
+        return Err("Choose a task sessionId of this bot.".into());
+    }
+    super::bot_handoff::user_message(ctx.db, ctx.thread).map_err(|_| {
+        "Leftover work is stopped only when the user says so in a message they send in this conversation. Ask the user."
+            .to_owned()
+    })?;
+    delegation::settle(ctx.db, child, true, note)?;
+    Ok(json!({"sessionId":child,"settled":true}))
 }
 
 pub(super) fn revision(db: &rusqlite::Connection, bot: &str) -> Result<i64> {
     db.query_row(
-        "SELECT coalesce((SELECT revision FROM bot_profile_revisions WHERE bot=?),0)",
+        "SELECT coalesce((SELECT revision FROM bot_profile_revisions WHERE bot_id=?),0)",
         [bot],
         |r| r.get(0),
     )
@@ -262,7 +377,7 @@ pub(super) fn notices(db: &rusqlite::Connection, org: &str, bot: &str) -> Result
     let mut stmt = db
         .prepare(
             "SELECT id,before_rev,after_rev,diff_summary FROM soul_change_notice
-        WHERE org=? AND bot=? AND acknowledged=0 ORDER BY after_rev",
+        WHERE org=? AND bot_id=? AND acknowledged=0 ORDER BY after_rev",
         )
         .map_err(error)?;
     let rows = stmt

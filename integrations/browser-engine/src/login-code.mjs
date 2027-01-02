@@ -1,4 +1,14 @@
-export function loginCode(request) {
+import lists from "./recognition.json" with { type: "json" };
+import { pagePatterns, terms } from "./recognition.mjs";
+import { pageFn } from "./runtime.mjs";
+const patterns = {
+  risky_actions: new RegExp(
+    String.raw`${lists.risky_actions.ko.join("|")}|\b(?:${lists.risky_actions.en.join("|")})\b`,
+    "i",
+  ),
+  verification_buttons: new RegExp(`^(?:${terms("verification_buttons")})$`, "i"),
+};
+function loginCodePage(request, patterns) {
   const fail = { ok: false, status: "changed" };
   const key = Symbol.for("t2e.loginCode");
   if (!document[key]) {
@@ -69,13 +79,13 @@ export function loginCode(request) {
         if (state.entries.some(({ nodes, value }) => nodes.includes(e) || e.value.includes(value)))
           protect(e);
       }
-      const patterns = state.entries
+      const masks = state.entries
         .flatMap(({ value }) => [value, value.trim()])
         .filter(Boolean)
         .sort((a, b) => b.length - a.length);
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const masked = patterns.reduce(
+        const masked = masks.reduce(
           (s, pattern) => s.replaceAll(pattern, "•".repeat(Array.from(pattern).length)),
           n.data,
         );
@@ -267,18 +277,13 @@ export function loginCode(request) {
       )
         return;
       const text = region?.innerText || "";
-      if (
-        /결제|송금|이체|구매|게시|발행|주문|\b(pay|payment|transfer|purchase|publish|post|buy|send)\b/i.test(
-          text,
-        ) ||
-        region?.querySelector('[autocomplete^="cc-"]')
-      )
+      if (patterns.risky_actions.test(text) || region?.querySelector('[autocomplete^="cc-"]'))
         return;
       const buttons = Array.from(
         region?.querySelectorAll("button,input[type=submit],[role=button]") || [],
       ).filter(visible);
       const matches = buttons.filter((e) =>
-        /^(verify( code)?|confirm( code)?|submit( code)?|continue|next|done|sign in|log in|확인|인증(하기)?|인증번호 확인|로그인|계속|다음|제출|완료)$/i.test(
+        patterns.verification_buttons.test(
           (e.innerText || e.value || e.getAttribute("aria-label") || "").trim(),
         ),
       );
@@ -321,3 +326,7 @@ export function loginCode(request) {
   } else form?.removeEventListener("submit", mark, true);
   return { ok: true, status: "filled" };
 }
+
+export const loginCode = pageFn(
+  `(request)=>(${loginCodePage})(request, {${pagePatterns(patterns)}})`,
+);

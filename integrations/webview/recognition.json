@@ -1,0 +1,38 @@
+{
+  "name": {
+    "ko": ["이름", "성명"],
+    "en": ["fullname", "name"]
+  },
+  "organization": {
+    "ko": ["회사(명)?", "소속"],
+    "en": ["organization", "company(name)?"]
+  },
+  "organization-title": {
+    "ko": ["직책", "직함"],
+    "en": ["jobtitle", "organizationtitle"]
+  },
+  "address-level2": {
+    "ko": ["도시"],
+    "en": ["city", "addresslevel2"]
+  },
+  "country-name": {
+    "ko": ["국가(명)?"],
+    "en": ["country(name)?"]
+  },
+  "email": {
+    "ko": ["이메일(주소)?"],
+    "en": ["email(address)?"]
+  },
+  "tel": {
+    "ko": ["전화(번호)?", "휴대폰(번호)?", "연락처"],
+    "en": ["tel", "telephone", "phone(number)?", "mobile"]
+  },
+  "street-address": {
+    "ko": ["주소", "도로명주소"],
+    "en": ["streetaddress", "address"]
+  },
+  "postal-code": {
+    "ko": ["우편번호"],
+    "en": ["postalcode", "zipcode", "zip"]
+  }
+}

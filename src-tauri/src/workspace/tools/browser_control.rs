@@ -96,36 +96,36 @@ fn folder(ctx: &Context, scope: &Scope) -> Result<PathBuf> {
 fn uploads(root: &Path, args: &Value) -> Result<Vec<String>> {
     let root = root
         .canonicalize()
-        .map_err(|_| "프로젝트 폴더를 확인하지 못했어요.")?;
+        .map_err(|_| "Could not check the project folder.")?;
     let files = args["files"]
         .as_array()
         .filter(|files| (1..=20).contains(&files.len()))
-        .ok_or("업로드할 프로젝트 파일을 1~20개 지정하세요.")?;
+        .ok_or("Give 1 to 20 project files to upload.")?;
     let mut found: Vec<String> = Vec::new();
     for file in files {
-        let name = file.as_str().ok_or("파일 경로 형식이 올바르지 않아요.")?;
+        let name = file.as_str().ok_or("Give each file path as text.")?;
         let path = root
             .join(name)
             .canonicalize()
-            .map_err(|_| "업로드할 파일을 찾지 못했어요.")?;
+            .map_err(|_| "The file to upload was not found.")?;
         let inside = path
             .strip_prefix(&root)
-            .map_err(|_| "현재 프로젝트 안의 일반 파일만 업로드할 수 있어요.")?;
+            .map_err(|_| "Only regular files inside the current project can be uploaded.")?;
         if !path.is_file() {
-            return Err("현재 프로젝트 안의 일반 파일만 업로드할 수 있어요.".into());
+            return Err("Only regular files inside the current project can be uploaded.".into());
         }
         if inside
             .components()
             .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
         {
-            return Err("숨김 파일과 설정 폴더는 업로드할 수 없어요.".into());
+            return Err("Hidden files and settings folders can't be uploaded.".into());
         }
         let path = path
             .to_str()
-            .ok_or("지원하지 않는 파일 이름이에요.")?
+            .ok_or("This file name isn't supported.")?
             .to_owned();
         if found.contains(&path) {
-            return Err("같은 파일을 중복 지정했어요.".into());
+            return Err("The same file was given twice.".into());
         }
         found.push(path);
     }
@@ -221,7 +221,7 @@ pub(super) fn call_with(
         ));
     }
     if ctx.read_only && WRITES.contains(&action.as_str()) {
-        return Err("읽기 전용 대화에서는 Chrome을 조작할 수 없어요.".into());
+        return Err("This chat is read-only; it cannot operate Chrome.".into());
     }
     let paired = host::profiles(ctx.root, &org, host::now())?
         .iter()
@@ -257,7 +257,7 @@ pub(super) fn call_with(
         return Ok(json!({"org":org,"value":control.flush(&org, &request)?}));
     }
     if action == "finish_session" && !completed(args) {
-        return Err("남은 작업 없이 완료한 뒤에만 탭을 정리할 수 있어요.".into());
+        return Err("Clean up the tabs only after finishing with no remaining work.".into());
     }
     let files = if sends_files(&action, args) {
         Some(uploads(&folder(ctx, scope)?, args)?)

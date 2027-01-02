@@ -1,21 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
-  claudeToolNames,
   dedicatedDescriptions,
   description,
   fixedRules,
@@ -24,77 +11,25 @@ import {
   offer,
   toolHelp,
 } from "../../integrations/agent-bridge/app-tools.ts";
-import { contextPrompt } from "../../integrations/agent-bridge/context.ts";
+import { providerBehavioralHint } from "../../integrations/agent-bridge/context.ts";
 import { OutputGuard } from "../../integrations/agent-bridge/output-guard.ts";
-import { isolatedEnv } from "../support/isolated-env.mjs";
-import { killGroup } from "../support/processes.mjs";
+import { declared, fakeSpace, launchFake } from "./fixtures/scripted-run.mjs";
 
-const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
-const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const names = declared.map((tool) => tool.name);
 
 async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {}, respond } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "t2e-turn-one-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const dirs = Object.fromEntries(["home", "work", "log"].map((name) => [name, join(root, name)]));
-  for (const dir of Object.values(dirs)) mkdirSync(dir);
-  const runner = join(root, kind);
-  writeFileSync(runner, `#!/bin/sh\nexec "${process.execPath}" "${fake}" ${kind} "$@"\n`);
-  chmodSync(runner, 0o755);
-  mkdirSync(join(dirs.home, ".codex"));
-  setup(dirs);
-  const child = spawn(process.execPath, [bridge], {
-    cwd: dirs.work,
-    detached: true,
-    stdio: ["pipe", "pipe", "inherit"],
-    env: isolatedEnv({
-      home: dirs.home,
-      extra: { FAKE_DIR: dirs.log, FAKE_MODE: "complete", ...env },
-    }),
+  const space = fakeSpace(t);
+  setup(space);
+  const bridge = launchFake(t, {
+    kind,
+    space,
+    respond,
+    env: { FAKE_MODE: "complete", ...env },
+    config: { sessionId: "turn-one", ...config },
   });
-  t.after(() => killGroup(child));
-  const done = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error("the bridge did not finish")), 20000);
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      const event = JSON.parse(line);
-      const reply = respond?.(event);
-      if (reply) child.stdin.write(`${JSON.stringify(reply)}\n`);
-      if (event.type !== "done") return;
-      clearTimeout(timer);
-      resolve(event);
-    });
-  });
-  child.stdin.write(
-    `${JSON.stringify({
-      type: "start",
-      provider: kind,
-      sessionId: "turn-one",
-      cwd: dirs.work,
-      prompt: "hello",
-      context: "",
-      actions: [...names, "help", "wait", "task_result", "ui_catalog", "approval_plan"],
-      tools: declared,
-      appTools: true,
-      permissionMode: "bypass",
-      devServerRoot: join(root, "dev-servers"),
-      claudePath: runner,
-      codexPath: runner,
-      codexStorageRoot: join(root, "codex-storage"),
-      ...config,
-    })}\n`,
-  );
-  const finished = await done;
+  const finished = await bridge.done();
   assert.equal(finished.status, "completed", finished.error);
-  const file = join(dirs.log, `${kind}.jsonl`);
-  const records = existsSync(file)
-    ? readFileSync(file, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
-    : [];
+  const records = bridge.records();
   if (kind === "codex") return records.find((entry) => entry.toolResult).toolResult;
   const argv = records.find((entry) => entry.argv && entry.argv[0] !== "auth").argv;
   return {
@@ -143,11 +78,20 @@ test("a bot task gets only the external MCP servers its bot explicitly allows", 
   assert.doesNotMatch(some.mcp, /private-mcp|missing/);
 });
 
-test("the fixed prefix stays under 6,000 characters with every built-in and browser tool offered", () => {
+test("the fixed prefix with the runner's behavioral hint stays under 6,000 characters with every built-in and browser tool offered", () => {
   for (const extra of [[], ["playwright_browser"]]) {
     offer([...names, ...extra], declared);
-    for (const config of [{}, { botTask: true, provider: "claude" }, { botChat: true }]) {
-      const fixed = [description(), ...Object.values(dedicatedDescriptions()), fixedRules(config)];
+    for (const config of [
+      {},
+      { botChat: true },
+      ...["claude", "codex", "gemini"].map((provider) => ({ botTask: true, provider })),
+    ]) {
+      const fixed = [
+        description(),
+        ...Object.values(dedicatedDescriptions()),
+        fixedRules(config),
+        providerBehavioralHint(config),
+      ];
       const size = fixed.join("\n").length;
       assert.ok(size <= 6000, `${JSON.stringify(config)} ${extra} is ${size}`);
     }
@@ -158,7 +102,9 @@ test("the rules a run cannot defer stay in the fixed prefix", () => {
   offer(names, declared);
   const rules = fixedRules({});
   assert.match(rules, /~하자/);
-  assert.match(rules, /Never bypass a denied permission/);
+  assert.match(rules, /take the next route that reaches the same goal/);
+  assert.doesNotMatch(rules, /bypass/i);
+  assert.match(rules, /Never replay an uncertain publish, upload or payment/);
   assert.match(rules, /wait_for/);
   assert.match(rules, /task_result/);
   assert.match(description(), /never request credentials in chat/i);
@@ -172,7 +118,7 @@ test("every long guide removed from the prefix is still returned by help", () =>
     web: /paired extension/,
     computer: /agent-desktop/,
     accounts: /google-calendar/,
-    waiting: /\[깨움\]/,
+    waiting: /starts it again with a message that carries the wait receipt/,
     outcome: /evidence/,
     recovery: /virtualized table/,
   };
@@ -203,7 +149,7 @@ test("the tool list and system prompt depend on the conversation kind, not on wh
 
 test("a bot chat is offered only bot chat actions from its first turn", () => {
   offer([...names, "help"], declared, true);
-  assert.deepEqual(claudeToolNames(), ["t2e"]);
+  assert.deepEqual(Object.keys(dedicatedDescriptions()), []);
   assert.ok(isAction("bot_run") && isAction("help"));
   assert.ok(isAction("start_project"));
   assert.equal(needsAppToolApproval("start_project", { action: "create" }), false);
@@ -216,9 +162,10 @@ test("a bot chat is offered only bot chat actions from its first turn", () => {
 test("a bot gets one managed project card and only approval forwards its token", async (t) => {
   const args = { action: "create", name: "Research" };
   const card = {
-    title: "작업용 프로젝트 만들기 · Research",
-    details: "조직: work",
+    title: "Create work project · Research",
+    details: "Organization: work",
     operation: "create",
+    purpose: "createProject",
     token: "one-time",
     projectDecision: "project-approval-1",
   };
@@ -232,7 +179,7 @@ test("a bot gets one managed project card and only approval forwards its token",
       },
       respond(event) {
         if (event.type === "approval") {
-          approvals.push([event.id, event.title, event.details, event.operation]);
+          approvals.push([event.id, event.title, event.details, event.operation, event.purpose]);
           return { type: "answer", id: event.id, allow };
         }
         if (event.type === "app_tool") {
@@ -244,7 +191,9 @@ test("a bot gets one managed project card and only approval forwards its token",
         }
       },
     });
-    assert.deepEqual(approvals, [[card.projectDecision, card.title, card.details, card.operation]]);
+    assert.deepEqual(approvals, [
+      [card.projectDecision, card.title, card.details, card.operation, card.purpose],
+    ]);
     const expected = [["start_project", args]];
     if (allow) expected.push(["start_project", { ...args, confirmToken: card.token }]);
     assert.deepEqual(calls, expected);
@@ -277,15 +226,6 @@ test("no help answer is long enough to be cut", () => {
     const help = toolHelp(name);
     assert.equal(guard.limit(help), help, name);
   }
-});
-
-test("a context update follows the user's request at the very end of the message", () => {
-  const text = contextPrompt({ prompt: "Fix the check", contextUpdate: "## Scripts\n- build" });
-  assert.ok(text.startsWith("Fix the check"));
-  assert.ok(text.endsWith("## Scripts\n- build"));
-  assert.match(text, /not a new request/);
-  assert.equal(contextPrompt({ prompt: "Fix the check" }), "Fix the check");
-  assert.equal(contextPrompt({ prompt: "/compact", contextUpdate: "x" }), "/compact");
 });
 
 test("a large app tool result is cut to its ends with a file holding the whole text", (t) => {
@@ -335,9 +275,12 @@ test("the first in-app browser result gives bots the same web guidance as help",
   assert.match(text, /chrome_profile/u);
 });
 
-test("a bot editing its own memory is never asked and leaves a visible activity line", async () => {
+test("a bot editing its own memory is never asked and leaves a visible activity line", async (t) => {
   assert.equal(needsAppToolApproval("bot_remember", { id: "bot", add: ["note"] }), false);
   const { memoryActivity } = await import("../../integrations/agent-bridge/app-tools.ts");
+  const { showIn } = await import("../../integrations/agent-bridge/language.ts");
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const line = memoryActivity({
     id: "bot",
     add: ["new note"],

@@ -1,0 +1,334 @@
+{
+  "workflowProvider": {
+    "id": "github",
+    "title": "GitHub Actions",
+    "providerName": "GitHub",
+    "requiredKind": "cli",
+    "identitySuffix": "@github.com",
+    "host": "github.com",
+    "apiOrigin": "https://api.github.com",
+    "consoleOrigin": "https://github.com",
+    "consoleHost": "github.com",
+    "cliBinary": "gh",
+    "cliTokenArgs": [
+      "auth",
+      "token",
+      "--hostname",
+      "github.com",
+      "--user",
+      "{login}"
+    ],
+    "verifyPath": "/user",
+    "reviewComment": "Reviewed and explicitly confirmed in T2E",
+    "headers": [
+      [
+        "User-Agent",
+        "T2E"
+      ],
+      [
+        "Accept",
+        "application/vnd.github+json"
+      ],
+      [
+        "X-GitHub-Api-Version",
+        "2026-03-10"
+      ]
+    ],
+    "workflowDir": ".github/workflows/",
+    "messages": {
+      "registeredAccount": {
+        "en": "Choose a registered CLI account for the public site.",
+        "ko": "등록된 {host} CLI 계정을 선택해 주세요."
+      },
+      "repoFormat": {
+        "en": "Enter the repository as owner/name.",
+        "ko": "저장소는 소유자/이름 형식이어야 해요."
+      },
+      "outsideScope": {
+        "en": "The repository is outside the scope registered for this account.",
+        "ko": "등록 계정의 저장소 범위를 벗어났어요."
+      },
+      "invalidId": {
+        "en": "The ID is invalid.",
+        "ko": "GitHub ID 형식 오류"
+      },
+      "invalidRef": {
+        "en": "Check the branch or tag name.",
+        "ko": "브랜치·태그 이름을 확인해 주세요."
+      },
+      "invalidAccount": {
+        "en": "The account is invalid.",
+        "ko": "GitHub 계정 형식 오류"
+      },
+      "connection": {
+        "en": "The connection could not be initialized.",
+        "ko": "GitHub 연결 초기화 실패"
+      },
+      "loginMismatch": {
+        "en": "The selected account does not match the signed-in account.",
+        "ko": "선택한 계정과 GitHub 로그인 계정이 달라요."
+      },
+      "invalidPath": {
+        "en": "The request path is invalid.",
+        "ko": "GitHub 경로 오류"
+      },
+      "send": {
+        "en": "Check the run list before taking further action because the request was not confirmed and resending it could duplicate it.",
+        "ko": "GitHub 응답을 확인하지 못했어요. 전송 후에는 다시 보내지 말고 실행 목록을 확인해 주세요."
+      },
+      "read": {
+        "en": "The response could not be read.",
+        "ko": "GitHub 응답 읽기 실패"
+      },
+      "tooLarge": {
+        "en": "The response is too large.",
+        "ko": "GitHub 응답 크기 초과"
+      },
+      "signIn": {
+        "en": "Sign in again to reconnect your account.",
+        "ko": "GitHub 로그인을 다시 연결해 주세요."
+      },
+      "permissions": {
+        "en": "Check permissions, reviewers, organization policies and request limits.",
+        "ko": "GitHub 권한·승인자·조직 정책 또는 요청 한도를 확인해 주세요."
+      },
+      "missing": {
+        "en": "The repository or workflow could not be found or you lack access.",
+        "ko": "저장소·워크플로를 찾지 못했거나 접근 권한이 없어요."
+      },
+      "conflict": {
+        "en": "Check the run status because the conditions or inputs have changed.",
+        "ko": "실행 조건이나 입력값이 변경됐어요. GitHub에서 상태를 확인해 주세요."
+      },
+      "http": {
+        "en": "The request failed with HTTP {status}.",
+        "ko": "GitHub 요청 실패 (HTTP {status})"
+      },
+      "response": {
+        "en": "The response format is invalid.",
+        "ko": "GitHub 응답 형식 오류"
+      },
+      "inactiveRepository": {
+        "en": "Check that the repository is active.",
+        "ko": "활성 저장소를 확인해 주세요."
+      },
+      "repositoryResponse": {
+        "en": "The repository response is invalid.",
+        "ko": "저장소 응답 오류"
+      },
+      "detail": {
+        "en": "Workflows, run history and deployment approvals",
+        "ko": "워크플로·실행 기록·배포 승인"
+      },
+      "inventoryNote": {
+        "en": "Up to 100 recently updated repositories. You can also enter a repository address directly. Some workflows do not deploy anything.",
+        "ko": "최근 갱신 저장소 최대 100개. 저장소 주소를 직접 입력해도 조회할 수 있어요. 모든 워크플로가 배포용인 것은 아니에요."
+      },
+      "workflowList": {
+        "en": "The workflow list response is invalid.",
+        "ko": "워크플로 목록 응답 오류"
+      },
+      "runList": {
+        "en": "The run list response is invalid.",
+        "ko": "실행 목록 응답 오류"
+      },
+      "approvals": {
+        "en": "The list of pending approvals is invalid.",
+        "ko": "승인 대기 목록 응답 오류"
+      },
+      "environments": {
+        "en": "The approval environment response for run {id} is invalid.",
+        "ko": "실행 {id}: 승인 환경 응답 오류"
+      },
+      "runError": {
+        "en": "Run {id}: {e}",
+        "ko": "실행 {id}: {e}"
+      },
+      "parse": {
+        "en": "Run the workflow on the website because its configuration could not be parsed.",
+        "ko": "워크플로 설정을 해석할 수 없어요. GitHub에서 실행해 주세요."
+      },
+      "manual": {
+        "en": "This workflow does not support manual runs.",
+        "ko": "이 워크플로에는 수동 실행(workflow_dispatch)이 없어요."
+      },
+      "tooManyInputs": {
+        "en": "There are too many inputs.",
+        "ko": "입력 항목이 너무 많아요."
+      },
+      "inputName": {
+        "en": "The input name is invalid.",
+        "ko": "입력 이름 오류"
+      },
+      "inputType": {
+        "en": "This input type is not supported.",
+        "ko": "지원하지 않는 입력 종류예요."
+      },
+      "workflowPath": {
+        "en": "The workflow path is invalid.",
+        "ko": "워크플로 경로 오류"
+      },
+      "content": {
+        "en": "The workflow contents could not be read.",
+        "ko": "워크플로 내용을 읽지 못했어요."
+      },
+      "empty": {
+        "en": "The workflow has no content.",
+        "ko": "워크플로 내용 없음"
+      },
+      "configurationSize": {
+        "en": "The workflow configuration is too large.",
+        "ko": "워크플로 설정이 너무 커요."
+      },
+      "workflowRead": {
+        "en": "The workflow could not be read.",
+        "ko": "워크플로 읽기 오류"
+      },
+      "inactiveWorkflow": {
+        "en": "This workflow is inactive.",
+        "ko": "활성 워크플로가 아니에요."
+      },
+      "reference": {
+        "en": "The branch or tag could not be found.",
+        "ko": "브랜치 또는 태그를 찾지 못했어요."
+      },
+      "commit": {
+        "en": "The commit to run could not be verified.",
+        "ko": "실행할 커밋을 확인하지 못했어요."
+      },
+      "differentInputs": {
+        "en": "Check the workflow because the input definitions on the default and selected branches differ.",
+        "ko": "기본 브랜치와 선택한 브랜치의 입력 정의가 달라요. GitHub에서 확인해 주세요."
+      },
+      "inputObject": {
+        "en": "Provide each input separately.",
+        "ko": "입력값은 항목별로 지정해 주세요."
+      },
+      "inputSize": {
+        "en": "The input is too large.",
+        "ko": "입력값 크기 초과"
+      },
+      "definition": {
+        "en": "The input definition is invalid.",
+        "ko": "입력 정의 오류"
+      },
+      "unknownInput": {
+        "en": "A run input is missing from the workflow definition.",
+        "ko": "정의되지 않은 실행 입력이 있어요."
+      },
+      "requiredInput": {
+        "en": "Enter a value for {k}.",
+        "ko": "{k} 값을 입력해 주세요."
+      },
+      "inputFormat": {
+        "en": "Check the input format for {k}.",
+        "ko": "{k} 입력 형식을 확인해 주세요."
+      },
+      "dispatchPermission": {
+        "en": "This account cannot run workflows in this repository.",
+        "ko": "이 계정에는 저장소 실행 권한이 없어요."
+      },
+      "unsupported": {
+        "en": "This action is not supported.",
+        "ko": "지원하지 않는 작업이에요."
+      },
+      "runChanged": {
+        "en": "This run is no longer waiting for approval.",
+        "ko": "이 실행은 더 이상 승인 대기가 아니에요."
+      },
+      "environmentChanged": {
+        "en": "This environment is no longer waiting for approval.",
+        "ko": "해당 환경의 승인 대기가 종료됐어요."
+      },
+      "reviewer": {
+        "en": "Check the reviewer, wait time and self-approval rules because this account cannot approve the deployment.",
+        "ko": "현재 계정은 이 배포를 승인할 수 없어요. 승인자·대기 시간·자기 승인 제한을 확인해 주세요."
+      },
+      "duplicate": {
+        "en": "Check the run history because this action was already sent or its result is being checked.",
+        "ko": "이미 같은 작업을 전송했거나 결과를 확인 중이에요. GitHub 실행 기록을 확인해 주세요."
+      },
+      "changed": {
+        "en": "Review the branch, commit, inputs and approval target again because one of them changed.",
+        "ko": "브랜치·커밋·입력 정의·승인 대상이 변경됐어요. 다시 검토해 주세요."
+      },
+      "processed": {
+        "en": "This request has already been processed and will not be sent again.",
+        "ko": "이미 처리한 요청이에요. 다시 전송하지 않습니다."
+      },
+      "dispatched": {
+        "en": "GitHub accepted the request, so check the run history to see whether the run and deployment finished.",
+        "ko": "GitHub이 실행 요청을 접수했어요. 실행·배포 완료 여부는 실행 기록에서 확인해 주세요."
+      },
+      "reviewed": {
+        "en": "GitHub accepted the deployment review, which does not mean the deployment is complete.",
+        "ko": "GitHub이 배포 검토 결과를 접수했어요. 배포 완료를 뜻하지는 않아요."
+      },
+      "uncertain": {
+        "en": "Check GitHub for the unconfirmed result because the request will not be resent to avoid a duplicate deployment.",
+        "ko": "전송 결과를 확정할 수 없어요. 중복 배포를 막기 위해 재전송하지 않습니다. GitHub에서 확인해 주세요."
+      },
+      "cliAccount": {
+        "en": "Choose a CLI account for this repository.",
+        "ko": "GitHub CLI 계정을 선택해 주세요."
+      },
+      "listFailed": {
+        "en": "The workflow and run information could not be loaded.",
+        "ko": "GitHub 조회 실패"
+      },
+      "schemaFailed": {
+        "en": "The workflow could not be loaded.",
+        "ko": "워크플로 조회 실패"
+      },
+      "confirm": {
+        "en": "Use the confirmation dialog in the T2E Mac app.",
+        "ko": "티투이 Mac 앱 확인창에서 실행해 주세요."
+      },
+      "prepareFailed": {
+        "en": "The confirmation dialog could not be opened.",
+        "ko": "확인창 준비 실패"
+      },
+      "commitFailed": {
+        "en": "Check the run list without sending the request again because the result is uncertain.",
+        "ko": "전송 결과 불명확. 재시도하지 말고 GitHub에서 확인해 주세요."
+      }
+    },
+    "kind": "github-actions",
+    "attemptPrefix": "github-action-attempt-"
+  },
+  "deploymentChannels": {
+    "github_actions": {
+      "title": "GitHub Actions",
+      "actionSuffix": "action",
+      "requiredParams": {
+        "accountId": "Name the accountId. deployments:{} lists the saved accounts.",
+        "request": "Give the change as a request object.",
+        "repo": "Name the repo as owner/name."
+      },
+      "topLevelRequest": false
+    },
+    "cloud_builds": {
+      "title": "Cloud Build",
+      "actionSuffix": "decision",
+      "requiredParams": {
+        "accountId": "Name the accountId. deployments:{} lists the saved accounts.",
+        "request": "Give the change as a request object.",
+        "project": "Name the GCP project ID."
+      },
+      "topLevelRequest": true
+    },
+    "cloud_releases": {
+      "title": "Cloud Releases",
+      "actionLabel": {
+        "en": "Release",
+        "ko": "릴리스"
+      },
+      "actionSuffix": "action",
+      "requiredParams": {
+        "accountId": "Name the accountId. deployments:{} lists the saved accounts.",
+        "request": "Give the change as a request object."
+      },
+      "topLevelRequest": false
+    }
+  }
+}

@@ -116,7 +116,7 @@ fn section(out: &mut String, heading: &str, items: &[String], numbered: bool) {
     }
 }
 
-pub(super) fn read(args: &Value) -> Result<Task> {
+pub(super) fn read(args: &Value, language: crate::language::Language) -> Result<Task> {
     if args["brief"].is_null() {
         let text = args["prompt"].as_str().unwrap_or("").to_owned();
         if text.chars().count() > PLAIN {
@@ -150,33 +150,19 @@ pub(super) fn read(args: &Value) -> Result<Task> {
         format!("Nothing was started. {e} Put the user's question or request there, verbatim or shortened.")
     })?;
     let mut text = one_line(&brief.goal, 300, "goal")?;
-    let korean = text.chars().any(|c| ('가'..='힣').contains(&c));
-    let names = if korean {
-        [
-            "먼저 답할 질문",
-            "배경",
-            "할 일",
-            "파일",
-            "하지 말 것",
-            "완료 기준",
-            "보고",
-        ]
-    } else {
-        [
-            "Answer first",
-            "Background",
-            "Steps",
-            "Files",
-            "Do not",
-            "Done when",
-            "Report",
-        ]
-    };
-    let first = if korean {
-        "답을 얻는 즉시 남은 일보다 먼저 task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining}로 보고한다. answer에 줄글을 쓰지 말고 1~2문장 결론을 lead에, 항목별 핵심은 items(label·detail, 1~12개)에 나눠 적는다. 물은 사실을 직접 기록한 출처가 있으면 evidenceKind는 direct, 비슷한 다른 사실로 짐작했으면 inferred(추정)이고 basis에 그 출처나 근거를 적는다."
-    } else {
-        "As soon as you have the answer, report it with task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining} before the remaining steps. Do not put a prose paragraph in answer; put a 1-2 sentence conclusion in lead and structured facts in items (1..12 label/detail pairs). evidenceKind is direct when a source directly records the asked fact and inferred (shown as 추정) when a related fact stands in; basis names that source or what the inference rests on."
-    };
+    let names = [
+        language.text("Answer first", "먼저 답할 질문"),
+        language.text("Background", "배경"),
+        language.text("Steps", "할 일"),
+        language.text("Files", "파일"),
+        language.text("Do not", "하지 말 것"),
+        language.text("Done when", "완료 기준"),
+        language.text("Report", "보고"),
+    ];
+    let first=language.text(
+    "As soon as you have the answer, report it with task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining} before the remaining steps. Do not put a prose paragraph in answer; put a 1-2 sentence conclusion in lead and structured facts in items (1..12 label/detail pairs). evidenceKind is direct when a source directly records the asked fact and inferred when a related fact stands in; basis names that source or what the inference rests on.",
+"답을 얻는 즉시 남은 일보다 먼저 task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining}로 보고한다. answer에 줄글을 쓰지 말고 1~2문장 결론을 lead에, 항목별 핵심은 items(label·detail, 1~12개)에 나눠 적는다. 물은 사실을 직접 기록한 출처가 있으면 evidenceKind는 direct, 비슷한 다른 사실로 짐작했으면 inferred(추정)이고 basis에 그 출처나 근거를 적는다.",
+);
     text.push_str(&format!("\n\n## {}\n{question}\n{first}", names[0]));
     for (heading, items, numbered) in [
         (names[1], &brief.background, false),
@@ -199,6 +185,7 @@ pub(super) fn read(args: &Value) -> Result<Task> {
 #[cfg(test)]
 mod tests {
     use super::read;
+    use crate::language::Language;
     use serde_json::json;
 
     #[test]
@@ -206,7 +193,7 @@ mod tests {
         let task = read(&json!({"brief":{
             "title":"컷 재구성","question":"85컷으로 나눌 수 있어?","goal":"스토리보드를 85컷으로 고친다.",
             "steps":["표를 나눈다","길이를 적는다"],"avoid":["렌더 실행"],"files":[]
-        }}))
+        }}),Language::Korean)
         .unwrap();
         assert_eq!(task.title.as_deref(), Some("컷 재구성"));
         assert_eq!(
@@ -217,8 +204,8 @@ mod tests {
 
     #[test]
     fn long_plain_text_and_incomplete_briefs_do_not_start() {
-        assert!(read(&json!({"prompt":"Fix the typo"})).is_ok());
-        assert!(read(&json!({"prompt":"a".repeat(401)})).is_err());
+        assert!(read(&json!({"prompt":"Fix the typo"}), Language::English).is_ok());
+        assert!(read(&json!({"prompt":"a".repeat(401)}), Language::English).is_err());
         for brief in [
             json!({"title":"a","question":"q","goal":"b"}),
             json!({"title":"a","question":"q","goal":"b","steps":[" "]}),
@@ -228,16 +215,35 @@ mod tests {
             json!({"title":"a","question":" ","goal":"b","steps":["c"]}),
             json!({"title":"a","question":"q".repeat(301),"goal":"b","steps":["c"]}),
         ] {
-            assert!(read(&json!({"brief":brief})).is_err());
+            assert!(read(&json!({"brief":brief}), Language::English).is_err());
         }
-        assert!(read(&json!({"prompt":"Fix","grants":["publish"]})).is_err());
-        let with_env = read(&json!({"brief":{
-            "title":"배포","question":"됐어?","goal":"확인한다",
-            "steps":["조회"],"grants":["ff_merge"],"refs":["commit:abc123"]
-        }}))
+        assert!(read(
+            &json!({"prompt":"Fix","grants":["publish"]}),
+            Language::English
+        )
+        .is_err());
+        let with_env = read(
+            &json!({"brief":{
+                "title":"배포","question":"됐어?","goal":"확인한다",
+                "steps":["조회"],"grants":["ff_merge"],"refs":["commit:abc123"]
+            }}),
+            Language::Korean,
+        )
         .unwrap();
         assert_eq!(with_env.grants, Some(vec!["ff_merge".to_owned()]));
         assert_eq!(with_env.refs, vec!["commit:abc123".to_owned()]);
         assert!(!with_env.text.contains("[t2e-envelope]"));
+    }
+}
+
+#[test]
+fn remaining_copy_brief_uses_the_display_language_for_a_shared_task() {
+    use crate::language::Language;
+    for (lang, heading) in [
+        (Language::English, "## Answer first"),
+        (Language::Korean, "## 먼저 답할 질문"),
+    ] {
+        let task=read(&serde_json::json!({"brief":{"title":"Check","goal":"기록 확인","question":"Why?","steps":["Read"],"files":[]}}),lang).unwrap();
+        assert!(task.text.contains(heading), "{}", task.text);
     }
 }

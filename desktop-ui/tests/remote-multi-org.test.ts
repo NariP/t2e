@@ -4,14 +4,14 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { composerScenario } from "../../tests/desktop/composer-scenario.mjs";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build, transformUi as transformSync } from "../../tests/support/ui.mjs";
+import { freezeClock } from "../../tests/support/ui-clock.mjs";
+import { bundleUi, transformUi as transformSync } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const NOW = Date.UTC(2026, 0, 1);
+
+const frozenClock = freezeClock(NOW);
+const bundle = bundleUi(`
       import {createRoot} from "react-dom/client";
       import {CloudBuildApprovals} from "./components/cloud-build-approvals";
       window.approvals = (org,canExecute) => createRoot(document.getElementById("root")).render(<CloudBuildApprovals org={org} project="sample" accountId="cloud" canExecute={canExecute} />);
@@ -21,6 +21,13 @@ const bundle = build({
       import {openCaptureSource} from "./lib/capture-records";
       window.openBotPage=openBotPage;
       window.openCaptureSource=openCaptureSource;
+      import {phoneError} from "./lib/remote-pairing";
+      import * as packs from "./lib/phone-pack";
+      import {currentText} from "./lib/translation";
+      window.packs=packs; window.currentText=currentText;
+      import {remoteCall} from "./lib/workspace";
+      window.phoneError = phoneError;
+      window.remoteCall = remoteCall;
       import RemoteApp from "./components/remote-app";
       import {QRCodeSVG} from "qrcode.react";
       import {renderToStaticMarkup} from "react-dom/server";
@@ -30,49 +37,43 @@ const bundle = build({
       setOrganizations([{id:"personal",name:"Personal"},{id:"work",name:"Work"}]);
       window.hostCommand = hostCommand;
       window.qr = value => renderToStaticMarkup(<QRCodeSVG value={value} marginSize={4} />);
-      window.phone = () => createRoot(document.getElementById("root")).render(<RemoteApp />);
+      import {Toaster} from "./components/ui/toast";
+      import {signals} from "./lib/signals";
+      window.signals = signals;
+      window.phone = () => createRoot(document.getElementById("root")).render(<><RemoteApp /><Toaster /></>);
       window.mount = () => createRoot(document.getElementById("root")).render(<RemoteSettings />);
-    `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: {
-    ".css": "empty",
-    ".md": "text",
-    ".woff2": "empty",
-    ".svg": "dataurl",
-    ".png": "dataurl",
-    ".webp": "dataurl",
-  },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.DEV": "false",
-    "import.meta.env.MODE": '"test"',
-  },
-});
+    `);
 
 async function setup(t: TestContext) {
   const issued: unknown[] = [];
-  const view = mountDesktop((await bundle).outputFiles[0].text, {
-    async invoke(command: string, args: { action: { kind: string } }) {
-      if (command === "workspace_query") return { projects: [], sessions: [], bots: [] };
-      assert.equal(command, "remote_control");
-      if (args.action.kind === "status")
-        return {
-          url: "https://phone.test",
-          devices: [
-            { id: "1", organizations: ["personal", "work"], organization: "personal" },
-            { id: "2", organization: "work" },
-          ],
-        };
-      issued.push(structuredClone(args));
-      return { id: "code", code: "12345678", expires: Date.now() / 1000 + 300 };
+  const polls = { status: 0 };
+  let pendingCodeId: string | null = null;
+  const view = mountDesktop(
+    await bundle,
+    {
+      async invoke(command: string, args: { action: { kind: string } }) {
+        if (command === "workspace_query") return { projects: [], sessions: [], bots: [] };
+        assert.equal(command, "remote_control");
+        if (args.action.kind === "status") {
+          polls.status += 1;
+          return {
+            pendingCodeId,
+            url: "https://phone.test",
+            devices: [
+              { id: "1", organizations: ["personal", "work"], organization: "personal" },
+              { id: "2", organization: "work" },
+            ],
+          };
+        }
+        issued.push(structuredClone(args));
+        pendingCodeId = "code";
+        return { id: pendingCodeId, code: "12345678", expires: NOW / 1000 + 300 };
+      },
     },
-  });
+    { configureWindow: frozenClock },
+  );
   t.after(() => view.close());
-  return { ...view, issued, host: view.doc.defaultView.hostCommand };
+  return { ...view, issued, polls, host: view.doc.defaultView.hostCommand };
 }
 
 test("remote settings retain both checks, remove just one and issue the selected scope", async (t) => {
@@ -146,6 +147,12 @@ test("remote settings render the pairing URL as a QR and copy the raw digits", a
   await view.click("코드 발급");
   const code = await view.find(() => view.doc.querySelector(".pair-code strong"), "pairing code");
   assert.equal(code.textContent, "1234 5678");
+  const pollsWithCode = view.polls.status;
+  await view.find(
+    () => view.polls.status >= pollsWithCode + 2,
+    "status polls while the code is open",
+  );
+  assert.ok(view.doc.querySelector(".pair-code strong"), "a code the Mac still holds stays open");
   const expected = view.doc.createElement("div");
   expected.innerHTML = w.qr("https://phone.test/remote#code=12345678");
   const modules = (root: ParentNode) =>
@@ -167,11 +174,7 @@ test("RemoteApp fills leading zeros and scrubs pairing credentials without losin
     ["&code=12345678", "12345678"],
     ["#code=123abc45", ""],
   ]) {
-    const view = mountDesktop(
-      (await bundle).outputFiles[0].text,
-      {},
-      { path: `/remote?project=test${suffix}` },
-    );
+    const view = mountDesktop(await bundle, {}, { path: `/remote?project=test${suffix}` });
     t.after(() => view.close());
     const w = view.doc.defaultView;
     w.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: "Pair" }) });
@@ -187,6 +190,10 @@ test("RemoteApp fills leading zeros and scrubs pairing credentials without losin
   }
 });
 
+async function afterOtherAnswers() {
+  for (let pass = 0; pass < 2; pass++) await new Promise((resolve) => setImmediate(resolve));
+}
+
 const first = "aaaaaaaa-1111-4222-8333-444444444444";
 const second = "bbbbbbbb-1111-4222-8333-444444444444";
 async function paired(
@@ -199,11 +206,12 @@ async function paired(
   withDrawers = false,
 ) {
   const view = mountDesktop(
-    (await bundle).outputFiles[0].text,
+    await bundle,
     {},
-    { path: "/remote", visible: true },
+    { path: "/remote", visible: true, configureWindow: frozenClock },
   );
   t.after(() => view.close());
+  view.doc.documentElement.lang = "ko";
   const w = view.doc.defaultView;
   w.HTMLCanvasElement.prototype.getContext = () => null;
   const calls = new Set<string>();
@@ -242,7 +250,7 @@ async function paired(
               { name: "앞", label: "First" },
               { name: "뒤", label: "Second" },
             ],
-            expiresAt: Date.now() + 300000,
+            expiresAt: NOW + 300000,
           },
         },
       ],
@@ -274,6 +282,7 @@ async function paired(
     provider: "claude",
     model: "opus",
     permissionMode: "ask",
+    summaryOnly: true,
   };
   const sessions = full ? [session] : [];
   if (withBot) sessions.push(task, botChat, source);
@@ -295,34 +304,68 @@ async function paired(
     subtree: true,
     characterData: true,
   });
+  const page = { html: "", checks: 0 };
+  const toggles: { id: string; expected: boolean; enabled: boolean }[] = [];
+  let routines = [
+    {
+      id: "routine",
+      name: "Morning check",
+      spaceId: "project",
+      provider: "claude",
+      model: "",
+      effort: null,
+      prompt: "Check the build",
+      enabled: true,
+      location: "Mac",
+      sessionId: null,
+      whenBusy: "queue",
+      nextRun: "2030-01-02T00:00:00.000Z",
+      repeat: "daily",
+      scheduleKind: "clock",
+      cron: "",
+      precheckCommand: "",
+      precheckTimeoutSecs: 15,
+      afterRoutine: null,
+      afterStatus: null,
+      lastStatus: null,
+      lastSession: null,
+    },
+  ];
   w.fetch = async (url: string, init: RequestInit) => {
+    if (url === "/remote")
+      return {
+        ok: !!page.html,
+        text: async () => {
+          page.checks++;
+          return page.html;
+        },
+      };
     const { command, args } = JSON.parse(String(init.body));
     const ok = (value: unknown) => ({ ok: true, json: async () => value });
     if (url === "/api/command") return ok({ organizations, writable });
     calls.add(command);
     const result = (value: unknown) => ok({ result: value });
     if (command === "organizations") {
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      return result(
-        [
-          { id: first, name },
-          { id: "personal", name: "Personal" },
-          { id: second, name: second },
-        ].filter((row) => organizations.includes(row.id)),
-      );
+      const rows = [
+        { id: first, name },
+        { id: "personal", name: "Personal" },
+        { id: second, name: second },
+      ].filter((row) => organizations.includes(row.id));
+      await afterOtherAnswers();
+      return result(rows);
     }
     if (command === "bot_control") {
       if (args.operation === "decideNext") decisions.push(args.input.gateId);
       return result({ sessionId: "chat" });
     }
     if (generation && command === "creative_action") {
-      assert.equal(args.request.organization, first);
+      assert.equal(args.request.org, first);
       assert.equal(args.request.op, "status");
       return result([
         {
           id: "job",
-          thread: args.request.thread || "nested",
-          organization: first,
+          sessionId: args.request.sessionId || "nested",
+          org: first,
           engine: "Engine",
           model: "Model",
           prompt: "Harbor",
@@ -350,6 +393,7 @@ async function paired(
         ok: false,
         status: syncError,
         json: async () => ({
+          language: "en",
           error:
             syncError === 400
               ? "Choose a pending suggestion."
@@ -417,8 +461,13 @@ async function paired(
         { id: "10", projectId: "project", title: "Memory", content: "Notes", kind: "note" },
       ]);
     if (command === "code_view") {
+      if (args.what === "file" && args.input.path === "docs/guide.md")
+        return result({ after: { text: "# Phone guide\n\n[notes](../notes.txt)" } });
       if (args.what === "file") return result({ after: { text: "Phone example" } });
-      return result({ files: [{ path: "notes.txt" }] });
+      if (args.what === "page") return result({ url: `/api/page/tok/${args.input.path}` });
+      return result({
+        files: [{ path: "notes.txt" }, { path: "page.html" }, { path: "docs/guide.md" }],
+      });
     }
     if (command === "project_diff")
       return result({ status: "M notes.txt", diff: "+ Example diff" });
@@ -478,7 +527,7 @@ async function paired(
             org: first,
             title: "Phone notice",
             body: "Details",
-            timestamp: new Date().toISOString(),
+            timestamp: new Date(NOW).toISOString(),
             service: "fixture",
             important: true,
             read: false,
@@ -486,15 +535,28 @@ async function paired(
         ],
         sources: [],
       });
+    if (command === "list_routines") return result(routines);
+    if (command === "chat_routine_toggle") {
+      const { id, expected, enabled } = args;
+      toggles.push({ id, expected, enabled });
+      routines = routines.map((routine) => (routine.id === id ? { ...routine, enabled } : routine));
+      return result(routines.find((routine) => routine.id === id));
+    }
+    if (command === "remove_routine") {
+      routines = routines.filter((routine) => routine.id !== args.id);
+      return result(routines);
+    }
     return result([]);
   };
   w.phone();
   return {
     ...view,
+    page,
     calls,
     sent,
     frames,
     decisions,
+    toggles,
     rejectSync(status: number) {
       syncError = status;
       w.dispatchEvent(new w.Event("online"));
@@ -569,7 +631,7 @@ test("a bot link opens next approvals and answers delegated tasks on the right t
   view.doc.querySelector(".bot-next-approval button").click();
   await view.find(() => view.decisions.includes("gate"), "gate decision");
   await view.find(() => view.doc.body.textContent.includes("Nested task?"), "nested approval");
-  await view.click("승인·답변");
+  await view.click("이번만 허용");
   await view.find(() => view.decisions.includes("nested"), "nested decision");
 });
 test("a bot chat stays open across syncs when its space is not a listed project", async (t) => {
@@ -577,18 +639,30 @@ test("a bot chat stays open across syncs when its space is not a listed project"
   const w = view.doc.defaultView;
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
   w.openBotPage("writer");
-  await view.find(() => w.location.search.includes("session=chat"), "bot chat");
-  w.dispatchEvent(new w.Event("online"));
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  const opened = () => w.localStorage.getItem("t2e.remote.lastConversation") || "";
+  await view.find(() => opened().includes("session=chat"), "bot chat");
+  await view.click("메뉴 열기");
+  view.rename();
+  await view.find(
+    () => /Renamed Team|이 대화를 열 수 없어요/.test(view.doc.body.textContent),
+    "a sync applied while the bot chat is open",
+  );
   assert.doesNotMatch(view.doc.body.textContent, /이 대화를 열 수 없어요/);
-  assert.match(w.location.search, /project=writer&session=chat/);
+  await view.click("메뉴 닫기");
+  await view.find(() => !view.doc.querySelector(".remote-drawer"), "closed menu");
+  assert.equal(view.doc.querySelector(".remote-heading h1")?.textContent, "Writer");
+  assert.match(opened(), /project=writer&session=chat/);
+  assert.equal(w.location.search, "", "the open conversation stays out of the address");
 });
 test("source links reset model and permission before sending", async (t) => {
   const view = await paired(t, true, true, true);
   const w = view.doc.defaultView;
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
   w.openCaptureSource({ sessionId: "source", messageId: "1" });
-  await view.find(() => w.location.search.includes("source"), "source conversation");
+  await view.find(
+    () => (w.localStorage.getItem("t2e.remote.lastConversation") || "").includes("source"),
+    "source conversation",
+  );
   const input = view.doc.querySelector(".remote-compose-dock textarea");
   Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
     input,
@@ -602,6 +676,267 @@ test("source links reset model and permission before sending", async (t) => {
     { sessionId, provider, permissionMode, model },
     { sessionId: "source", provider: "claude", permissionMode: "ask", model: "opus" },
   );
+});
+test("the loading screen on the phone covers the composer and does not scroll with the messages", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  assert.ok(!view.doc.querySelector(".chat-loading"));
+  view.doc.defaultView.openCaptureSource({ sessionId: "source", messageId: "1" });
+  const cover = await view.find(() => view.doc.querySelector(".chat-loading"), "loading screen");
+  assert.ok(!cover.closest(".remote-messages"), "outside the scrolled list");
+  assert.ok(cover.parentElement.querySelector("textarea"), "over the composer too");
+});
+test("leaving the phone screen while dictating stops the mic and keeps the words in the composer", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  const mic = { stopped: 0, hear: (_text: string) => {} };
+  w.isTauri = false;
+  w.isSecureContext = true;
+  w.SpeechRecognition = class {
+    onstart?: () => void;
+    onresult?: (event: { results: { transcript: string }[][] }) => void;
+    start() {
+      mic.hear = (transcript) => this.onresult?.({ results: [[{ transcript }]] });
+      this.onstart?.();
+    }
+    stop() {
+      mic.stopped++;
+    }
+    abort() {
+      mic.stopped++;
+    }
+  };
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const composer = await view.find(() => view.doc.querySelector("textarea"), "composer");
+  await view.click("마이크로 입력");
+  await view.button("음성 입력 완료");
+  mic.hear("said before leaving");
+  await view.find(
+    () => view.doc.querySelector(".voice-input output")?.textContent === "said before leaving",
+    "live transcript",
+  );
+  Object.defineProperty(view.doc, "hidden", { configurable: true, value: true });
+  view.doc.dispatchEvent(new w.Event("visibilitychange"));
+  await view.find(() => composer.value === "said before leaving", "kept words");
+  assert.ok(mic.stopped > 0);
+  mic.hear("said after leaving");
+  await view.button("마이크로 입력");
+  assert.equal(composer.value, "said before leaving");
+});
+function phoneMicrophone(w: Window & typeof globalThis) {
+  const mic = { hear: (_text: string) => {} };
+  Object.assign(w, { isTauri: false, isSecureContext: true });
+  Object.assign(w, {
+    SpeechRecognition: class {
+      onstart?: () => void;
+      onresult?: (event: { results: { transcript: string }[][] }) => void;
+      start() {
+        mic.hear = (transcript) => this.onresult?.({ results: [[{ transcript }]] });
+        this.onstart?.();
+      }
+      stop() {}
+      abort() {}
+    },
+  });
+  return mic;
+}
+const micButton = (doc: Document) =>
+  [...doc.querySelectorAll("button")].find(
+    (el) => el.getAttribute("aria-label") === "마이크로 입력",
+  );
+test("words dictated in one phone conversation never land in the next one", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  const mic = phoneMicrophone(w);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  await view.click("마이크로 입력");
+  await view.button("음성 입력 완료");
+  mic.hear("meant for Today");
+  await view.find(
+    () => view.doc.querySelector(".voice-input output")?.textContent === "meant for Today",
+    "live transcript",
+  );
+  w.openCaptureSource({ sessionId: "source", messageId: "1" });
+  await view.find(
+    () => (w.localStorage.getItem("t2e.remote.lastConversation") || "").includes("source"),
+    "the other conversation",
+  );
+  await view.button("마이크로 입력");
+  mic.hear("late words");
+  await afterOtherAnswers();
+  const composer = view.doc.querySelector(".remote-compose-dock textarea");
+  assert.equal(composer.value, "");
+  assert.doesNotMatch(view.doc.body.textContent, /meant for Today|late words/);
+});
+test("a read-only phone offers no dictation into its composer", async (t) => {
+  const view = await paired(t, true, false);
+  phoneMicrophone(view.doc.defaultView);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const button = await view.find(() => micButton(view.doc), "microphone button");
+  assert.equal(button.disabled, true);
+});
+test("the phone offers Add to Home Screen only after the browser allows it, opens the prompt on a tap, and keeps the chosen theme", async (t) => {
+  const view = await paired(t, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const offer = () =>
+    [...view.doc.querySelectorAll(".remote-drawer button")].find((el) =>
+      el.textContent.includes("홈 화면에 추가"),
+    );
+  await view.click("메뉴 열기");
+  await view.find(() => view.doc.querySelector(".remote-drawer"), "menu");
+  assert.ok(!offer());
+  let prompts = 0;
+  const request = Object.assign(new w.Event("beforeinstallprompt", { cancelable: true }), {
+    prompt: async () => {
+      prompts++;
+    },
+  });
+  w.dispatchEvent(request);
+  assert.equal(request.defaultPrevented, true);
+  const button = await view.find(offer, "home screen offer");
+  assert.equal(prompts, 0);
+  button.click();
+  await view.find(() => prompts === 1, "install prompt");
+  await view.find(() => !offer(), "offer used once");
+  w.dispatchEvent(
+    Object.assign(new w.Event("beforeinstallprompt", { cancelable: true }), {
+      prompt: async () => {},
+    }),
+  );
+  await view.find(offer, "offer again");
+  w.dispatchEvent(new w.Event("appinstalled"));
+  await view.find(() => !offer(), "installed");
+  const dark = await view.find(
+    () =>
+      [...view.doc.querySelectorAll('.remote-theme [role="tab"]')].find(
+        (el) => el.textContent === "다크",
+      ),
+    "dark theme",
+  );
+  dark.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  dark.click();
+  await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark page");
+  assert.equal(w.localStorage.getItem("t2e.remote.theme"), "dark");
+});
+test("the phone keeps a conversation it just left and returns to Today after a long absence", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  const opened = () => w.localStorage.getItem("t2e.remote.lastConversation") || "";
+  const comeBackAfter = (minutes: number) => {
+    w.localStorage.setItem("t2e.remote.leftAt", String(NOW - minutes * 60_000));
+    view.doc.dispatchEvent(new w.Event("visibilitychange"));
+    w.dispatchEvent(new w.Event("online"));
+  };
+  await view.find(() => opened().includes("project=today"), "today");
+  const today = opened();
+  w.openCaptureSource({ sessionId: "source", messageId: "1" });
+  await view.find(() => opened().includes("source"), "source conversation");
+  comeBackAfter(1);
+  view.rename();
+  await view.find(
+    () =>
+      view.doc.querySelector(".remote-heading small")?.textContent === "Renamed Team / Notes" ||
+      !opened().includes("source"),
+    "a sync applied after coming back",
+  );
+  assert.match(opened(), /source/);
+  comeBackAfter(11);
+  await view.find(() => opened() === today, "back in today");
+  assert.equal(w.location.search, "");
+});
+test("an open phone screen reloads itself when a part it needs is gone because the Mac app changed", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const loaded = view.doc.createElement("script");
+  loaded.setAttribute("type", "module");
+  loaded.setAttribute("src", "/assets/old.js");
+  view.doc.head.append(loaded);
+  const keptPlaceAt = () => Number(w.localStorage.getItem("t2e.remote.leftAt")) || 0;
+  view.page.html = '<script type="module" src="/assets/old.js"></script>';
+  w.dispatchEvent(new w.Event("vite:preloadError"));
+  await view.find(() => view.page.checks === 1, "build check");
+  assert.equal(keptPlaceAt(), 0, "the same build is left alone");
+  view.page.html = '<script type="module" src="/assets/new.js"></script>';
+  w.dispatchEvent(new w.Event("vite:preloadError"));
+  await view.find(() => keptPlaceAt() === NOW, "reload that keeps the open conversation");
+});
+test("the phone opens routines from its menu and asks twice before removing one", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  await view.click("메뉴 열기");
+  const menu = view.doc.querySelector('nav[aria-label="티투이 메뉴"]')?.textContent ?? "";
+  const order = ["배포", "일지·할 일", "루틴"].map((label) => menu.indexOf(label));
+  assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], menu);
+  await view.click("루틴");
+  await view.find(
+    () => view.calls.has("list_routines") && view.doc.body.textContent.includes("Morning check"),
+    "routines page",
+  );
+  await view.click("삭제");
+  await view.find(
+    () => view.doc.body.textContent.includes("한 번 더 눌러 삭제"),
+    "asked to tap again",
+  );
+  assert.ok(!view.calls.has("remove_routine"));
+  await view.click("한 번 더 눌러 삭제");
+  await view.find(
+    () => view.calls.has("remove_routine") && !view.doc.body.textContent.includes("Morning check"),
+    "removed",
+  );
+  checkPhoneCommands(view.calls);
+});
+test("the phone turns a routine off and on with its switch", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  view.doc.defaultView.signals.openRoutine.send({});
+  const toggle = await view.find(
+    () => view.doc.querySelector('[role="switch"][aria-label="Morning check 예약"]'),
+    "routine switch",
+  );
+  const shows = (on: boolean) => () =>
+    toggle.getAttribute("aria-checked") === String(on) && !toggle.disabled;
+  assert.ok(shows(true)());
+  toggle.click();
+  await view.find(shows(false), "off and saved");
+  toggle.click();
+  await view.find(shows(true), "on and saved");
+  assert.deepEqual(view.toggles, [
+    { id: "routine", expected: true, enabled: false },
+    { id: "routine", expected: false, enabled: true },
+  ]);
+  checkPhoneCommands(view.calls);
+});
+test("the phone opens the journal from its menu and a routine request opens the routines page", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  await view.click("메뉴 열기");
+  await view.click("일지·할 일");
+  await view.find(
+    () => view.calls.has("read_app_data") && view.doc.body.textContent.includes("할 일 추가"),
+    "journal page",
+  );
+  w.signals.openRoutine.send({});
+  await view.find(() => view.doc.body.textContent.includes("Morning check"), "routines page");
+  assert.ok(!view.doc.body.textContent.includes("Mac 전용 기능이에요"));
+  checkPhoneCommands(view.calls);
+});
+test("a read-only phone sees the journal and routines without the buttons that change them", async (t) => {
+  const view = await paired(t, true, false);
+  const buttons = () => [...view.doc.querySelectorAll("button")];
+  const named = (label: string) => buttons().filter((b) => b.textContent.trim() === label);
+  await view.click("메뉴 열기");
+  await view.click("루틴");
+  await view.find(() => view.doc.body.textContent.includes("Morning check"), "routines page");
+  assert.equal(named("수정").length + named("삭제").length, 0);
+  assert.ok(named("루틴 추가").every((b) => b.disabled));
+  assert.equal(view.doc.querySelector('[role="switch"]')?.disabled, true);
+  await view.click("메뉴 열기");
+  await view.click("일지·할 일");
+  await view.find(() => view.calls.has("read_app_data"), "journal page");
+  assert.equal(named("할 일 추가").length + named("일지 작성").length, 0);
 });
 test("partial phone loads names before rendering and explains why Today is unavailable", async (t) => {
   const view = await paired(t, false, true);
@@ -642,14 +977,14 @@ test("read-only phone opens one global Today and streams the desktop reply", asy
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop history");
   assert.ok(view.doc.querySelector("textarea").disabled);
   assert.ok(view.calls.has("reply_snapshot"));
-  assert.ok(view.doc.querySelector(".tool-card button").disabled);
+  assert.ok(view.doc.querySelector(".remote-messages .approval-card button").disabled);
   checkPhoneCommands(view.calls);
 });
 
 test("phone sends consecutive messages to the same desktop Today using numeric message receipts", async (t) => {
   const view = await paired(t, true, true);
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop conversation");
-  await view.click("승인·답변");
+  await view.click("이번만 허용");
   await view.find(() => !view.doc.body.textContent.includes("Approve?"), "desktop approval");
   assert.ok(view.calls.has("answer_work"));
   const w = view.doc.defaultView;
@@ -702,6 +1037,7 @@ test("mobile deployment and project controls call registered phone commands", ()
     "components/chat-blocks/git.tsx",
     "components/chat-blocks/routine.tsx",
     "components/capture-panel.tsx",
+    "components/capture-reminders.tsx",
     "components/project-context-panel.tsx",
     "lib/code-view.ts",
     "lib/project-memories.ts",
@@ -772,6 +1108,41 @@ test("phone Git reviews the preview before submitting its confirmation token", a
   assert.equal(requests[2].token, "reviewed");
 });
 
+test("an open phone switches to the language the Mac reports", async (t) => {
+  const view = await paired(t, false, true);
+  const w = view.doc.defaultView;
+  const mac = w.fetch;
+  let chosen = "ko";
+  let pack: { code: string; digest: string } | undefined;
+  let downloads = 0;
+  w.fetch = async (url: string, init: RequestInit) => {
+    if (url === "/api/command" && JSON.parse(String(init.body)).kind === "screenPack") {
+      downloads++;
+      return {
+        ok: true,
+        json: async () => ({ ...pack, entries: { "Remote task request": "依頼" } }),
+      };
+    }
+    const reply = await mac(url, init);
+    if (url !== "/api/command") return reply;
+    const identity = await reply.json();
+    return { ...reply, json: async () => ({ ...identity, language: chosen, pack }) };
+  };
+  const composer = (label: string) => view.doc.querySelector(`textarea[aria-label="${label}"]`);
+  await view.find(() => composer("원격 작업 요청"), "Korean composer");
+  chosen = "en";
+  w.dispatchEvent(new w.Event("online"));
+  await view.find(() => composer("Remote task request"), "English composer");
+  pack = { code: "ja", digest: "first" };
+  w.dispatchEvent(new w.Event("online"));
+  await view.find(() => composer("依頼"), "Japanese composer");
+  assert.equal(downloads, 1);
+  pack = undefined;
+  chosen = "ko";
+  w.dispatchEvent(new w.Event("online"));
+  await view.find(() => composer("원격 작업 요청"), "Korean composer again");
+});
+
 test("phone memory editor is available only to writable devices", async (t) => {
   for (const writable of [true, false]) {
     const view = await paired(t, false, writable);
@@ -825,6 +1196,47 @@ test("the phone opens a project's code from Today, which has no folder of its ow
   checkPhoneCommands(view.calls);
 });
 
+test("the phone shows an HTML file as a live page framed from its own address", async (t) => {
+  const view = await paired(t, false, false);
+  await view.click("메뉴 열기");
+  await view.click("코드 보기");
+  await view.click("page.html");
+  const tab = await view.find(
+    () => [...view.doc.querySelectorAll('[role="tab"]')].find((el) => el.textContent === "화면"),
+    "page tab",
+  );
+  tab.dispatchEvent(new view.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  const frame = await view.find(
+    () => view.doc.querySelector('iframe[src="/api/page/tok/page.html"]'),
+    "page frame",
+  );
+  assert.equal(
+    frame.getAttribute("sandbox"),
+    "allow-scripts allow-forms allow-modals",
+    "the page shares the phone app's address, so it gets no origin and cannot move the app",
+  );
+  checkPhoneCommands(view.calls);
+});
+
+test("the phone draws a Markdown file and opens the file it links to", async (t) => {
+  const view = await paired(t, false, false);
+  await view.click("메뉴 열기");
+  await view.click("코드 보기");
+  await view.click("docs/guide.md");
+  const tab = await view.find(
+    () => [...view.doc.querySelectorAll('[role="tab"]')].find((el) => el.textContent === "화면"),
+    "page tab",
+  );
+  tab.dispatchEvent(new view.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  await view.find(
+    () => view.doc.querySelector("article h1")?.textContent === "Phone guide",
+    "drawn document",
+  );
+  await view.click("notes");
+  await view.find(() => view.doc.body.textContent.includes("Phone example"), "linked file");
+  checkPhoneCommands(view.calls);
+});
+
 test("read-only phone opens changes, a file and the project diff without writing", async (t) => {
   const view = await paired(t, false, false);
   await view.click("메뉴 열기");
@@ -840,9 +1252,9 @@ test("read-only phone opens changes, a file and the project diff without writing
 test("Cloud Build on a phone sends a ticket only after explicit confirmation", async (t) => {
   for (const writable of [false, true]) {
     const view = mountDesktop(
-      (await bundle).outputFiles[0].text,
+      await bundle,
       {},
-      { path: "/remote", visible: true },
+      { path: "/remote", visible: true, configureWindow: frozenClock },
     );
     t.after(() => view.close());
     const w = view.doc.defaultView;
@@ -878,7 +1290,7 @@ test("Cloud Build on a phone sends a ticket only after explicit confirmation", a
         return result({
           org: "work",
           ticket: "one-use",
-          expiresAt: Date.now() + 60000,
+          expiresAt: NOW + 60000,
           account,
           build,
           decision: "APPROVED",
@@ -922,7 +1334,7 @@ test("Cloud Build on a phone sends a ticket only after explicit confirmation", a
 test("phone shares the composer submission contract with modified Enter", async (t) => {
   const view = await paired(t, true, true);
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "paired");
-  await view.click("승인·답변");
+  await view.click("이번만 허용");
   await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval");
   const box = view.doc.querySelector(".remote-compose-dock textarea");
   await composerScenario(view, box, () => view.sent.map((entry) => entry.prompt), true);
@@ -1013,7 +1425,7 @@ test("phone keeps browser history and does not handle the desktop navigation sho
 test("a failed phone send keeps the composer unlocked and offers restore and dismiss on network failure", async (t) => {
   const view = await paired(t, true, true);
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop conversation");
-  await view.click("승인·답변");
+  await view.click("이번만 허용");
   await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval cleared");
   const w = view.doc.defaultView;
   const set = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set;
@@ -1079,6 +1491,7 @@ test("an archived conversation on a writable phone explains the state and restor
   const w = view.doc.defaultView;
   const baseFetch = w.fetch;
   let sourceArchived = true;
+  let archivedSyncs = 0;
   const managed: unknown[] = [];
   w.fetch = async (url: string, init: RequestInit) => {
     if (url === "/api/rpc") {
@@ -1096,13 +1509,14 @@ test("an archived conversation on a writable phone explains the state and restor
         const sessions = payload.result.sessions.map((s: { id: string; archived: boolean }) =>
           s.id === "source" ? { ...s, archived: sourceArchived } : s,
         );
+        if (sourceArchived) archivedSyncs++;
         return { ok: true, json: async () => ({ result: { ...payload.result, sessions } }) };
       }
     }
     return baseFetch(url, init);
   };
   w.dispatchEvent(new w.Event("online"));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await view.find(() => archivedSyncs > 0, "a sync that reports the archived conversation");
   w.openCaptureSource({ sessionId: "source", messageId: "1" });
   const input = await view.find(() => {
     const box = view.doc.querySelector(".remote-compose-dock textarea");
@@ -1122,4 +1536,268 @@ test("an archived conversation on a writable phone explains the state and restor
   );
   await view.click("전송");
   await view.find(() => view.sent.some((s) => s.prompt === "After restore"), "sent after restore");
+});
+
+type PhoneView = Awaited<ReturnType<typeof paired>>;
+const phoneBox = (view: PhoneView) => view.doc.querySelector(".remote-compose-dock textarea");
+function typeOnPhone(view: PhoneView, text: string) {
+  const w = view.doc.defaultView;
+  const box = phoneBox(view);
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(box, text);
+  box.dispatchEvent(new w.Event("input", { bubbles: true }));
+}
+function desktopSession(view: PhoneView, initial: Record<string, unknown>) {
+  const w = view.doc.defaultView;
+  const fetch = w.fetch;
+  const stops: unknown[] = [];
+  let state = initial;
+  const patch = (row: { id: string }) => (row.id === "desktop" ? { ...row, ...state } : row);
+  w.fetch = async (url: string, init: RequestInit) => {
+    const { command, args } = url === "/api/rpc" ? JSON.parse(String(init.body)) : {};
+    if (command === "stop_work") {
+      stops.push(args);
+      return { ok: true, json: async () => ({ result: {} }) };
+    }
+    if (command === "reply_snapshot") return { ok: true, json: async () => ({ result: null }) };
+    const response = await fetch(url, init);
+    if (command !== "workspace_sync") return response;
+    const { result } = await response.json();
+    const sessions = result.sessions.map(patch);
+    const details = result.details.map((row: { metadata: { id: string } }) => ({
+      ...row,
+      metadata: patch(row.metadata),
+    }));
+    return { ok: true, json: async () => ({ result: { ...result, sessions, details } }) };
+  };
+  const sync = (next: Record<string, unknown>) => {
+    state = next;
+    w.dispatchEvent(new w.Event("online"));
+  };
+  sync(initial);
+  return { stops, sync };
+}
+
+test("Escape on a phone stops the run once, says it is stopping and hands the unanswered request back", async (t) => {
+  const view = await paired(t, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  const desktop = desktopSession(view, { status: "running", approvals: [] });
+  await view.button("작업 중단");
+  const pressEscape = () =>
+    phoneBox(view).dispatchEvent(
+      new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  const progress = () => view.doc.querySelector(".remote-messages .chat-progress")?.textContent;
+  assert.equal(progress(), "생각하는 중…");
+  assert.equal(pressEscape(), false);
+  await view.find(() => progress() === "중단하는 중…", "the stop shown before the run ends");
+  assert.equal(phoneBox(view).value, "From desktop");
+  await view.button("다음 차례에 보내기");
+  typeOnPhone(view, "");
+  const stop = await view.find(
+    () => view.doc.querySelector('button[aria-label="작업 중단"]'),
+    "stop button",
+  );
+  assert.ok(stop.disabled, "a stop already asked for cannot be asked for again");
+  pressEscape();
+  assert.deepEqual(desktop.stops, [{ sessionId: "desktop" }]);
+  desktop.sync({ status: "stopped", approvals: [] });
+  await view.find(() => !view.doc.querySelector('button[aria-label="작업 중단"]'), "stopped run");
+  assert.equal(progress(), undefined);
+  checkPhoneCommands(new Set([...view.calls, "stop_work"]));
+});
+
+test("a phone shows one compaction notice, inside the conversation", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  desktopSession(view, {
+    status: "running",
+    activities: [{ text: "", detail: "t2e:compaction:start" }],
+  });
+  const notices = () => [...view.doc.querySelectorAll(".compaction-notice")];
+  await view.find(() => notices().length > 0, "compaction notice");
+  assert.equal(notices().length, 1);
+  assert.ok(notices()[0].closest(".remote-messages"));
+});
+
+test("a slash on a phone lists commands without keyboard hints, and a tap runs one", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  typeOnPhone(view, "/ren");
+  const menu = await view.find(
+    () => view.doc.querySelector('[role="listbox"][aria-label="대화 명령"]'),
+    "phone command list",
+  );
+  const options = [...menu.querySelectorAll('[role="option"]')];
+  assert.deepEqual(
+    options.map((option) => option.querySelector("strong")?.textContent),
+    ["/rename"],
+  );
+  assert.ok(menu.closest("[data-touch]"), "rows are tall enough for a finger");
+  assert.doesNotMatch(view.doc.body.textContent, /Enter 선택/u);
+  options[0].click();
+  await view.find(() => phoneBox(view).value === "/rename Daily", "the title ready to edit");
+});
+
+test("a phone reader who scrolls up gets a button back to the latest message", async (t) => {
+  const view = await paired(t, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  const scroller = view.doc.querySelector(".remote-messages");
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
+  const latest = () => view.doc.querySelector('button[aria-label="최신 메시지로 이동"]');
+  assert.ok(!latest());
+  scroller.scrollTop = 0;
+  scroller.dispatchEvent(new w.Event("scroll"));
+  const button = await view.find(latest, "latest message button");
+  assert.ok(!button.closest(".remote-messages"), "the button does not scroll away");
+  button.click();
+  await view.find(() => !latest(), "the button leaves");
+  assert.equal(scroller.scrollTop, 5000);
+});
+test("a wrong or expired code on the phone says so in the display language", async (t) => {
+  for (const [language, message, name, code, connect] of [
+    [
+      "en",
+      "That code is wrong or has expired. Make a new code on your Mac.",
+      "Device name",
+      "8-digit pairing code",
+      "Connect",
+    ],
+    [
+      "ko",
+      "코드가 틀렸거나 만료됐어요. Mac에서 새 코드를 만들어 주세요.",
+      "기기 이름",
+      "8자리 연결 코드",
+      "연결",
+    ],
+  ]) {
+    const view = mountDesktop(
+      await bundle,
+      {},
+      { path: "/remote", visible: true, configureWindow: frozenClock },
+    );
+    t.after(() => view.close());
+    view.doc.documentElement.lang = language;
+    const w = view.doc.defaultView;
+    const refused = (error: string) => ({ ok: false, status: 401, json: async () => ({ error }) });
+    w.fetch = async (url: string) =>
+      refused(url === "/api/pair" ? "Invalid or expired pairing code" : "Pair this device");
+    w.phone();
+    await view.field(name, "Synthetic phone");
+    await view.field(code, "12345678");
+    (await view.button(connect)).click();
+    const alert = await view.find(() => view.doc.querySelector('[role="alert"]'), "refused code");
+    assert.equal(alert.textContent, message);
+  }
+});
+
+for (const language of ["en", "ko"]) {
+  for (const [variant, prompt] of [
+    ["English", "Show me what you're making now"],
+    ["English typed with a phone keyboard apostrophe", "Show me what you\u2019re making now"],
+    ["Korean", "지금 만드는 거 보여 줘"],
+    ["compact Korean", "지금만드는거보여줘?"],
+  ] as const) {
+    test(`phone opens creation status for ${variant} input in ${language}`, async (t) => {
+      const view = await paired(t, true, true, false, true);
+      const w = view.doc.defaultView;
+      const mac = w.fetch;
+      w.fetch = async (url: string, init: RequestInit) => {
+        const reply = await mac(url, init);
+        if (url !== "/api/command") return reply;
+        const identity = await reply.json();
+        return { ...reply, json: async () => ({ ...identity, language }) };
+      };
+      const label = language === "ko" ? "원격 작업 요청" : "Remote task request";
+      const input = await view.find(
+        () => view.doc.querySelector(`textarea[aria-label="${label}"]`),
+        "composer",
+      );
+      Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
+        input,
+        prompt,
+      );
+      input.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await view.click(language === "ko" ? "전송" : "Send");
+      await view.find(
+        () => view.doc.querySelector(".generation-panel") || view.sent.length,
+        "submission",
+      );
+      assert.equal(view.sent.length, 0);
+      assert.ok(view.doc.querySelector(".generation-panel"));
+    });
+  }
+}
+
+test("phone sends a near miss as an ordinary message", async (t) => {
+  const view = await paired(t, true, true, false, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const w = view.doc.defaultView;
+  const input = view.doc.querySelector(".remote-compose-dock textarea");
+  const prompt = "Show me what you're making now please";
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
+    input,
+    prompt,
+  );
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  await view.click("전송");
+  await view.find(() => view.sent.length, "normal message");
+  assert.equal(view.sent[0].prompt, prompt);
+});
+
+test("phone errors use the reported language and default to the display language", async (t) => {
+  const view = await paired(t, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  for (const [error, language, visible, pack] of [
+    ["요청을 처리하지 못했어요.", "en", false],
+    ["요청을 처리하지 못했어요.", "ko", true],
+    ["Choose a pending suggestion.", "en", true],
+    ["Choose a pending suggestion.", undefined, false],
+    ["失敗しました。", "en", true, { code: "ja" }],
+  ] as const) {
+    w.fetch = async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ error, language, pack }),
+    });
+    await assert.rejects(w.remoteCall("workspace_sync"), (cause) => {
+      assert.equal(w.phoneError(cause, "Failed.") === error, visible);
+      return true;
+    });
+  }
+});
+
+test("phone restores screen translations and fetches only changed content", async (t) => {
+  const view = await setup(t);
+  const w = view.doc.defaultView;
+  let calls = 0;
+  const info = { code: "ja", digest: "a" };
+  const fetchPack = async () => {
+    calls++;
+    return { ...info, entries: { Settings: "設定" } };
+  };
+  const sync = async (language, pack?) => {
+    const loaded = await w.packs.loadPhonePack(pack, fetchPack);
+    w.packs.applyPhoneLanguage(language, loaded);
+  };
+  await sync("en");
+  assert.equal(calls, 0);
+  await sync("en", info);
+  assert.equal(w.currentText()("Settings", ""), "設定");
+  assert.equal(w.currentText()("Missing", ""), "Missing");
+  await sync("en", info);
+  assert.equal(calls, 1);
+  await sync("en");
+  assert.equal(w.currentText()("Settings", ""), "Settings");
+  view.doc.documentElement.dataset.packDigest = "a";
+  view.doc.documentElement.lang = "ja";
+  w.packs.restorePhonePack();
+  assert.equal(w.currentText()("Settings", ""), "設定");
+  info.digest = "b";
+  await sync("en", info);
+  assert.equal(calls, 2);
+  await sync("ko");
+  assert.equal(w.currentText()("Settings", "설정"), "설정");
 });

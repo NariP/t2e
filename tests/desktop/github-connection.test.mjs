@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { act, conversationApp, dom, folder, ledger, until } from "./conversation-helpers.mjs";
+import { ui as panels } from "./addon-helpers.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import {
+  act,
+  conversationApp,
+  dom,
+  folder,
+  ledger,
+  openProject,
+  until,
+} from "./conversation-helpers.mjs";
 
 async function setup(t) {
   const calls = [];
@@ -24,10 +34,7 @@ async function setup(t) {
   const path = await folder(app, "sample");
   await act(app, { kind: "connectProject", org: "personal", path });
   await dom(app.view).openProjects();
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample");
+  const { view, ui } = await openProject(app, "sample");
   const directory = () => app.backend.invoke("read_profile_section", { section: "organizations" });
   const runs = () => ledger(app, "fixture-run-calls.jsonl");
   return { app, view, ui, calls, directory, runs, path };
@@ -35,12 +42,9 @@ async function setup(t) {
 
 test("a project tool opens the card, waits for approval, resumes with the login and supports scoped changes", async (t) => {
   const { app, ui, calls, directory, runs, path } = await setup(t);
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "푸시 계정 확인": [{ action: "github_connection", args: { action: "connect" } }],
-    }),
-  );
+  await helpers(app).tools({
+    "푸시 계정 확인": [{ action: "github_connection", args: { action: "connect" } }],
+  });
   await ui.send("푸시 계정 확인");
   await ui.button("@active 연결");
   assert.equal((await directory()).git, undefined);
@@ -142,12 +146,7 @@ test("global Today requires an explicit organization before it lists local accou
   );
   const view = app.view;
   const ui = dom(view);
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
-    "Today composer",
-  );
-  ui.type(composer, "깃허브 연결해줘");
-  await view.click("요청 보내기");
+  await panels(view).today("깃허브 연결해줘");
   await ui.shows("조직 선택");
   assert.equal(lists, 0);
   await ui.choose("조직 선택", "Company");

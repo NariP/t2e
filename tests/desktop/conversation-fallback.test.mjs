@@ -7,9 +7,10 @@ import {
   ask,
   conversationApp,
   dom,
-  pause,
+  openProject,
   problems,
   projectWith,
+  refreshed,
   runs,
   until,
 } from "./conversation-helpers.mjs";
@@ -20,10 +21,7 @@ const RESUME =
 test("when Claude hits its subscription limit the next installed runner picks up in the same conversation with the resume prompt, not the same request, and the conversation says so", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await until(
     () =>
       ui
@@ -80,10 +78,7 @@ test("Claude, Codex and Gemini each reach their limit once before the conversati
 async function checkExhaustion(app, alternates) {
   const { id: project } = await projectWith(app);
   await writeFile(join(app.root, "fixture-alternate-limited"), "synthetic");
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Fixture exhausted subscription");
   const calls = await until(async () => {
     const rows = await runs(app);
@@ -96,7 +91,15 @@ async function checkExhaustion(app, alternates) {
       ...alternates.map((name) => [RESUME, name.toLowerCase()]),
     ],
   );
-  await pause(300);
+  await until(
+    () =>
+      app.errors.some(
+        ([command, message]) =>
+          command === "workspace_run" && message === "Subscription usage limit reached.",
+      ),
+    "the run ends with the limit error",
+  );
+  await refreshed(app, view);
   assert.equal((await runs(app)).length, calls.length, "no additional runner is tried");
   const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });
   assert.ok(calls.every((call) => call.thread === thread.id));

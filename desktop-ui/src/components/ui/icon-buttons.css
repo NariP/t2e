@@ -4,6 +4,9 @@
   --icon-small-cell: 24px;
   --icon-small-glyph: 14px;
   --icon-touch: 44px;
+  --icon-phone-cell: 32px;
+  --icon-phone-glyph: 18px;
+  --icon-phone-primary: 28px;
   --icon-button-size: var(--icon-cell);
   --icon-art-size: var(--icon-glyph);
   --icon-stroke: 1.75;
@@ -15,6 +18,26 @@
 :root:has(.remote-app) {
   --icon-cell: var(--icon-touch);
   --icon-small-cell: var(--icon-touch);
+}
+:root .remote-compose-dock .compact-composebar {
+  --icon-cell: var(--icon-phone-cell);
+  --icon-glyph: var(--icon-phone-glyph);
+  --icon-small-cell: var(--icon-phone-cell);
+  --icon-small-glyph: var(--icon-phone-glyph);
+  --icon-button-size: var(--icon-phone-cell);
+  --icon-art-size: var(--icon-phone-glyph);
+}
+:root .remote-app :is(.message-feedback-actions, .notice-card-actions) {
+  --icon-small-cell: var(--icon-phone-cell);
+  --icon-small-glyph: var(--icon-glyph);
+  --icon-small-inset: calc((var(--icon-phone-cell) - var(--icon-glyph)) / 2);
+}
+:root .remote-app .capture-shortcuts {
+  --icon-button-size: var(--icon-phone-cell);
+}
+:root .remote-compose-dock .compact-composebar [data-icon-primary] {
+  --icon-button-size: var(--icon-phone-primary);
+  --icon-art-size: 16px;
 }
 :root
   :is(

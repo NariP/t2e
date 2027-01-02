@@ -5,20 +5,13 @@ import {
   ask,
   conversationApp,
   dom,
-  pause,
+  draftSaved,
+  openProject,
   problems,
   projectWith,
   runs,
   until,
 } from "./conversation-helpers.mjs";
-
-async function openProject(app, name = "sample-app") {
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click(name);
-  return { view, ui };
-}
 
 test("project memory opened from the conversation is added, edited and deleted there, and the saved notes reach the next run", async (t) => {
   const app = await conversationApp(t);
@@ -97,7 +90,6 @@ test("the composer shows the remaining context and cache hit rate the runner rep
   await ui.buttonStarting("컨텍스트 잔여량 미확인");
   await ui.send("Fixture context report");
   const indicator = await ui.buttonStarting("컨텍스트 75% 남음 · 캐시 적중 90%");
-  assert.doesNotMatch(indicator.getAttribute("aria-label"), /X-Ray/);
   assert.match(indicator.getAttribute("aria-label"), /자세히 보기/);
   indicator.click();
   await ui.shows("컨텍스트 사용량");
@@ -121,9 +113,8 @@ test("a reply is rated, given a note and copied, and the rating stays after reop
   await ui.button("복사됨");
   assert.deepEqual(copied, ["Local runner response"]);
   await ui.click("답변 평가");
-  await ui.click("👍 좋아");
-  await ui.button("좋아 취소");
-  await ui.click("의견 남기기");
+  await ui.click("좋아요");
+  await ui.button("좋아요 취소");
   ui.type(
     await until(() => view.doc.querySelector('input[aria-label="답변 수정 의견"]'), "note"),
     "Add the totals",
@@ -142,9 +133,9 @@ test("a reply is rated, given a note and copied, and the rating stays after reop
   ui = dom(view);
   await ui.openProjects();
   await ui.openSession("Write the summary");
-  await ui.button("좋아 취소");
+  await ui.button("좋아요 취소");
   await ui.shows("✍️ Add the totals");
-  await ui.click("좋아 취소");
+  await ui.click("좋아요 취소");
   await until(async () => {
     const rows = await app.backend.invoke("message_feedback", { sessionId: thread.id });
     return rows.length === 1 && rows[0].keys.length === 0;
@@ -152,7 +143,7 @@ test("a reply is rated, given a note and copied, and the rating stays after reop
   assert.deepEqual(problems(app), []);
 });
 
-test("a second reaction on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run", async (t) => {
+test("switching to a negative rating on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
   const { view, ui } = await openProject(app);
@@ -163,12 +154,15 @@ test("a second reaction on a rated reply asks what to fix, a rating changed in a
       .sessionId;
     return app.backend.invoke("message_feedback", { sessionId, ...extra });
   };
+  const asksWhatToFix = () =>
+    view.doc.activeElement?.getAttribute("aria-label") === "답변 수정 의견";
   await ui.click("답변 평가");
-  await ui.click("👍 좋아");
-  await ui.button("좋아 취소");
-  assert.ok(!view.doc.querySelector('input[aria-label="답변 수정 의견"]'));
-  await ui.click("❌ 틀렸어");
-  await ui.button("틀렸어 취소");
+  await ui.click("좋아요");
+  await ui.button("좋아요 취소");
+  assert.equal(asksWhatToFix(), false);
+  await ui.click("별로예요");
+  await ui.button("별로예요 취소");
+  await until(asksWhatToFix, "the note field takes the cursor after a negative rating");
   ui.type(
     await until(() => view.doc.querySelector('input[aria-label="답변 수정 의견"]'), "note"),
     "Totals are off",
@@ -176,28 +170,39 @@ test("a second reaction on a rated reply asks what to fix, a rating changed in a
   await ui.click("저장");
   await ui.shows("✍️ Totals are off");
   const [mine] = await feedback();
-  assert.deepEqual([mine.keys, mine.note, mine.score], [["good", "wrong"], "Totals are off", -1]);
+  assert.deepEqual([mine.keys, mine.note, mine.score], [["bad"], "Totals are off", -1]);
 
   await feedback({
     messageId: mine.messageId,
     value: { keys: ["useful"], note: "From the other window" },
     expected: mine,
   });
-  await ui.click("좋아 취소");
+  await ui.click("답변 평가");
+  await ui.click("좋아요");
   const alert = await until(
     () => view.doc.querySelector('.message-feedback [role="alert"]'),
     "conflict message",
   );
   assert.equal(alert.textContent, "다른 창에서 평가가 바뀌었어요. 다시 열어 주세요.");
-  await ui.button("도움 됐어 취소");
+  await ui.button("좋아요 취소");
   await ui.shows("✍️ From the other window");
   assert.equal(
-    ui.all("button").some((b) => /^(좋아|틀렸어) 취소$/.test(ui.label(b))),
+    ui.all("button").some((b) => ui.label(b) === "별로예요 취소"),
     false,
     "the stale rating is replaced by the saved one",
   );
   const [kept] = await feedback();
   assert.deepEqual([kept.keys, kept.note, kept.score], [["useful"], "From the other window", 1]);
+  await ui.click("별로예요");
+  await until(async () => {
+    const [changed] = await feedback();
+    return (
+      changed.keys.length === 1 &&
+      changed.keys[0] === "bad" &&
+      changed.score === -1 &&
+      changed.note === "From the other window"
+    );
+  }, "legacy vote replaced");
   assert.equal((await runs(app)).length, 1, "rating never starts a run");
   assert.deepEqual(
     problems(app).map(([command]) => command),
@@ -217,7 +222,9 @@ test("text typed but not sent stays in each conversation when the user leaves th
   await until(async () => (await ui.composer()).value === "", "new conversation starts empty");
   ui.type(await ui.composer(), "Unsent new idea");
   await ui.click("오늘");
-  await pause(300);
+  await until(() => ui.w.location.hash === "#today", "Today screen");
+  await draftSaved(view, "Unsent follow-up");
+  await draftSaved(view, "Unsent new idea");
   await ui.openProjects();
   await ui.openSession("First request");
   await until(

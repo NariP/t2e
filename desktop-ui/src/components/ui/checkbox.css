@@ -34,6 +34,11 @@
   background: var(--primary);
   border-color: var(--primary);
 }
+.ui-checkbox-mark {
+  display: inline-grid;
+  margin: 0 4px 0 0;
+  vertical-align: -3px;
+}
 :root .ui-checkbox-box:focus-visible {
   outline: none;
   border-color: var(--ring);

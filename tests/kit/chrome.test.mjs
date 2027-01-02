@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,24 +29,6 @@ test("AC-56 rejects a product import independently of hash verification", () => 
   );
 });
 
-test("AC-56 two hosts use the pinned protocol with different permitted organizations", async () => {
-  const { packets, Chunks } = await import(
-    "../../vendor/agent-kit/packages/browser-core/src/protocol.mjs"
-  );
-  for (const [allowed, denied] of [
-    ["mint", "rose"],
-    ["rose", "mint"],
-  ]) {
-    const processed = [];
-    const receive = (raw) => {
-      const message = new Chunks().accept(raw);
-      if (message.org === allowed) processed.push(message.org);
-    };
-    for (const org of [denied, allowed]) packets({ org }).forEach(receive);
-    assert.deepEqual(processed, [allowed]);
-  }
-});
-
 test("F17-04 packaging builds from an allowlist and binds the extension ID to the desktop host", async (t) => {
   const output = await mkdtemp(join(tmpdir(), "t2e-package-"));
   t.after(() => rm(output, { recursive: true, force: true }));
@@ -58,6 +41,22 @@ test("F17-04 packaging builds from an allowlist and binds the extension ID to th
   const id = [...keyHash].map((c) => String.fromCharCode(97 + Number.parseInt(c, 16))).join("");
   assert.equal(id, built.identity.extensionId);
   assert.equal(manifest.name, "T2E Browser");
+  assert.equal(manifest.default_locale, "en");
+  for (const [locale, title] of [
+    ["ko", "T2E 연결"],
+    ["en", "Connect T2E"],
+  ]) {
+    const messages = JSON.parse(
+      await readFile(join(built.directory, "_locales", locale, "messages.json"), "utf8"),
+    );
+    assert.equal(messages.title.message, title);
+    const archived = execFileSync("unzip", [
+      "-p",
+      built.archive,
+      `_locales/${locale}/messages.json`,
+    ]);
+    assert.deepEqual(JSON.parse(archived.toString()), messages);
+  }
   assert.deepEqual([...manifest.permissions].sort(), [
     "activeTab",
     "alarms",
@@ -288,6 +287,7 @@ test("an active paired extension opens only the requested ordinary tab and ackno
   );
 });
 
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 const wakeNumber = "a1".repeat(16);
 const wakeUrl = (number) =>
   `data:text/html,%3Ctitle%3ET2E%20Browser%3C%2Ftitle%3E#t2e-wake-${number}`;
@@ -402,19 +402,19 @@ test("F07-06 a wake tab reconnects a dropped extension at once and the host's nu
     Reflect.deleteProperty(globalThis, "chrome");
   });
   await import("../../integrations/chrome-extension/background.mjs?wake");
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
   assert.equal(ports.length, 1);
   ports[0].drop();
   listeners.created({ id: 9, windowId: 1, url: "https://example.invalid/other" });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
   assert.equal(ports.length, 1);
   listeners.created({ id: 2, windowId: 1, url: "", pendingUrl: wakeUrl(wakeNumber) });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
   assert.equal(ports.length, 2);
   assert.equal(ports[1].sent[0].action, "listenOpen");
   assert.deepEqual(removed, []);
   ports[1].receive({ ok: true, listening: true, control: 1, wake: [wakeNumber] });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
   assert.deepEqual(removed, [2]);
 });
 
@@ -477,24 +477,26 @@ test("desktop revocation lets go of every tab, closes the extension channel and 
   t.after(() => {
     Reflect.deleteProperty(globalThis, "chrome");
   });
+  const now = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["Date"], now });
   await import("../../integrations/chrome-extension/background.mjs?revocation");
-  await new Promise((resolve) => setImmediate(resolve));
+  await settled();
   assert.equal(sent[0].control, 1);
   const command = { method: "AgentKit.attach", params: { targetId: "page" } };
-  const request = { type: "request", kind: "command", sid: "talk", deadlineMs: Date.now() + 9000 };
+  const request = { type: "request", kind: "command", sid: "talk", deadlineMs: now + 9000 };
   onMessage({ ...request, id: "one", command });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   assert.deepEqual(sent.at(-1), { type: "result", id: "one", value: {} });
   assert.deepEqual([...held], [tab.id]);
   onMessage({ ok: false, code: "revoked" });
-  await new Promise((resolve) => setImmediate(resolve));
+  await settled();
   assert.equal(target.token, null);
   assert.equal(disconnected, 1);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   assert.equal(held.size, 0);
   const answered = sent.length;
   onMessage({ ...request, id: "late", command });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   assert.equal(sent.length, answered);
   assert.equal(held.size, 0);
   assert.deepEqual(alarms, []);

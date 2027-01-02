@@ -1,4 +1,5 @@
 import type { StatusTone } from "@/components/ui/status-badge";
+import type { Text } from "@/features/organizations/language";
 
 export type OpenThreadItem = {
   id: string;
@@ -13,19 +14,28 @@ export type OpenThreadItem = {
 };
 export type OpenThreadDueState = "overdue" | "soon" | "scheduled" | "none";
 
-export const OPEN_THREAD_SOURCE_LABEL: Record<string, string> = {
-  journal: "할 일",
-  notice: "답장 필요",
-  routine: "리마인더",
-};
-export const OPEN_THREAD_DUE_META: Record<
-  Exclude<OpenThreadDueState, "none">,
-  { label: string; tone: StatusTone }
-> = {
-  overdue: { label: "마감 지남", tone: "error" },
-  soon: { label: "마감 임박", tone: "warning" },
-  scheduled: { label: "예정", tone: "info" },
-};
+function sourceLabels(t: Text): Record<string, string> {
+  return {
+    journal: t("To-do", "할 일"),
+    notice: t("Needs a reply", "답장 필요"),
+    routine: t("Reminder", "리마인더"),
+  };
+}
+export const openThreadSourceLabel = (t: Text, kind: string): string | undefined =>
+  sourceLabels(t)[kind];
+export function openThreadDueMeta(
+  t: Text,
+  state: Exclude<OpenThreadDueState, "none">,
+): { label: string; tone: StatusTone } {
+  switch (state) {
+    case "overdue":
+      return { label: t("Overdue", "마감 지남"), tone: "error" };
+    case "soon":
+      return { label: t("Due soon", "마감 임박"), tone: "warning" };
+    default:
+      return { label: t("Scheduled", "예정"), tone: "info" };
+  }
+}
 
 export function classifyOpenThreadDue(
   dueAt: string | null | undefined,

@@ -1,4 +1,12 @@
-export function privateFields() {
+import { pagePatterns, terms } from "./recognition.mjs";
+import { pageFn } from "./runtime.mjs";
+const patterns = {
+  pin_labels: new RegExp(terms("pin_labels"), "i"),
+  code_labels: new RegExp(terms("code_labels"), "i"),
+  card_labels: new RegExp(terms("card_labels"), "i"),
+  identity_labels: new RegExp(terms("identity_labels"), "i"),
+};
+function privateFieldsPage(patterns) {
   const visible = (e) =>
     e.getClientRects().length > 0 &&
     getComputedStyle(e).visibility === "visible" &&
@@ -41,11 +49,10 @@ export function privateFields() {
     const hint = (e.autocomplete || "").toLowerCase();
     if (hint.includes("one-time-code")) return "code";
     if (/\bcc-(number|csc|exp)/.test(hint)) return "card";
-    if (e.type === "password") return /\bpin\b|핀번호|간편/i.test(label) ? "other" : "password";
-    if (/인증\s*(번호|코드)|verification code|one-time (code|password)|\botp\b/i.test(label))
-      return "code";
-    if (/카드\s*번호|card number|\bcv[cv]\b|security code/i.test(label)) return "card";
-    if (/주민(등록)?\s*번호|계좌\s*번호|\bssn\b|account number/i.test(label)) return "other";
+    if (e.type === "password") return patterns.pin_labels.test(label) ? "other" : "password";
+    if (patterns.code_labels.test(label)) return "code";
+    if (patterns.card_labels.test(label)) return "card";
+    if (patterns.identity_labels.test(label)) return "other";
     return null;
   };
   const inputs = Array.from(document.querySelectorAll("input")).filter(
@@ -88,3 +95,5 @@ export function privateFields() {
     .map(selectorOf);
   return { ok: true, fields, frames };
 }
+
+export const privateFields = pageFn(`()=>(${privateFieldsPage})({${pagePatterns(patterns)}})`);

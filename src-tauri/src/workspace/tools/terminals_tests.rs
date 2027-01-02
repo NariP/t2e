@@ -38,6 +38,17 @@ fn run(
     read_only: bool,
     opened: &Cell<u32>,
 ) -> Result<Value> {
+    run_at(f, thread, args, read_only, opened, &std::time::Instant::now)
+}
+
+fn run_at(
+    f: &Fixture,
+    thread: &str,
+    args: Value,
+    read_only: bool,
+    opened: &Cell<u32>,
+    now: &dyn Fn() -> std::time::Instant,
+) -> Result<Value> {
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let ctx = Context {
@@ -65,11 +76,12 @@ fn run(
             opened.set(opened.get() + 1);
             terminals.start_program(std::path::Path::new("/bin/cat"), project)
         },
+        now,
     )
 }
 
 fn read_until(f: &Fixture, id: &str, needle: &str, opened: &Cell<u32>) -> Value {
-    for _ in 0..100 {
+    crate::test_support::until(&format!("terminal output with {needle}"), || {
         let read = run(
             f,
             &f.thread,
@@ -78,12 +90,9 @@ fn read_until(f: &Fixture, id: &str, needle: &str, opened: &Cell<u32>) -> Value 
             opened,
         )
         .unwrap();
-        if read["text"].as_str().unwrap().contains(needle) {
-            return read;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("terminal output never showed {needle}");
+        let shown = read["text"].as_str().unwrap().contains(needle);
+        shown.then_some(read)
+    })
 }
 
 #[test]
@@ -233,22 +242,46 @@ fn shell(f: &Fixture) -> String {
         .unwrap()
 }
 
+fn gate_a_command_waits_at(f: &Fixture) -> std::path::PathBuf {
+    let gate = f.profile.path().join("gate");
+    let made = std::process::Command::new("/usr/bin/mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    gate
+}
+
+fn let_the_waiting_command_go_on(gate: &std::path::Path) {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(gate)
+        .unwrap()
+        .write_all(b"go\n")
+        .unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn run_waits_for_the_command_and_returns_its_exit_code_and_output_tail() {
     let f = fixture();
     let opened = Cell::new(0);
     let id = shell(&f);
-    let started = std::time::Instant::now();
+    let gate = gate_a_command_waits_at(&f);
+    let released_once_the_command_is_waiting = {
+        let gate = gate.clone();
+        std::thread::spawn(move || let_the_waiting_command_go_on(&gate))
+    };
     let done = run(
         &f,
         &f.thread,
-        json!({"action":"run","id":id,"text":"sleep 1; printf 'out-%s\\n' 7; false"}),
+        json!({"action":"run","id":id,"text":format!("read released < '{}'; printf 'out-%s\\n' 7; false", gate.display())}),
         false,
         &opened,
     )
     .unwrap();
-    assert!(started.elapsed() >= std::time::Duration::from_millis(900));
+    released_once_the_command_is_waiting.join().unwrap();
     assert_eq!(done["done"], true);
     assert_eq!(done["exitCode"], 1);
     assert_eq!(done["timedOut"], false);
@@ -278,24 +311,32 @@ fn run_returns_still_running_when_the_wait_ends_first_and_the_command_keeps_goin
     let f = fixture();
     let opened = Cell::new(0);
     let id = shell(&f);
-    let started = std::time::Instant::now();
-    let waiting = run(
+    let gate = gate_a_command_waits_at(&f);
+    let looked = Cell::new(0);
+    let start = std::time::Instant::now();
+    let a_second_passes_at_each_look = || {
+        let now = start + std::time::Duration::from_secs(looked.get());
+        looked.set(looked.get() + 1);
+        now
+    };
+    let waiting = run_at(
         &f,
         &f.thread,
-        json!({"action":"run","id":id,"text":"echo begun; sleep 3; echo finished-late","timeoutSeconds":1}),
+        json!({"action":"run","id":id,"text":format!("echo begun; read released < '{}'; echo finished-late", gate.display()),"timeoutSeconds":2}),
         false,
         &opened,
+        &a_second_passes_at_each_look,
     )
     .unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_millis(2500));
     assert_eq!(waiting["done"], false);
     assert_eq!(waiting["running"], true);
     assert_eq!(waiting["timedOut"], true);
+    assert_eq!(looked.get(), 3, "waits for the seconds it was given");
     assert!(waiting["exitCode"].is_null());
     assert!(waiting["note"].as_str().unwrap().contains("still running"));
     let next = waiting["next"].as_u64().unwrap();
-    let mut text = String::new();
-    for _ in 0..200 {
+    let_the_waiting_command_go_on(&gate);
+    let text = crate::test_support::until("the output that comes late", || {
         let read = run(
             &f,
             &f.thread,
@@ -304,12 +345,9 @@ fn run_returns_still_running_when_the_wait_ends_first_and_the_command_keeps_goin
             &opened,
         )
         .unwrap();
-        text.push_str(read["text"].as_str().unwrap());
-        if text.contains("finished-late") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(30));
-    }
+        let shown = read["text"].as_str().unwrap().to_owned();
+        shown.contains("finished-late").then_some(shown)
+    });
     assert!(text.contains("finished-late"), "{text}");
     f.terminals.shutdown();
 }

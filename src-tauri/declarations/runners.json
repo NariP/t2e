@@ -1,0 +1,162 @@
+[
+  {
+    "id": "claude",
+    "label": "Claude",
+    "longName": "Claude Code",
+    "onboardingName": "Claude Code",
+    "program": "claude",
+    "install": {
+      "command": "npm install -g @anthropic-ai/claude-code",
+      "docsUrl": "https://docs.anthropic.com/en/docs/claude-code/overview"
+    },
+    "login": [
+      "auth",
+      "login"
+    ],
+    "reviewer": "codex",
+    "firstReviewer": "codex",
+    "tiers": {
+      "lead": {
+        "model": "opus",
+        "effort": "medium"
+      },
+      "design": {
+        "model": "opus",
+        "effort": "high"
+      },
+      "review": {
+        "model": "fable",
+        "effort": "medium",
+        "fallback": "opus"
+      },
+      "build": {
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "light": {
+        "model": "haiku",
+        "effort": ""
+      },
+      "polish": {
+        "model": "haiku",
+        "effort": ""
+      }
+    },
+    "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "chat": {
+      "model": "opus",
+      "effort": ""
+    }
+  },
+  {
+    "id": "codex",
+    "label": "Codex",
+    "longName": "Codex",
+    "onboardingName": "Codex",
+    "program": "codex",
+    "install": {
+      "command": "npm install -g @openai/codex",
+      "docsUrl": "https://github.com/openai/codex"
+    },
+    "login": [
+      "login"
+    ],
+    "reviewer": "claude",
+    "firstReviewer": "claude",
+    "tiers": {
+      "lead": {
+        "model": "gpt-6-sol",
+        "effort": "high"
+      },
+      "design": {
+        "model": "gpt-6-sol",
+        "effort": "xhigh"
+      },
+      "review": {
+        "model": "gpt-6-astra",
+        "effort": "medium"
+      },
+      "build": {
+        "model": "gpt-6-sol",
+        "effort": "medium"
+      },
+      "light": {
+        "model": "gpt-6-luna",
+        "effort": "low"
+      },
+      "polish": {
+        "model": "gpt-6-luna",
+        "effort": "low"
+      }
+    },
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "chat": {
+      "model": "gpt-6-astra",
+      "effort": "high"
+    }
+  },
+  {
+    "id": "gemini",
+    "label": "Gemini",
+    "longName": "Gemini",
+    "onboardingName": "Gemini (Antigravity)",
+    "program": "agy",
+    "install": {
+      "command": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      "docsUrl": "https://antigravity.google/docs/getting-started?tab=cli"
+    },
+    "login": [
+      "login"
+    ],
+    "reviewer": "codex",
+    "firstReviewer": "claude",
+    "tiers": {
+      "lead": {
+        "model": "gemini-4-neon",
+        "effort": "medium"
+      },
+      "design": {
+        "model": "gemini-4-neon",
+        "effort": "high"
+      },
+      "review": {
+        "model": "gemini-4-neon",
+        "effort": "medium"
+      },
+      "build": {
+        "model": "gemini-4-neon",
+        "effort": "medium"
+      },
+      "light": {
+        "model": "gemini-4-hydrogen",
+        "effort": "low"
+      },
+      "polish": {
+        "model": "gemini-4-hydrogen",
+        "effort": "low"
+      }
+    },
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "chat": {
+      "model": "gemini-4-neon",
+      "effort": "high"
+    }
+  }
+]

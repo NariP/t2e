@@ -1,0 +1,238 @@
+{
+  "id": "github-actions-deploy",
+  "legacyProvider": "deployment",
+  "names": {
+    "en": "GitHub Actions",
+    "ko": "GitHub Actions"
+  },
+  "origins": [
+    "https://api.github.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "does": {
+    "deployment": {
+      "path": [
+        "repos",
+        "_",
+        "_",
+        "actions"
+      ],
+      "status": [
+        {
+          "path": "{{path}}/workflows",
+          "query": [
+            [
+              "per_page",
+              "100"
+            ]
+          ],
+          "each": "/workflows",
+          "when": {
+            "/state": "active"
+          },
+          "row": {
+            "text": {
+              "id": "/id",
+              "title": "/name",
+              "state": "/state"
+            }
+          },
+          "actions": [
+            "dispatch"
+          ]
+        },
+        {
+          "path": "{{path}}/runs",
+          "query": [
+            [
+              "per_page",
+              "30"
+            ]
+          ],
+          "each": "/workflow_runs",
+          "numericId": true,
+          "row": {
+            "text": {
+              "id": "/id",
+              "title": "/display_title",
+              "state": "/status"
+            }
+          },
+          "nested": {
+            "when": {
+              "/status": "waiting"
+            },
+            "carry": {
+              "id": "/id",
+              "state": "/status",
+              "version": "/head_sha"
+            },
+            "list": {
+              "path": "{{path}}/runs/{{parentId}}/pending_deployments",
+              "each": "",
+              "when": {
+                "/current_user_can_approve": true
+              },
+              "row": {
+                "copy": {
+                  "title": "/environment/name",
+                  "environment": "/environment/id"
+                }
+              },
+              "actions": [
+                "approve-environment",
+                "reject-environment"
+              ]
+            }
+          }
+        }
+      ],
+      "actions": {
+        "dispatch": {
+          "inputs": {
+            "id": {
+              "kind": "digits",
+              "error": "Select a GitHub Actions item."
+            },
+            "branch": {
+              "kind": "ref",
+              "error": "Choose a valid workflow branch or tag."
+            }
+          },
+          "review": [
+            {
+              "path": "{{path}}/workflows/{{id}}",
+              "checks": [
+                {
+                  "fields": {
+                    "/id": "{{id}}",
+                    "/state": "active"
+                  },
+                  "error": "Workflow is no longer active."
+                }
+              ]
+            }
+          ],
+          "send": [
+            {
+              "path": "{{path}}/workflows/{{id}}/dispatches",
+              "body": {
+                "ref": "{{branch}}"
+              }
+            }
+          ]
+        },
+        "approve-environment": {
+          "inputs": {
+            "id": {
+              "kind": "digits",
+              "error": "Select a GitHub Actions item."
+            },
+            "version": {
+              "kind": "exact"
+            },
+            "environment": {
+              "kind": "integer",
+              "error": "Choose an environment."
+            }
+          },
+          "review": [
+            {
+              "path": "{{path}}/runs/{{id}}",
+              "checks": [
+                {
+                  "fields": {
+                    "/head_sha": "{{version}}",
+                    "/status": "waiting"
+                  },
+                  "error": "The workflow run changed after review."
+                }
+              ]
+            },
+            {
+              "path": "{{path}}/runs/{{id}}/pending_deployments",
+              "checks": [
+                {
+                  "anyOf": "",
+                  "fields": {
+                    "/environment/id": "{{environment}}",
+                    "/current_user_can_approve": true
+                  },
+                  "error": "This environment is no longer awaiting your review."
+                }
+              ]
+            }
+          ],
+          "send": [
+            {
+              "path": "{{path}}/runs/{{id}}/pending_deployments",
+              "body": {
+                "environment_ids": [
+                  "{{environment}}"
+                ],
+                "state": "approved",
+                "comment": "Reviewed in t2e"
+              }
+            }
+          ]
+        },
+        "reject-environment": {
+          "inputs": {
+            "id": {
+              "kind": "digits",
+              "error": "Select a GitHub Actions item."
+            },
+            "version": {
+              "kind": "exact"
+            },
+            "environment": {
+              "kind": "integer",
+              "error": "Choose an environment."
+            }
+          },
+          "review": [
+            {
+              "path": "{{path}}/runs/{{id}}",
+              "checks": [
+                {
+                  "fields": {
+                    "/head_sha": "{{version}}",
+                    "/status": "waiting"
+                  },
+                  "error": "The workflow run changed after review."
+                }
+              ]
+            },
+            {
+              "path": "{{path}}/runs/{{id}}/pending_deployments",
+              "checks": [
+                {
+                  "anyOf": "",
+                  "fields": {
+                    "/environment/id": "{{environment}}",
+                    "/current_user_can_approve": true
+                  },
+                  "error": "This environment is no longer awaiting your review."
+                }
+              ]
+            }
+          ],
+          "send": [
+            {
+              "path": "{{path}}/runs/{{id}}/pending_deployments",
+              "body": {
+                "environment_ids": [
+                  "{{environment}}"
+                ],
+                "state": "rejected",
+                "comment": "Reviewed in t2e"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

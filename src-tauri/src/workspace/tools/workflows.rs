@@ -1,3 +1,4 @@
+use crate::language::words;
 mod code;
 pub mod driver;
 mod host;
@@ -49,6 +50,7 @@ fn artifact(root: &Path, scope: &Scope, org: &str, id: Uuid) -> Result<Value> {
 }
 
 fn risk_steps(root: &Path, context: &Value, item: &Value) -> Vec<Value> {
+    let code = crate::language::Language::read(root).text("Code", "코드");
     let steps: Vec<Step> =
         serde_json::from_value(item["bundle"]["manifest"]["steps"].clone()).unwrap_or_default();
     all_steps(&steps)
@@ -59,7 +61,7 @@ fn risk_steps(root: &Path, context: &Value, item: &Value) -> Vec<Value> {
                 (!host::read_only(root, context, &work.tool, &input))
                     .then(|| json!({"id":step.id,"tool":work.tool}))
             }
-            Action::Code(_) => Some(json!({"id":step.id,"tool":"코드"})),
+            Action::Code(_) => Some(json!({"id":step.id,"tool":code})),
             _ => None,
         })
         .collect()
@@ -84,11 +86,11 @@ fn children(db: &rusqlite::Connection, run: &Run) -> Result<Vec<(String, Run)>> 
 }
 
 fn attention(db: &rusqlite::Connection, run: &Run) -> Result<Option<(String, Run)>> {
-    if run.status != Status::Running {
+    if run.state != Status::Running {
         return Ok(None);
     }
     for (before, child) in children(db, run)? {
-        if child.status.needs_user() {
+        if child.state.needs_user() {
             return Ok(Some((before, child)));
         }
         if let Some(nested) = attention(db, &child)? {
@@ -101,8 +103,8 @@ fn attention(db: &rusqlite::Connection, run: &Run) -> Result<Option<(String, Run
 fn stop_children(db: &rusqlite::Connection, run: &Run) -> Result<()> {
     for (before, mut child) in children(db, run)? {
         stop_children(db, &child)?;
-        if child.status.open() {
-            child.status = Status::Stopped;
+        if child.state.open() {
+            child.state = Status::Stopped;
             code::stop(child.id);
             state::save(db, &before, &child)?;
         }
@@ -112,7 +114,7 @@ fn stop_children(db: &rusqlite::Connection, run: &Run) -> Result<()> {
 
 fn switch_auto(db: &rusqlite::Connection, id: Uuid, enabled: bool) -> Result<()> {
     while let Some((before, mut run)) = state::load(db, id)? {
-        if matches!(run.status, Status::Done | Status::Stopped) {
+        if matches!(run.state, Status::Done | Status::Stopped) {
             break;
         }
         run.set_auto(enabled);
@@ -171,7 +173,7 @@ pub(super) fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         }
         let id = uuid(item, "id")?;
         let recent:Option<String>=ctx.db.query_row(
-            "SELECT body FROM workflow_runs WHERE artifact=? AND org=? AND thread=? ORDER BY rowid DESC LIMIT 1",
+            "SELECT body FROM workflow_runs WHERE artifact=? AND org=? AND thread_id=? ORDER BY rowid DESC LIMIT 1",
             params![id.to_string(),org,ctx.thread], |r| r.get(0),
         ).optional().map_err(error)?;
         let recent = recent
@@ -246,7 +248,7 @@ pub(super) fn routine_reference(ctx: &Context, scope: &Scope, args: &Value) -> R
     let id = uuid(args, "workflowId")?;
     let item = artifact(ctx.root, scope, &org, id)?;
     workflow_inputs(&item["bundle"]["manifest"], &Value::Null, false)?;
-    Ok(json!({"id":id,"organization":org,"project":scope.space}))
+    Ok(json!({"id":id,"org":org,"projectId":scope.space}))
 }
 
 pub(crate) fn begin_scheduled(
@@ -311,7 +313,7 @@ fn start_run(
             .ok_or("Missing workflow title")?
             .into(),
         org,
-        thread: ctx.thread.into(),
+        thread_id: ctx.thread.into(),
         auto,
         test,
         options: ctx.options.clone(),
@@ -319,7 +321,7 @@ fn start_run(
         inputs: values,
         steps: serde_json::from_value(manifest["steps"].clone()).map_err(error)?,
         cursor: 0,
-        status: Status::Running,
+        state: Status::Running,
         items: Default::default(),
         checks: Default::default(),
         loops: Default::default(),
@@ -332,11 +334,7 @@ fn start_run(
             "\x60\x60\x60t2e-workflow\n{}\n\x60\x60\x60",
             json!({"id":id})
         );
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-            params![ctx.thread, body],
-        )
-        .map_err(error)?;
+        crate::workspace::messages::append_assistant(&tx, ctx.thread, &body).map_err(error)?;
     }
     tx.commit().map_err(error)?;
     (ctx.notify)(Effect::Workflows);
@@ -355,11 +353,11 @@ fn compact(text: &str) -> String {
 }
 
 fn auto_words(text: &str, enabled: bool) -> bool {
-    let words = compact(text);
-    let has = |list: &[&str]| list.iter().any(|word| words.contains(word));
-    let named = has(&["오토모드", "자동모드", "automode"]);
-    let refuses = has(&["끄", "꺼", "해제", "말고", "하지마", "off", "don't", "?"]);
-    let asks = has(&["켜", "해줘", "로해", "바꿔", "돌려", "turnon", "enable"]);
+    let normalized = compact(text);
+    let has = |list: &[&str]| list.iter().any(|word| normalized.contains(word));
+    let named = has(words("auto_names"));
+    let refuses = has(words("auto_refusals"));
+    let asks = has(words("auto_requests"));
     named && (!enabled || (asks && !refuses))
 }
 
@@ -373,7 +371,7 @@ fn asked_for_auto(ctx: &Context, scope: &Scope, args: &Value) -> Result<bool> {
     let latest: Option<String> = ctx
         .db
         .query_row(
-            "SELECT id FROM workflow_runs WHERE thread=? AND json_extract(body,'$.parent') IS NULL ORDER BY rowid DESC LIMIT 1",
+            "SELECT id FROM workflow_runs WHERE thread_id=? AND json_extract(body,'$.parent') IS NULL ORDER BY rowid DESC LIMIT 1",
             [ctx.thread],
             |r| r.get(0),
         )
@@ -442,7 +440,7 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
     }
     let id = uuid(args, "runId")?;
     let (before, run) = state::load(ctx.db, id)?.ok_or("Workflow run unavailable")?;
-    if run.thread != ctx.thread
+    if run.thread_id != ctx.thread
         || organization(ctx.root, scope, &json!({"org":run.org})).is_err()
         || artifact(ctx.root, scope, &run.org, run.artifact).is_err()
     {
@@ -476,8 +474,8 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
     };
     let (before, mut run) = target.unwrap_or((before, run));
     match action {
-        "stop" if run.status.open() => {
-            run.status = Status::Stopped;
+        "stop" if run.state.open() => {
+            run.state = Status::Stopped;
             code::stop(run.id);
         }
         "reply" => {
@@ -543,14 +541,145 @@ pub use code::shutdown;
 pub(crate) use host::notify;
 pub use host::start;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct WorkflowRound {
+    id: String,
+    round: u32,
+    max: Option<u32>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct WorkflowApproval {
+    id: Uuid,
+    review: Value,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunView {
+    results: Value,
+    id: Uuid,
+    workflow: Uuid,
+    title: String,
+    #[serde(rename = "sessionId")]
+    thread_id: String,
+    test: bool,
+    auto: bool,
+    state: state::Status,
+    step: Option<String>,
+    completed: usize,
+    total: usize,
+    count: usize,
+    items_total: usize,
+    rounds: Vec<WorkflowRound>,
+    question: Value,
+    items: Vec<Value>,
+    approvals: Vec<WorkflowApproval>,
+    steps: Vec<Value>,
+    marks: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    can_toggle: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    risks: Option<Vec<Value>>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WorkflowListItem {
+    id: Uuid,
+    title: String,
+    revision: u64,
+    auto: bool,
+    can_toggle: bool,
+    risks: Vec<Value>,
+    run: Option<WorkflowRunView>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowList {
+    workflows: Vec<WorkflowListItem>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowStarted {
+    run: WorkflowRunView,
+    instruction: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowAuto {
+    id: Uuid,
+    auto: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowDefinition {
+    id: Uuid,
+    title: String,
+    steps: crate::artifacts::workflow_definition::Steps,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    org: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowStepRows {
+    rows: Vec<WorkflowStepDetail>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct WorkflowStepDetail {
+    input: Value,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present_wire_value"
+    )]
+    #[cfg_attr(test, ts(optional = nullable))]
+    result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    error: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present_wire_value"
+    )]
+    #[cfg_attr(test, ts(optional = nullable))]
+    plan: Option<Value>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum WorkflowReply {
+    List(WorkflowList),
+    Started(WorkflowStarted),
+    Run(WorkflowRunView),
+    Definition(WorkflowDefinition),
+    Step(WorkflowStepRows),
+    Auto(WorkflowAuto),
+}
+
 #[tauri::command(async)]
 pub fn workflow_card(
     app: tauri::AppHandle,
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     thread: String,
     request: Value,
-) -> Result<Value> {
-    user_call(&root.0, &thread, &request, &|effect| {
+) -> Result<WorkflowReply> {
+    let value = user_call(&root.0, &thread, &request, &|effect| {
         notify(&app, &root.0, effect)
-    })
+    })?;
+    serde_json::from_value(value).map_err(error)
 }

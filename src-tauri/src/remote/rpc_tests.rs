@@ -101,6 +101,127 @@ async fn remote_assets_are_restricted_to_the_bundle() {
     }
 }
 
+fn choose_language(root: &std::path::Path, language: &str) {
+    crate::profile::ProfileRoot(root.into())
+        .write("onboarding", &json!({ "language": language }))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_phone_page_starts_in_the_language_chosen_on_the_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = http::with_assets(
+        dir.path().into(),
+        ORIGIN.into(),
+        Default::default(),
+        std::sync::Arc::new(|path| match path {
+            "remote/index.html" => {
+                Some(include_bytes!("../../../desktop-ui/remote/index.html").to_vec())
+            }
+            "brand/t2e.webmanifest" => {
+                Some(include_bytes!("../../../public/brand/t2e.webmanifest").to_vec())
+            }
+            "assets/plain.html" => Some(b"<title>Other</title>T2E".to_vec()),
+            _ => None,
+        }),
+        super::Host {
+            answer: None,
+            resume: std::sync::Arc::new(|_| {}),
+            app: None,
+        },
+    );
+    for language in ["en", "ko"] {
+        choose_language(dir.path(), language);
+        let res = send(&router, "/remote", "", Value::Null).await;
+        assert_eq!(res.status(), 200);
+        let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+        let page = String::from_utf8_lossy(&bytes);
+        assert!(
+            page.contains(&format!(
+                r#"<html lang="{language}" data-display-language="{language}">"#
+            )),
+            "{language}: {}",
+            page.lines().nth(1).unwrap_or_default()
+        );
+        assert!(page.contains(r#"<div id="root"></div>"#), "{language}");
+        let name = if language == "en" { "T2E" } else { "티투이" };
+        assert!(page.contains(&format!("<title>{name}</title>")));
+        assert!(page.contains(&format!(
+            r#"name="apple-mobile-web-app-title" content="{name}""#
+        )));
+        for path in ["/brand/t2e.webmanifest", "/manifest.webmanifest"] {
+            let res = send(&router, path, "", Value::Null).await;
+            let manifest: Value =
+                serde_json::from_slice(&to_bytes(res.into_body(), 65536).await.unwrap()).unwrap();
+            assert_eq!(manifest["name"], name);
+            assert_eq!(manifest["short_name"], name);
+            assert_eq!(manifest["lang"], language);
+        }
+        let plain = send(&router, "/assets/plain.html", "", Value::Null).await;
+        assert_eq!(
+            to_bytes(plain.into_body(), 65536).await.unwrap(),
+            "<title>Other</title>T2E"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_paired_phone_is_told_the_language_chosen_on_the_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let token = phone(&mut db, true);
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    for language in ["en", "ko"] {
+        choose_language(dir.path(), language);
+        let res = send(&router, "/api/command", &token, json!({"kind":"identity"})).await;
+        assert_eq!(res.status(), 200);
+        let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+        let identity: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(identity["language"], language);
+    }
+}
+
+#[tokio::test]
+async fn home_screen_files_come_from_the_bundle_brand_and_the_service_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = http::with_assets(
+        dir.path().into(),
+        ORIGIN.into(),
+        Default::default(),
+        std::sync::Arc::new(|path| match path {
+            "brand/t2e.webmanifest" => Some(br#"{"display":"standalone"}"#.to_vec()),
+            "brand/t2e-home-192.png" => Some(b"\x89PNG192".to_vec()),
+            "brand/t2e-home-512.png" => Some(b"\x89PNG512".to_vec()),
+            _ => None,
+        }),
+        super::Host {
+            answer: None,
+            resume: std::sync::Arc::new(|_| {}),
+            app: None,
+        },
+    );
+    for (path, mime, body) in [
+        (
+            "/manifest.webmanifest",
+            "application/manifest+json",
+            "standalone",
+        ),
+        ("/icon-192.png", "image/png", "PNG192"),
+        ("/icon-512.png", "image/png", "PNG512"),
+        ("/sw.js", "javascript", "url.pathname"),
+    ] {
+        let res = send(&router, path, "", Value::Null).await;
+        assert_eq!(res.status(), 200, "{path}");
+        assert_eq!(res.headers()["cache-control"], "no-store", "{path}");
+        assert!(res.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .contains(mime));
+        let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(body), "{path}");
+    }
+}
+
 #[tokio::test]
 async fn logout_revokes_both_command_and_rpc_access() {
     let dir = tempfile::tempdir().unwrap();
@@ -138,34 +259,33 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
             &json!({"privacy":{"enabled":true,"organizations":["hidden"]}}),
         )
         .unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     for org in ["shared", "hidden", "private"] {
         db.execute("INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1),('bot-'||?1,'bot',?1,?1)",[org]).unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1)",
             [org],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?1,'user',?1)",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?1,'user',?1)",
             [org],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO memories(space,category,body) VALUES(?1,'note',?1)",
+            "INSERT INTO memories(space_id,category,body) VALUES(?1,'note',?1)",
             [org],
         )
         .unwrap();
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap();
-        db.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,'same','sender',?2,'','','',0,0)",rusqlite::params![source["id"].as_str(),org]).unwrap();
+        db.execute("INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,'same','sender',?2,'','','',0,0)",rusqlite::params![source["id"].as_str(),org]).unwrap();
     }
-    db.execute_batch("INSERT INTO messages(thread,role,body,internal) VALUES('shared','user','private resume data',1);").unwrap();
+    db.execute_batch("INSERT INTO messages(thread_id,role,body,internal) VALUES('shared','user','private resume data',1);").unwrap();
     db.execute(
-        "INSERT INTO bot_ask(bot,kind) VALUES('bot-shared','send'),('bot-private','merge')",
+        "INSERT INTO bot_ask(bot_id,kind) VALUES('bot-shared','send'),('bot-private','merge')",
         [],
     )
     .unwrap();
-    db.execute_batch("INSERT INTO run_activities(thread,request,text,detail,at) VALUES
+    db.execute_batch("INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES
         ('shared','old','previous','old',1),('shared','new','check','실행 중',2),
         ('shared','new','check','first',3),('shared','new','check','실행 중',4),('shared','new','check','second',5)").unwrap();
     let router = http::router(dir.path().into(), ORIGIN.into());
@@ -198,7 +318,7 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     assert!(idle.get("order").is_none());
     assert_eq!(idle["details"], json!([]));
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES('shared','assistant','new reply')",
+        "INSERT INTO messages(thread_id,role,body) VALUES('shared','assistant','new reply')",
         [],
     )
     .unwrap();
@@ -216,11 +336,11 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     assert_eq!(update["details"][0]["reset"], false);
     assert!(update.get("order").is_none());
     db.execute(
-        "UPDATE messages SET body='edited' WHERE thread='shared' AND role='user'",
+        "UPDATE messages SET body='edited' WHERE thread_id='shared' AND role='user'",
         [],
     )
     .unwrap();
-    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES('done','shared','done','done','approval','Deploy\nprod','[]','{}','answered','approve')",[]).unwrap();
+    db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options,state,answer) VALUES('done','shared','done','done','approval','Deploy\nprod','[]','{}','answered','approve')",[]).unwrap();
     let after=rpc(&router,&token,"workspace_sync",json!({"request":{"epoch":update["epoch"],"since":update["revision"],"details":{"shared":update["revision"]}}}),200).await;
     assert_eq!(
         after["details"][0]["metadata"]["decisions"][0]["id"],
@@ -315,7 +435,7 @@ async fn rpc_denies_desktop_commands_and_read_only_mutations() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('t','p','T')",
+        "INSERT INTO threads(id,space_id,title) VALUES('t','p','T')",
         [],
     )
     .unwrap();
@@ -366,7 +486,7 @@ async fn rpc_supports_scoped_transcript_helpers_and_rejects_private_records() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1)",
             [org],
         )
         .unwrap();
@@ -453,15 +573,34 @@ async fn rpc_artifacts_and_previews_are_bound_to_project_and_device_scope() {
     let folder = dir.path().join("project");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("report.txt"), "hello").unwrap();
+    let written_at = crate::test_support::NOW;
+    std::fs::File::options()
+        .write(true)
+        .open(folder.join("report.txt"))
+        .unwrap()
+        .set_modified(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(written_at.unsigned_abs()),
+        )
+        .unwrap();
     db.execute(
         "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','P','shared',?)",
         [folder.canonicalize().unwrap().to_str().unwrap()],
     )
     .unwrap();
-    let args =
-        json!({"projectId":"p","date":chrono::Local::now().date_naive(),"path":"report.txt"});
+    let written_on = crate::clock::day_of(written_at, crate::clock::user_zone(dir.path())).unwrap();
+    let args = json!({"projectId":"p","date":written_on,"path":"report.txt"});
     let files = rpc(&router, &reader, "project_artifacts", args.clone(), 200).await;
-    assert_eq!(files[0]["name"], "report.txt");
+    let version = files[0]["snapshot"]["version"].as_str().unwrap();
+    assert_eq!(
+        files,
+        json!([{"path":"report.txt","name":"report.txt","size":5,"kind":"document","modified":written_at,
+                       "snapshot":{"name":"report.txt","kind":"document","bytes":5,"version":version}}])
+    );
+    let another_day = json!({"projectId":"p","date":written_on.succ_opt().unwrap()});
+    assert_eq!(
+        rpc(&router, &reader, "project_artifacts", another_day, 200).await,
+        json!([])
+    );
     rpc(&router, &reader, "preview_create", args.clone(), 403).await;
     rpc(&router, &outsider, "project_artifacts", args.clone(), 403).await;
     std::fs::write(folder.join("card.png"), "card").unwrap();
@@ -475,9 +614,26 @@ async fn rpc_artifacts_and_previews_are_bound_to_project_and_device_scope() {
         rpc(&router, &outsider, "artifact_preview", args, 403).await;
     }
     let link = rpc(&router, &writer, "preview_create", args, 200).await;
-    let args = json!({"id":link["id"],"projectId":"p"});
+    let preview_id = link["id"].as_str().unwrap();
+    let modified = link["modified"].as_i64().unwrap();
+    assert_eq!(
+        link,
+        json!({
+            "id": preview_id, "projectId":"p", "source":"report.txt", "name":"report.txt",
+            "kind":"text", "modified":modified, "size":5, "files":["report.txt"], "warnings":[],
+            "url": format!("{ORIGIN}/api/preview/{preview_id}")
+        })
+    );
+    let args = json!({"id":preview_id,"projectId":"p"});
     rpc(&router, &outsider, "preview_remove", args.clone(), 403).await;
-    rpc(&router, &reader, "preview_open", args.clone(), 200).await;
+    assert_eq!(
+        rpc(&router, &reader, "preview_open", args.clone(), 200).await,
+        json!({"preview":link,"url":link["url"],"expires":modified+15*60})
+    );
+    assert_eq!(
+        rpc(&router, &reader, "preview_list", args.clone(), 200).await,
+        json!([link])
+    );
     rpc(&router, &writer, "preview_remove", args.clone(), 200).await;
     assert_eq!(
         rpc(&router, &reader, "preview_list", args, 200).await,
@@ -502,13 +658,13 @@ async fn rpc_snapshot_uses_saved_autonomy_before_the_automatic_execution_flag() 
         )
         .unwrap();
         db.execute(
-            "INSERT INTO bot_config(bot,autonomous) VALUES(?,?)",
+            "INSERT INTO bot_config(bot_id,autonomous) VALUES(?,?)",
             rusqlite::params![id, automatic],
         )
         .unwrap();
         if let Some(mode) = mode {
             db.execute(
-                "INSERT INTO bot_renderer_settings(bot,meta) VALUES(?,?)",
+                "INSERT INTO bot_renderer_settings(bot_id,meta) VALUES(?,?)",
                 rusqlite::params![id, json!({"autonomy":mode}).to_string()],
             )
             .unwrap();
@@ -541,13 +697,13 @@ async fn remote_summaries_only_include_pending_questions_for_visible_tasks() {
         "INSERT INTO spaces(id,kind,name,org) VALUES
          ('builder','bot','Builder','shared'),('masked','bot','Masked','shared'),
          ('project','project','Project','shared'),('outside','project','Outside','private');
-         INSERT INTO threads(id,space,title) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES
          ('chat','builder','Chat'),('child','project','Task'),('hidden-chat','masked','Chat'),
          ('hidden-child','project','Task'),('outside-chat','outside','Outside');
-         INSERT INTO tasks(request,parent,child,prompt) VALUES
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES
          ('job','chat','child','Task'),('hidden-job','hidden-chat','hidden-child','Task');
-         INSERT INTO deliveries(request,thread,text,state) VALUES('job','child','Task','submitted');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES
+         INSERT INTO deliveries(request,thread_id,text,state) VALUES('job','child','Task','submitted');
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES
          ('ask','child','job','job','question','Pick','[\"A\"]','{}'),
          ('masked-ask','hidden-child','hidden-job','hidden-job','approval','Restricted task','[]','{}'),
          ('private-ask','outside-chat','private','private','approval','Restricted org','[]','{}');",
@@ -629,16 +785,16 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,'Legacy')",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,'Legacy')",
             [&space],
         )
         .unwrap();
     }
-    db.execute_batch(r#"INSERT INTO threads(id,space,title) VALUES('desktop','today','Desktop'),('older','today','Old');
-        UPDATE thread_activity SET updated='2000-01-01' WHERE thread='older';
-        INSERT INTO messages(thread,role,body) VALUES('desktop','user','Shared conversation');
-        INSERT INTO thread_run_settings(thread,request,settings) VALUES('desktop','turn','{"runner":"codex","model":"fixture","effort":null}');
-        INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask','desktop','turn','turn','approval','Allow?','[]','{"runner":"codex","model":"fixture","effort":null}');"#).unwrap();
+    db.execute_batch(r#"INSERT INTO threads(id,space_id,title) VALUES('desktop','today','Desktop'),('older','today','Old');
+        UPDATE thread_activity SET updated_at=unixepoch('2000-01-01') WHERE thread_id='older';
+        INSERT INTO messages(thread_id,role,body) VALUES('desktop','user','Shared conversation');
+        INSERT INTO thread_run_settings(thread_id,request,settings) VALUES('desktop','turn','{"runner":"codex","model":"fixture","effort":null}');
+        INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('ask','desktop','turn','turn','approval','Allow?','[]','{"runner":"codex","model":"fixture","effort":null}');"#).unwrap();
     let presentation =
         json!({"title":"Review","reason":"Confirm","targets":[],"blocks":[],"expanded":true});
     db.execute("UPDATE thread_decisions SET options=json_set(options,'$.presentation',json(?)) WHERE id='ask'", [presentation.to_string()]).unwrap();
@@ -709,7 +865,7 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
     );
     let digest: String = db
         .query_row(
-            "SELECT digest FROM media_links WHERE thread='desktop'",
+            "SELECT digest FROM media_links WHERE thread_id='desktop'",
             [],
             |r| r.get(0),
         )
@@ -720,6 +876,15 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         "data:image/png;base64,aW1hZ2U="
     );
     rpc(&router, &partial, "attachment_image", image, 403).await;
+    let asked = json!({"organization":"all","thread":"desktop","search":"","offset":0});
+    let listed = rpc(&router, &reader, "creative_index", asked.clone(), 200).await;
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["items"][0]["name"], "image.png");
+    assert_eq!(listed["items"][0]["digest"], digest);
+    assert_eq!(
+        rpc(&router, &partial, "creative_index", asked, 200).await,
+        json!({"items":[],"total":0,"unavailable":[]})
+    );
     rpc(&router, &full, "answer_work", answer, 200).await;
     root.write(
         "preferences",
@@ -733,7 +898,7 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
     );
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM threads WHERE space LIKE 'today:%' AND title='Legacy'",
+            "SELECT count(*) FROM threads WHERE space_id LIKE 'today:%' AND title='Legacy'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -748,7 +913,7 @@ fn phone_conversation_menu_excludes_organization_today_without_removing_history(
     let mut db = database(dir.path()).unwrap();
     let token = phone(&mut db, true);
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('today:shared','today','Today','shared'),('notes','project','Notes','shared');
-        INSERT INTO threads(id,space,title) VALUES('history','today:shared','Legacy'),('project','notes','Keep');").unwrap();
+        INSERT INTO threads(id,space_id,title) VALUES('history','today:shared','Legacy'),('project','notes','Keep');").unwrap();
     let data = store::access(&mut db, &token, store::Command::Threads, store::unix_now()).unwrap();
     assert_eq!(data["threads"].as_array().unwrap().len(), 1);
     assert_eq!(data["threads"][0]["id"], "project");
@@ -802,10 +967,10 @@ fn phone_first_submission_and_mentions_continue_the_same_desktop_today() {
         kind: dialogue::Kind::Meeting,
     };
     dialogue::respond(&mut db, &request, &[], |_| Ok("Fixture response".into())).unwrap();
-    assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread=? AND role='user' AND request IN ('from-phone','mention')",[id],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread_id=? AND role='user' AND request IN ('from-phone','mention')",[id],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM threads WHERE space LIKE 'today%'",
+            "SELECT count(*) FROM threads WHERE space_id LIKE 'today%'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -841,7 +1006,7 @@ async fn mobile_project_actions_obey_scope_and_execution_rights() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,'Notes')",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,'Notes')",
             [id],
         )
         .unwrap();
@@ -925,7 +1090,7 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
     let writer = phone(&mut db, true);
     let reader = phone(&mut db, false);
     db.execute_batch("INSERT INTO spaces(id,name,kind,org) VALUES('p','P','project','shared'),('q','Q','project','private');
-    INSERT INTO threads(id,space,title) VALUES ('t','p','T'),('u','q','U');
+    INSERT INTO threads(id,space_id,title) VALUES ('t','p','T'),('u','q','U');
     INSERT INTO journal(org,kind,day,tag,title,body) VALUES ('private','todo','2026-01-01','','Not shared','');").unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let entry = json!({"id":id,"org":"shared","kind":"todo","date":"2026-01-01","title":"Plan","projectId":"p"});
@@ -971,11 +1136,14 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
         None,
         serde_json::from_value(spec).unwrap(),
         false,
+        crate::test_support::NOW,
     )
     .unwrap();
     let args = json!({"id":rid,"projectId":"p","expected":false,"enabled":true});
     let card = rpc(&router, &reader, "chat_routine", args.clone(), 200).await;
     assert_eq!(card["enabled"], false);
+    assert_eq!(card["spaceId"], "p");
+    assert_eq!(card["sessionId"], "t");
     rpc(&router, &reader, "chat_routine_toggle", args.clone(), 403).await;
     assert_eq!(
         rpc(&router, &writer, "chat_routine_toggle", args.clone(), 200).await["enabled"],
@@ -990,6 +1158,7 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
         rpc(&router, &reader, "chat_routine", args, 200).await["prompt"],
         "Revised"
     );
+    item.as_object_mut().unwrap().remove("sessionId");
     item["targetSessionId"] = json!("u");
     rpc(&router, &writer, "save_routine", json!({"item":item}), 403).await;
     rpc(
@@ -1000,6 +1169,284 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
         403,
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_phone_save_keeps_the_kind_of_schedule_a_routine_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let writer = phone(&mut db, true);
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org) VALUES('p','P','project','shared');
+    INSERT INTO threads(id,space_id,title) VALUES ('t','p','T');",
+    )
+    .unwrap();
+    let create = |db: &mut rusqlite::Connection, trigger: Value| {
+        let spec = json!({"project":"p","thread":"t","name":"Plan","prompt":"Review","options":{"runner":"codex","model":""},"precheck":{"command":"true","timeoutSecs":20},"trigger":trigger});
+        crate::routines::model::save(
+            db,
+            "shared",
+            None,
+            serde_json::from_value(spec).unwrap(),
+            true,
+            crate::test_support::NOW,
+        )
+        .unwrap()
+    };
+    let stored = |db: &rusqlite::Connection, id: &str| -> Value {
+        let text: String = db
+            .query_row("SELECT definition FROM routines WHERE id=?", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let cron = create(
+        &mut db,
+        json!({"kind":"cron","expr":"0 9 * * 1-5","tz":"Asia/Seoul"}),
+    );
+    let shown = json!({"id":cron,"projectId":"p"});
+    let card = rpc(&router, &writer, "chat_routine", shown, 200).await;
+    assert_eq!(card["scheduleKind"], "cron");
+    assert_eq!(card["cron"], "0 9 * * 1-5");
+    assert_eq!(card["precheckCommand"], "true");
+    assert_eq!(card["precheckTimeoutSecs"], 20);
+    let mut edit = card.clone();
+    edit["prompt"] = json!("Revised");
+    rpc(&router, &writer, "save_routine", json!({"item":edit}), 200).await;
+    let after = stored(&db, &cron);
+    assert_eq!(after["prompt"], "Revised");
+    assert_eq!(
+        after["trigger"],
+        json!({"kind":"cron","expr":"0 9 * * 1-5","tz":"Asia/Seoul"}),
+        "editing the prompt on the phone leaves a weekday routine a weekday routine"
+    );
+    assert_eq!(after["precheck"]["command"], "true");
+    let mut old_page = card.clone();
+    for key in [
+        "scheduleKind",
+        "cron",
+        "intervalMinutes",
+        "precheckCommand",
+        "precheckTimeoutSecs",
+    ] {
+        old_page.as_object_mut().unwrap().remove(key);
+    }
+    old_page["prompt"] = json!("From an old page");
+    rpc(
+        &router,
+        &writer,
+        "save_routine",
+        json!({"item":old_page}),
+        200,
+    )
+    .await;
+    let after = stored(&db, &cron);
+    assert_eq!(after["prompt"], "From an old page");
+    assert_eq!(after["trigger"]["kind"], "cron");
+    assert_eq!(after["precheck"]["command"], "true");
+    let interval = create(
+        &mut db,
+        json!({"kind":"interval","minutes":30,"anchor":2000000000}),
+    );
+    let shown = json!({"id":interval,"projectId":"p"});
+    let mut card = rpc(&router, &writer, "chat_routine", shown, 200).await;
+    assert_eq!(card["scheduleKind"], "interval");
+    assert_eq!(card["intervalMinutes"], 30);
+    card["intervalMinutes"] = json!(45);
+    card["precheckCommand"] = json!("");
+    rpc(&router, &writer, "save_routine", json!({"item":card}), 200).await;
+    let after = stored(&db, &interval);
+    assert_eq!(after["trigger"]["kind"], "interval");
+    assert_eq!(after["trigger"]["minutes"], 45);
+    assert!(after["precheck"].is_null());
+    let mut daily = rpc(
+        &router,
+        &writer,
+        "chat_routine",
+        json!({"id":cron,"projectId":"p"}),
+        200,
+    )
+    .await;
+    daily["scheduleKind"] = json!("clock");
+    daily["repeat"] = json!("daily");
+    daily["nextRun"] = json!("2033-05-18T03:33:20.000Z");
+    rpc(&router, &writer, "save_routine", json!({"item":daily}), 200).await;
+    let after = stored(&db, &cron);
+    assert_eq!(after["trigger"]["kind"], "clock");
+    assert_eq!(after["trigger"]["repeat"], "daily");
+}
+
+#[tokio::test]
+async fn a_phone_creates_and_removes_a_routine_within_its_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let writer = phone(&mut db, true);
+    let reader = phone(&mut db, false);
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org) VALUES('p','P','project','shared'),('x','X','project','elsewhere');
+    INSERT INTO threads(id,space_id,title) VALUES ('t','p','T');",
+    )
+    .unwrap();
+    let draft = json!({"id":"","name":"Morning check","spaceId":"p","provider":"claude","model":"","effort":null,
+        "prompt":"Check the build","enabled":true,"sessionId":null,"whenBusy":"skip","scheduleKind":"interval",
+        "intervalMinutes":30,"nextRun":"2030-01-02T09:00:00.000Z","repeat":"once","precheckCommand":"true","precheckTimeoutSecs":10});
+    rpc(&router, &reader, "save_routine", json!({"item":draft}), 403).await;
+    let mut elsewhere = draft.clone();
+    elsewhere["spaceId"] = json!("x");
+    rpc(
+        &router,
+        &writer,
+        "save_routine",
+        json!({"item":elsewhere}),
+        403,
+    )
+    .await;
+    let made = rpc(&router, &writer, "save_routine", json!({"item":draft}), 200).await;
+    let id = made["id"]
+        .as_str()
+        .expect("the new routine's id")
+        .to_owned();
+    assert_eq!(made["name"], "Morning check");
+    assert_eq!(made["scheduleKind"], "interval");
+    assert_eq!(made["intervalMinutes"], 30);
+    assert_eq!(made["whenBusy"], "skip");
+    assert_eq!(made["precheckCommand"], "true");
+    assert_eq!(made["enabled"], true);
+    let listed = rpc(&router, &reader, "list_routines", json!({}), 200).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+
+    rpc(&router, &reader, "remove_routine", json!({"id":id}), 403).await;
+    rpc(
+        &router,
+        &writer,
+        "remove_routine",
+        json!({"id":"missing"}),
+        400,
+    )
+    .await;
+    rpc(&router, &writer, "remove_routine", json!({"id":id}), 200).await;
+    let left = rpc(&router, &reader, "list_routines", json!({}), 200).await;
+    assert_eq!(left, json!([]));
+}
+
+#[tokio::test]
+async fn a_phone_shows_the_preset_a_bot_uses_and_moves_a_visible_bot_to_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let writer = phone(&mut db, true);
+    let reader = phone(&mut db, false);
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org) VALUES('writer','Writer','bot','shared'),('far','Far','bot','elsewhere'),('p','P','project','shared');",
+    )
+    .unwrap();
+    crate::profile::ProfileRoot(dir.path().to_owned())
+        .write(
+            "preferences",
+            &json!({
+                "tiers":{"build":{"codex":{"model":"plain","effort":"medium"}}},
+                "tierPresets":[{"id":"lean","name":"Lean","tierRunners":{"build":"codex"},"tiers":{"build":{"codex":{"model":"small","effort":"low"}}}}],
+                "botTierPresets":{"far":"lean"}
+            }),
+        )
+        .unwrap();
+    let listed = rpc(
+        &router,
+        &reader,
+        "tier_presets",
+        json!({"operation":"list"}),
+        200,
+    )
+    .await;
+    assert_eq!(
+        listed["presets"],
+        json!([{"id":"default","name":"Default"},{"id":"lean","name":"Lean"}])
+    );
+    crate::profile::ProfileRoot(dir.path().to_path_buf())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    let korean = rpc(
+        &router,
+        &reader,
+        "tier_presets",
+        json!({"operation":"list"}),
+        200,
+    )
+    .await;
+    assert_eq!(
+        korean["presets"],
+        json!([{"id":"default","name":"기본"},{"id":"lean","name":"Lean"}])
+    );
+    assert_eq!(
+        listed["bots"],
+        json!({}),
+        "a bot outside the device's scope is not shown"
+    );
+    let table = |bot: &str| json!({"operation":"get","bot":bot});
+    let before = rpc(&router, &reader, "model_tiers", table("writer"), 200).await;
+    assert_eq!(before["build"]["codex"]["model"], "plain");
+
+    let assign =
+        |bot: &str, preset: &str| json!({"operation":"assign","bots":[bot],"preset":preset});
+    rpc(
+        &router,
+        &reader,
+        "tier_presets",
+        assign("writer", "lean"),
+        403,
+    )
+    .await;
+    rpc(&router, &writer, "tier_presets", assign("far", "lean"), 403).await;
+    rpc(&router, &writer, "tier_presets", assign("p", "lean"), 403).await;
+    rpc(
+        &router,
+        &writer,
+        "tier_presets",
+        assign("writer", "missing"),
+        400,
+    )
+    .await;
+    rpc(
+        &router,
+        &writer,
+        "tier_presets",
+        json!({"operation":"remove","id":"lean"}),
+        403,
+    )
+    .await;
+    let moved = rpc(
+        &router,
+        &writer,
+        "tier_presets",
+        assign("writer", "lean"),
+        200,
+    )
+    .await;
+    assert_eq!(moved["bots"], json!({"writer":"lean"}));
+    let after = rpc(&router, &reader, "model_tiers", table("writer"), 200).await;
+    assert_eq!(after["build"]["codex"]["model"], "small");
+    assert_eq!(after["build"]["preferred"], "codex");
+    let named = rpc(
+        &router,
+        &reader,
+        "model_tiers",
+        json!({"operation":"get","preset":"lean"}),
+        200,
+    )
+    .await;
+    assert_eq!(named["build"]["codex"]["model"], "small");
+    let back = rpc(
+        &router,
+        &writer,
+        "tier_presets",
+        assign("writer", "default"),
+        200,
+    )
+    .await;
+    assert_eq!(back["bots"], json!({}));
 }
 
 #[tokio::test]
@@ -1040,7 +1487,7 @@ async fn mobile_code_and_git_use_the_reviewed_project_session() {
     let other = phone(&mut db, true);
     let reader = phone(&mut db, false);
     db.execute("INSERT INTO spaces(id,name,kind,org,path) VALUES('p','P','project','shared',?1),('q','Q','project','private',NULL)",[project.to_str().unwrap()]).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES ('t','p','T'),('u','q','U')")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES ('t','p','T'),('u','q','U')")
         .unwrap();
     let mut code = json!({"projectId":"p","sessionId":"t","what":"file","input":{"path":"sample.txt","diff":false}});
     assert_eq!(
@@ -1201,9 +1648,8 @@ async fn generation_panel_respects_read_only_and_organization_scope() {
             &json!({"organizations":[{"id":"shared"},{"id":"private"}]}),
         )
         .unwrap();
-    crate::storage::creative::prepare(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','bot','bot','shared');INSERT INTO threads(id,space,title) VALUES('t','p','talk')").unwrap();
-    db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','bot','bot','shared');INSERT INTO threads(id,space_id,title) VALUES('t','p','talk')").unwrap();
+    db.execute("INSERT INTO creative_jobs(id,thread_id,org,state,input,due,created_at) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
     let saved =
         crate::storage::media::store(&mut db, "t", "image.png", std::io::Cursor::new(b"fixture"))
             .unwrap();
@@ -1225,7 +1671,7 @@ async fn generation_panel_respects_read_only_and_organization_scope() {
     )
     .await;
     assert_eq!(chunk, "Zml4dHVyZQ==");
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('x','bot','other','private'); INSERT INTO threads(id,space,title) VALUES('other','x','outside')").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('x','bot','other','private'); INSERT INTO threads(id,space_id,title) VALUES('other','x','outside')").unwrap();
     rpc(
         &router,
         &writer,
@@ -1279,7 +1725,7 @@ async fn login_code_phone_only_a_writable_device_can_answer_and_only_status_is_r
     let mut db = database(root.path()).unwrap();
     let reader = phone(&mut db, false);
     let writer = phone(&mut db, true);
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space,title) VALUES('conversation','project','Login');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space_id,title) VALUES('conversation','project','Login');").unwrap();
     let router = http::router(root.path().into(), ORIGIN.into());
     let path = root.path().to_path_buf();
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1336,7 +1782,7 @@ async fn github_connection_on_phone_is_status_only_even_for_writable_devices() {
     let root = tempfile::tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
     let writer = phone(&mut db, true);
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space,title) VALUES('conversation','project','Login');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space_id,title) VALUES('conversation','project','Login');").unwrap();
     crate::profile::ProfileRoot(root.path().into()).write("organizations",&json!({"organizations":[{"id":"shared","name":"Example"}],"git":{"profiles":[{"id":"a","org":"shared","cliLogin":"chosen"}],"bindings":[{"org":"shared","repository":null,"profile":"a"}]}})).unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
     crate::workspace::tools::github_connection::show(
@@ -1351,7 +1797,15 @@ async fn github_connection_on_phone_is_status_only_even_for_writable_devices() {
     let snapshot = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
     let card = &snapshot["sessions"][0]["approvals"][0];
     assert_eq!(card["kind"], "gitConnection");
-    assert_eq!(card["details"], "연결됨 · @chosen");
+    assert_eq!(card["details"], "Connected · @chosen");
+    crate::profile::ProfileRoot(root.path().to_path_buf())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    let korean = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
+    assert_eq!(
+        korean["sessions"][0]["approvals"][0]["details"],
+        "연결됨 · @chosen"
+    );
     assert!(card["code"].is_null());
     let args = json!({"sessionId":"conversation","approvalId":card["id"],"allow":true,"answers":{"org":"shared"}});
     rpc(&router, &writer, "answer_work", args, 403).await;
@@ -1359,4 +1813,93 @@ async fn github_connection_on_phone_is_status_only_even_for_writable_devices() {
         crate::workspace::model::decisions::pending(&db, None, None).unwrap()[0]["state"],
         "pending"
     );
+}
+
+#[tokio::test]
+async fn a_record_changed_elsewhere_is_explained_on_the_phone_in_the_display_language() {
+    for (language, said) in [
+        (
+            "en",
+            "This record was changed on another screen. Check it again.",
+        ),
+        ("ko", "다른 화면에서 변경된 기록입니다. 다시 확인해 주세요."),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        crate::profile::ProfileRoot(dir.path().into())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let mut db = database(dir.path()).unwrap();
+        let router = http::router(dir.path().into(), ORIGIN.into());
+        let writer = phone(&mut db, true);
+        db.execute_batch(
+            "INSERT INTO spaces(id,name,kind,org) VALUES('p','P','project','shared');",
+        )
+        .unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let entry = json!({"id":id,"org":"shared","kind":"todo","date":"2026-01-01","title":"Plan","projectId":"p"});
+        let change = json!({"command":"mutate_app_record","args":{"key":"journal","id":id,"value":entry,"expected":null}});
+        let first = send(&router, "/api/rpc", &writer, change.clone()).await;
+        assert_eq!(first.status(), 200);
+        let again = send(&router, "/api/rpc", &writer, change).await;
+        assert_eq!(again.status(), 400);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(again.into_body(), 100000).await.unwrap()).unwrap();
+        assert_eq!(body["error"], said);
+        assert_eq!(body["language"], language);
+    }
+}
+
+#[tokio::test]
+async fn a_paired_phone_gets_the_pack_for_its_screens() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let token = phone(&mut db, false);
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let folder = dir.path().join("language-packs");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("ja.json"),json!({"code":"ja","name":"Japanese","entries":{"Settings":"設定","Unknown private key":"hidden","Failed.":"失敗しました。"}}).to_string()).unwrap();
+    crate::profile::ProfileRoot(dir.path().into())
+        .write("onboarding", &json!({"language":"en","languagePack":"ja"}))
+        .unwrap();
+    let assets = http::with_assets(
+        dir.path().into(),
+        ORIGIN.into(),
+        Default::default(),
+        std::sync::Arc::new(|_| Some(br#"<html lang="en">"#.to_vec())),
+        super::Host {
+            answer: None,
+            resume: std::sync::Arc::new(|_| {}),
+            app: None,
+        },
+    );
+    let page = to_bytes(
+        send(&assets, "/remote", "", Value::Null).await.into_body(),
+        65536,
+    )
+    .await
+    .unwrap();
+    assert!(String::from_utf8_lossy(&page)
+        .contains(r#"lang="ja" data-display-language="en" data-pack-digest="#));
+    let read = |kind: &'static str| send(&router, "/api/command", &token, json!({"kind":kind}));
+    let identity: Value = serde_json::from_slice(
+        &to_bytes(read("identity").await.into_body(), 65536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(identity["pack"]["digest"].is_string());
+    assert_ne!(
+        send(&router, "/api/command", "", json!({"kind":"screenPack"}))
+            .await
+            .status(),
+        200
+    );
+    let pack: Value = serde_json::from_slice(
+        &to_bytes(read("screenPack").await.into_body(), 65536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pack["digest"], identity["pack"]["digest"]);
+    assert_eq!(pack["entries"], json!({"Settings":"設定"}));
 }

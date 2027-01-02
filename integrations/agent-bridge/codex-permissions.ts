@@ -1,8 +1,8 @@
 import type {RunConfig} from './types.ts';
 
 export function codexPermissions(config: RunConfig) {
-  if (config.readOnly || config.botChat) return {
-    approvalPolicy: config.botChat ? 'never' : 'on-request', sandbox: 'read-only', sandboxPolicy: {type: 'readOnly'},
+  if (config.readOnly || config.botChat || config.overlay) return {
+    approvalPolicy: config.botChat || config.overlay ? 'never' : 'on-request', sandbox: 'read-only', sandboxPolicy: {type: 'readOnly'},
   };
   if (config.permissionMode === 'bypass') return {
     approvalPolicy: 'never', sandbox: 'danger-full-access', sandboxPolicy: {type: 'dangerFullAccess'},

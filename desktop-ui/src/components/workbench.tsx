@@ -4,11 +4,12 @@ import {
   isAddonPanel,
   useInstalledAddons,
 } from "@/features/addons/model";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { closesPanel } from "@/lib/close-target";
 import type { MediaItem } from "@/lib/creative-media";
 import { KeptScope, dropKept } from "@/lib/kept-state";
 import { isScope } from "@/lib/orgs";
-import { type BuiltinPanelId, isBuiltinPanel, panelCatalog } from "@/lib/panel-catalog";
+import { type BuiltinPanelId, isBuiltinPanel, panelTitle } from "@/lib/panel-catalog";
 import { panelMaximum, panelWidth } from "@/lib/panel-width";
 import { signals } from "@/lib/signals";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
@@ -19,6 +20,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -87,6 +89,23 @@ const Context = createContext<{
   setScope: (scope: string) => void;
 }>({ scope: "", open: () => {}, active: null, tabs: [], setScope: () => {} });
 export const useWorkbench = () => useContext(Context);
+export function PanelOpener({
+  open,
+  children,
+}: { open: (id: PanelId, org?: string) => void; children: ReactNode }) {
+  const latest = useRef(open);
+  useLayoutEffect(() => {
+    latest.current = open;
+  });
+  const [value] = useState(() => ({
+    scope: "",
+    open: (id: PanelId, org?: string) => latest.current(id, org),
+    active: null,
+    tabs: [],
+    setScope: () => {},
+  }));
+  return <Context value={value}>{children}</Context>;
+}
 export function WorkbenchScope({ value }: { value: string | null }) {
   const { setScope } = useWorkbench();
   useEffect(() => {
@@ -103,16 +122,18 @@ export function Workbench({
   request: { id: PanelId; nonce: number; org?: string } | null;
   render: (id: PanelId, active: boolean, scope: string) => ReactNode;
 }) {
+  const t = useText();
   const installed = useInstalledAddons().items;
-  const addonTitles = new Map(addonTabs(installed).map((tab) => [tab.id, tab.title]));
+  const language = useDisplayLanguage();
+  const addonTitles = new Map(addonTabs(installed, language).map((tab) => [tab.id, tab.title]));
   const label = (id: PanelId) =>
-    isAddonPanel(id) ? (addonTitles.get(id) ?? "애드온") : panelCatalog[id].title;
+    isAddonPanel(id) ? (addonTitles.get(id) ?? t("Add-on", "애드온")) : panelTitle(t, id);
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; start: string } | null>(null);
   const [scope, setScope] = useState("today");
   const [windows, setWindows] = useState<Record<string, WindowState>>(savedWindows);
   const host = useRef<HTMLDivElement>(null);
   const [kept, setKept] = useState<PanelId[]>([]);
-  const lasting = addonTabs(installed)
+  const lasting = addonTabs(installed, language)
     .filter((tab) => tab.native?.keepMounted)
     .map((tab) => tab.id);
   const opened = lasting.filter(
@@ -224,7 +245,9 @@ export function Workbench({
             variant="outline"
             size="icon"
             className="panel-reopen"
-            aria-label={active ? "패널 접기" : "작업 패널 열기"}
+            aria-label={
+              active ? t("Collapse panel", "패널 접기") : t("Open work panel", "작업 패널 열기")
+            }
             aria-expanded={!!active}
             aria-controls="workbench-panel"
             onClick={() => (active ? change((w) => ({ ...w, active: null })) : reopen())}
@@ -236,13 +259,13 @@ export function Workbench({
           id="workbench-panel"
           className="workbench-panel"
           hidden={!active}
-          aria-label="작업 패널"
+          aria-label={t("Work panel", "작업 패널")}
         >
           <div
             className="workbench-resizer resize-handle"
             role="separator"
             tabIndex={0}
-            aria-label="패널 너비 조절"
+            aria-label={t("Resize panel", "패널 너비 조절")}
             aria-orientation="vertical"
             aria-valuemin={320}
             aria-valuemax={maximum}
@@ -274,7 +297,7 @@ export function Workbench({
             }}
           />
           <div className="workbench-tabs app-tabbar">
-            <div className="app-tablist" role="tablist" aria-label="작업 탭">
+            <div className="app-tablist" role="tablist" aria-label={t("Work tabs", "작업 탭")}>
               {tabs.map((id) => (
                 <div key={id} className={`app-tab ${active === id ? "selected" : ""}`}>
                   <Pressable
@@ -287,7 +310,7 @@ export function Workbench({
                   <Button
                     variant="ghost"
                     size="icon"
-                    aria-label={`${label(id)} 닫기`}
+                    aria-label={t("Close {name}", "{name} 닫기", { name: label(id) })}
                     onClick={() => close(id)}
                   >
                     <X />
@@ -298,7 +321,11 @@ export function Workbench({
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={expanded ? "패널 너비 복원" : "패널 넓게 보기"}
+              aria-label={
+                expanded
+                  ? t("Restore panel width", "패널 너비 복원")
+                  : t("Widen panel", "패널 넓게 보기")
+              }
               aria-pressed={expanded}
               onClick={() => setExpanded((v) => !v)}
             >

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "packageId": "muse-peer",
+  "name": "Muse",
+  "names": {
+    "en": "Muse",
+    "ko": "뮤즈"
+  },
+  "version": "1.0.0",
+  "kind": "connector",
+  "baseUrl": "stdio://local",
+  "requiresAuth": false,
+  "transport": {
+    "driver": "acp-stdio",
+    "command": "mused",
+    "args": ["acp"],
+    "trust": "external_untrusted",
+    "capabilities": {
+      "canJoinMeeting": true,
+      "supportsStreaming": true
+    }
+  },
+  "actions": [
+    {
+      "id": "ask",
+      "title": "Ask peer",
+      "operation": "create",
+      "path": "/ask"
+    }
+  ]
+}

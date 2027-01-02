@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { helpers } from "./bot-helpers.mjs";
 
 const lastCall = (app, command) => app.backend.calls.filter((c) => c.command === command).at(-1);
 
@@ -115,14 +114,11 @@ test("system status reads memory, disk and battery from the host and shows them 
 test("a daily wake window set from chat is saved for the power schedule and shown in the keep-awake control, also after reopening", async (t) => {
   const SET = "매일 밤 23시부터 아침 7시까지 깨워 둬";
   const app = await openApp(t, { language: "ko", visible: true });
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      [SET]: [
-        { action: "settings", args: { changes: [{ key: "sleep.window", value: "23:00-07:00" }] } },
-      ],
-    }),
-  );
+  await helpers(app).tools({
+    [SET]: [
+      { action: "settings", args: { changes: [{ key: "sleep.window", value: "23:00-07:00" }] } },
+    ],
+  });
   let view = app.view;
   const before = await openEnergy(view);
   assert.deepEqual(daily(before), { "작업 중": "켜짐", 매일: "꺼짐" });

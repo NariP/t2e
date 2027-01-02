@@ -1,17 +1,17 @@
 use super::{scope, scope_id, tab_label, web_url, ProfileRoot};
 use crate::organizations::vault;
-use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{mpsc, Mutex, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tauri::{AppHandle, Manager, Webview};
 use uuid::Uuid;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(rename_all = "kebab-case")]
 pub enum Key {
@@ -46,8 +46,7 @@ fn load(root: &Path, org: &str, key: &impl vault::WrappingKey) -> Result<Profile
     if !source.exists() {
         return Ok(Profile::new());
     }
-    let db = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|_| "Cannot read contact profile")?;
+    let db = crate::sqlite::read_vault(source).map_err(|_| "Cannot read contact profile")?;
     let id = id(root, org)?;
     let count: i64 = db
         .query_row(
@@ -203,11 +202,12 @@ fn book() -> Result<std::sync::MutexGuard<'static, Book>, String> {
         .map_err(|_| "Form review unavailable".into())
 }
 fn evaluate(view: &Webview, payload: Value) -> Result<Value, String> {
+    let lists = include_str!("../../../../integrations/webview/recognition.json");
     let script = include_str!("../../../../integrations/webview/contact-form.js")
         .trim()
         .trim_end_matches(';');
     let (tx, rx) = mpsc::sync_channel(1);
-    view.eval_with_callback(format!("({script})({payload})"), move |s| {
+    view.eval_with_callback(format!("({script})({payload}, {lists})"), move |s| {
         let _ = tx.send(s);
     })
     .map_err(|_| "Could not reach this browser tab")?;
@@ -246,10 +246,7 @@ fn apply(app: &AppHandle, org: String, action: Action) -> Result<Value, String> 
         app.get_webview(&tab_label(store, tab))
             .ok_or_else(|| "This tab is closed".to_string())
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "Clock is unavailable")?
-        .as_secs();
+    let now = u64::try_from(crate::clock::now()).map_err(|_| "Clock is unavailable")?;
     match action {
         Action::Read => Ok(json!(load(&root.0, &org, &vault::Keychain)?)),
         Action::Save { profile } => {
@@ -306,11 +303,50 @@ pub(crate) fn preview_metadata(app: &AppHandle, org: &str, tab: Uuid) -> Result<
         "awaitingUserReview": true,
     }))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewedField {
+    #[serde(rename = "ref")]
+    reference: u16,
+    key: Key,
+    value: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormPreview {
+    ticket: Uuid,
+    url: String,
+    fields: Vec<ReviewedField>,
+    profile: Profile,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilledFields {
+    filled: usize,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum BrowserFormReply {
+    Preview(FormPreview),
+    Filled(FilledFields),
+    Profile(Profile),
+    Saved,
+}
+
 #[tauri::command]
-pub async fn browser_form(app: AppHandle, org: String, action: Action) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || apply(&app, org, action))
+pub async fn browser_form(
+    app: AppHandle,
+    org: String,
+    action: Action,
+) -> Result<BrowserFormReply, String> {
+    let value = tauri::async_runtime::spawn_blocking(move || apply(&app, org, action))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 #[cfg(test)]
 mod tests;

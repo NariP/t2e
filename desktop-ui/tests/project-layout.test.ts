@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultRunner, rememberGuideRunner } from "../src/lib/default-runner.ts";
+import { setDisplayLanguage } from "../src/lib/error-text.ts";
+import { newPane } from "../src/lib/project-layout.ts";
 import * as l from "../src/lib/project-layout.ts";
 const opened = () => l.openProject(l.fresh(), "a", "Project A");
 test("removing a project closes only its panels, including split sessions", () => {
   let d = l.split(opened());
   d = l.openProject(d, "b", "Project B");
   const kept = l.currentTab(d);
-  d = l.retainProjects(d, new Set(["b"]));
-  assert.deepEqual(d.tabs, [kept]);
+  d = l.reconcileProjects(d, new Set(["a"]), (id) => id);
+  assert.deepEqual(
+    d.tabs.map((tab) => tab.id),
+    [kept.id],
+  );
   assert.equal(d.active, kept.id);
-  d = l.retainProjects(d, new Set());
+  d = l.reconcileProjects(d, new Set(["b"]), (id) => id);
   assert.equal(d.tabs.length, 1);
   assert.equal(l.projectId(l.currentTab(d)), undefined);
 });
@@ -122,4 +128,30 @@ test("visibleDesk hides selected projects from display while keeping full desk i
   const allHidden = l.visibleDesk(d, new Set(["a", "b"]));
   assert.equal(allHidden.tabs.length, 1);
   assert.equal(l.projectId(l.currentTab(allHidden)), undefined);
+});
+
+test("the title of a new pane", (t) => {
+  t.after(() => setDisplayLanguage("ko"));
+  const run = () => newPane().title;
+  setDisplayLanguage("ko");
+  assert.deepEqual(run(), "새 대화");
+  setDisplayLanguage("en");
+  assert.deepEqual(run(), "New chat");
+});
+
+test("a new panel starts on the runner connected in the guide and on Claude Code when there is none", (t) => {
+  t.after(() => rememberGuideRunner(null));
+  rememberGuideRunner(null);
+  assert.equal(newPane().provider, "claude");
+  assert.equal(
+    l.openProject(l.fresh(), "a", "Project A").tabs.at(-1)?.panes[0]?.provider,
+    "claude",
+  );
+  rememberGuideRunner("codex");
+  assert.equal(defaultRunner(), "codex");
+  assert.equal(newPane().provider, "codex");
+  assert.equal(l.openProject(l.fresh(), "a", "Project A").tabs.at(-1)?.panes[0]?.provider, "codex");
+  assert.equal(newPane({ provider: "gemini" }).provider, "gemini");
+  rememberGuideRunner("not a runner");
+  assert.equal(newPane().provider, "claude");
 });

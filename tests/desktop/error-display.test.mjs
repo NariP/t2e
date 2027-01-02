@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import { bindConnector } from "../../desktop-ui/src/features/organizations/connector-policy.ts";
 import { emptyDirectory, saveAccount } from "../../desktop-ui/src/features/organizations/policy.ts";
 import { uiClock } from "../support/ui-clock.mjs";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { openConversation, seedConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
@@ -25,6 +25,7 @@ const toasts = (doc, type) => [
 test("a failed external conversation refresh shows one error toast in plain words that stays until closed and is not raised again for the same cause", async (t) => {
   const clock = uiClock({ dates: true });
   let syncs = 0;
+  let failure = RAW_SYNC;
   let lastSync = Promise.resolve();
   let linked = "";
   const withRemote = (rows) => {
@@ -41,7 +42,7 @@ test("a failed external conversation refresh shows one error toast in plain word
       },
       sync_external_session: () => {
         syncs++;
-        const failed = Promise.reject(RAW_SYNC);
+        const failed = Promise.reject(failure);
         lastSync = failed.catch(() => {});
         return failed;
       },
@@ -88,6 +89,15 @@ test("a failed external conversation refresh shows one error toast in plain word
   await view.find(() => syncs > second, "a third refresh attempt");
   await settledRender(view, lastSync);
   assert.equal(toasts(view.doc, "error").length, 0, "a closed cause is not raised again");
+  for (failure of ["t2e:external:unlinked", RAW_SYNC]) {
+    const before = syncs;
+    await clock.advance(3200);
+    view.doc.defaultView.dispatchEvent(new view.doc.defaultView.Event("focus"));
+    await view.find(() => syncs > before, "another refresh attempt");
+    await settledRender(view, lastSync);
+    await clock.advance(1500);
+    assert.equal(toasts(view.doc, "error").length, failure === RAW_SYNC ? 1 : 0);
+  }
   assert.equal(toasts(view.doc, "success").length, 0);
 });
 
@@ -117,14 +127,13 @@ test("a failed run is told in one closable toast, with no box fixed over the con
   await view.find(() => toasts(view.doc, "error").length === 0, "the closed toast leaves");
 });
 
-const fixture = build({
-  stdin: {
-    contents: `
+const fixture = bundleUi(
+  `
     import { createRoot } from "react-dom/client";
-    import { Toaster, appToast, notify } from "./desktop-ui/src/components/ui/toast";
-    import { ConnectorKeySettings } from "./desktop-ui/src/features/organizations/ConnectorKeySettings";
-    import { ScreenFallback } from "./desktop-ui/src/components/ui/error-line";
-    import { err } from "./desktop-ui/src/lib/error-text";
+    import { Toaster, appToast, notify } from "./components/ui/toast";
+    import { ConnectorKeySettings } from "./features/organizations/ConnectorKeySettings";
+    import { ScreenFallback } from "./components/ui/error-line";
+    import { err } from "./lib/error-text";
     function Fragile() {
       if (window.broken) throw new TypeError("Cannot read properties of undefined (reading 'rows')");
       return <p>Screen ready</p>;
@@ -133,7 +142,7 @@ const fixture = build({
       if (location.hash === "#screen")
         return <ScreenFallback failed={{ ko: "화면을 그리지 못했어요.", en: "Couldn't draw this screen." }}><Fragile/></ScreenFallback>;
       return <>
-        <ConnectorKeySettings connectorId="mail-connector" organization="personal" origin="https://mail.example.invalid"/>
+        <ConnectorKeySettings connectorId="mail-connector" org="personal" origin="https://mail.example.invalid"/>
         <button type="button" onClick={() => notify("Request deleted.")}>Confirm</button>
         <button type="button" onClick={() => appToast.info("Synced workspace.")}>Toast Info</button>
         <button type="button" onClick={() => appToast.warning("Rate limit near.")}>Toast Warning</button>
@@ -143,23 +152,12 @@ const fixture = build({
     }
     createRoot(document.getElementById("root")).render(<Fixture/>);
   `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  logLevel: "error",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-}).then((result) => result.outputFiles[0].text);
+);
 
 function directory() {
   const ref = {
     connectorId: "mail-connector",
-    organization: "personal",
+    org: "personal",
     origin: "https://mail.example.invalid",
   };
   const s = saveAccount(emptyDirectory(), {
@@ -184,7 +182,10 @@ test("a failed connector credential change is told next to the form in plain wor
       return null;
     },
   };
-  const ui = mountDesktop(await fixture, profile, { configureWindow: clock.attach });
+  const ui = mountDesktop(await fixture, profile, {
+    configureWindow: clock.attach,
+    language: "en",
+  });
   t.after(ui.close);
   await ui.click("Connector credentials");
   await ui.click("Disconnect credentials");
@@ -213,7 +214,7 @@ test("a failed connector credential change is told next to the form in plain wor
 
 test("a screen that cannot be drawn says what failed in place and draws again on retry", async (t) => {
   const code = await fixture;
-  const ui = mountDesktop(code, { invoke: async () => null }, { path: "/#screen" });
+  const ui = mountDesktop(code, { invoke: async () => null }, { path: "/#screen", language: "en" });
   t.after(ui.close);
   ui.doc.defaultView.broken = true;
   ui.doc.defaultView.console.error = () => {};

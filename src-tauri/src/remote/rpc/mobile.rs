@@ -7,6 +7,28 @@ use crate::{
 use serde_json::{json, Value};
 use tauri::Emitter;
 
+fn schedule(item: &Value, stored: &Value) -> Result<Value> {
+    let at = |fallback: Option<i64>| {
+        item["nextRun"]
+            .as_str()
+            .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+            .map(|time| time.timestamp())
+            .or(fallback)
+            .ok_or_else(|| "Invalid time".to_string())
+    };
+    let kept = matches!(stored["kind"].as_str(), Some("interval" | "cron"));
+    Ok(match item["scheduleKind"].as_str() {
+        Some("interval") => {
+            let minutes = item["intervalMinutes"].as_u64().unwrap_or(5).max(5);
+            json!({"kind":"interval","minutes":minutes,"anchor":at(Some(super::super::store::unix_now()))?})
+        }
+        Some("cron") => {
+            json!({"kind":"cron","expr":item["cron"].as_str().unwrap_or_default().trim()})
+        }
+        None if kept => stored.clone(),
+        _ => json!({"kind":"clock","at":at(None)?,"repeat":item["repeat"]}),
+    })
+}
 impl Rpc<'_> {
     fn project_org(&self, id: &str) -> Result<String> {
         let org = self.space(id)?;
@@ -35,7 +57,11 @@ impl Rpc<'_> {
             self.project_org(field(args, "projectId")?)?;
         }
         if cmd == "project_diff" {
-            return renderer_git::diff_for(&self.root, field(args, "projectId")?);
+            return serde_json::to_value(renderer_git::diff_for(
+                &self.root,
+                field(args, "projectId")?,
+            )?)
+            .map_err(crate::err);
         }
         renderer_git::remote_view_for(
             &self.root,
@@ -80,14 +106,14 @@ impl Rpc<'_> {
 
     pub(super) fn memory(&mut self, cmd: &str, args: &Value) -> Result<Value> {
         let space = field(args, "projectId")?.to_owned();
-        self.project_org(&space)?;
+        let org = self.project_org(&space)?;
         if !args["memoryId"].is_null() {
             let id = number(args, "memoryId")?;
             if !self
                 .db
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM memories WHERE id=?1 AND space=?2)",
-                    rusqlite::params![id, space],
+                    "SELECT EXISTS(SELECT 1 FROM memories WHERE id=?1 AND space_id=?2 AND (org='' OR org=?3))",
+                    rusqlite::params![id, space, org],
                     |row| row.get::<_, bool>(0),
                 )
                 .map_err(|e| e.to_string())?
@@ -136,7 +162,7 @@ impl Rpc<'_> {
             let message = number(source, "messageId")?;
             self.db
                 .query_row(
-                    "SELECT 1 FROM messages WHERE id=? AND thread=? AND internal=0",
+                    "SELECT 1 FROM messages WHERE id=? AND thread_id=? AND internal=0",
                     rusqlite::params![message, session],
                     |_| Ok(()),
                 )
@@ -161,13 +187,17 @@ impl Rpc<'_> {
 
     pub(super) fn routine_card(&self, args: &Value) -> Result<Value> {
         let id = field(args, "id")?;
-        let project = field(args, "projectId")?;
+        let project = args
+            .get("spaceId")
+            .or_else(|| args.get("projectId"))
+            .and_then(Value::as_str)
+            .ok_or("Choose a routine space")?;
         self.space(project)?;
         self.routines()?
             .as_array_mut()
             .and_then(|rows| {
                 rows.iter_mut()
-                    .find(|row| row["id"] == id && row["projectId"] == project)
+                    .find(|row| row["id"] == id && row["spaceId"] == project)
             })
             .map(Value::take)
             .ok_or_else(|| "Unknown routine".into())
@@ -179,36 +209,64 @@ impl Rpc<'_> {
         } else {
             args
         };
-        let card = self.routine_card(item)?;
-        let id = field(&card, "id")?;
-        let project = field(&card, "projectId")?;
+        let fresh = cmd == "save_routine" && item["id"].as_str().unwrap_or_default().is_empty();
+        let card = if fresh {
+            json!({"spaceId": field(item, "spaceId")?})
+        } else {
+            self.routine_card(item)?
+        };
+        let id = card["id"].as_str();
+        let project = field(&card, "spaceId")?;
         let org = self.space(project)?;
         let enabled = parse(item["enabled"].clone())?;
+        let known = |rows: &Value| -> Vec<String> {
+            let rows = rows.as_array().into_iter().flatten();
+            rows.filter_map(|row| row["id"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let earlier = known(&routines::control(
+            &self.root.0,
+            &org,
+            routines::Action::List,
+        )?);
         let action = if cmd == "chat_routine_toggle" {
             routines::Action::CompareToggle {
-                id: id.into(),
+                id: id.ok_or("Unknown routine")?.into(),
                 expected: parse(item["expected"].clone())?,
                 enabled,
             }
         } else {
-            let mut spec: Value = self
-                .db
-                .query_row(
-                    "SELECT definition FROM routines WHERE id=? AND org=?",
-                    [id, &org],
-                    |r| r.get::<_, String>(0),
-                )
-                .map_err(|_| "Unknown routine")
-                .and_then(|s| serde_json::from_str(&s).map_err(|_| "Invalid routine"))?;
-            if spec["project"] != project {
+            let mut spec: Value = match id {
+                Some(id) => self
+                    .db
+                    .query_row(
+                        "SELECT definition FROM routines WHERE id=? AND org=?",
+                        [id, &org],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .map_err(|_| "Unknown routine")
+                    .and_then(|s| serde_json::from_str(&s).map_err(|_| "Invalid routine"))?,
+                None => {
+                    json!({"spaceId":project,"options":{},"whenBusy":"queue","artifactRef":null})
+                }
+            };
+            if spec["spaceId"] != project {
                 return Err("Wrong project".into());
             }
-            if let Some(session) = item["targetSessionId"].as_str() {
+            let (canonical, legacy) = (item.get("sessionId"), item.get("targetSessionId"));
+            if canonical
+                .zip(legacy)
+                .is_some_and(|(left, right)| left != right)
+            {
+                return Err("Wrong session".into());
+            }
+            let session_id = canonical.or(legacy).cloned().unwrap_or(Value::Null);
+            if let Some(session) = session_id.as_str() {
                 if self.session(session)? != project {
                     return Err("Wrong session".into());
                 }
             }
-            spec["thread"] = item["targetSessionId"].clone();
+            spec["sessionId"] = session_id;
             spec["name"] = item["name"].clone();
             spec["prompt"] = item["prompt"].clone();
             spec["options"]["runner"] = item["provider"].clone();
@@ -225,26 +283,62 @@ impl Rpc<'_> {
                     .as_array()
                     .and_then(|r| r.iter().find(|v| v["id"] == parent))
                     .ok_or("Unknown parent routine")?;
-                if self.space(field(source, "projectId")?)? != org {
+                if self.space(field(source, "spaceId")?)? != org {
                     return Err("Wrong parent".into());
                 }
                 json!({"kind":"after","parent":parent,"on":item["afterStatus"].as_str().unwrap_or("success")})
             } else {
-                let at = chrono::DateTime::parse_from_rfc3339(field(item, "nextRun")?)
-                    .map_err(|_| "Invalid time")?;
-                json!({"kind":"clock","at":at.timestamp(),"repeat":item["repeat"]})
+                schedule(item, &spec["trigger"])?
             };
+            if let Some(command) = item.get("precheckCommand") {
+                let command = command.as_str().unwrap_or_default().trim();
+                let seconds = item["precheckTimeoutSecs"].as_u64().unwrap_or(15);
+                spec["precheck"] = if command.is_empty() {
+                    Value::Null
+                } else {
+                    json!({"command":command,"timeoutSecs":seconds.clamp(1, 30)})
+                };
+            }
             routines::Action::Save {
-                id: Some(id.into()),
+                id: id.map(str::to_owned),
                 spec: Box::new(parse(spec)?),
                 enabled,
             }
         };
-        routines::control(&self.root.0, &org, action)?;
+        let saved = routines::control(&self.root.0, &org, action)?;
+        self.routines_changed();
+        let Some(id) = id else {
+            let made = known(&saved)
+                .into_iter()
+                .find(|id| !earlier.contains(id))
+                .ok_or("Unknown routine")?;
+            return self.routine_card(&json!({"id":made,"spaceId":project}));
+        };
+        self.routine_card(&json!({"id":id,"spaceId":project}))
+    }
+
+    pub(super) fn remove_routine(&self, args: &Value) -> Result<Value> {
+        let id = field(args, "id")?;
+        let listed = self.routines()?;
+        let rows = listed.as_array().into_iter().flatten();
+        let card = rows
+            .into_iter()
+            .find(|row| row["id"] == id)
+            .ok_or("Unknown routine")?;
+        let org = self.space(field(card, "spaceId")?)?;
+        routines::control(
+            &self.root.0,
+            &org,
+            routines::Action::Remove { id: id.into() },
+        )?;
+        self.routines_changed();
+        self.routines()
+    }
+
+    fn routines_changed(&self) {
         if let Some(app) = &self.host.app {
             routines::start(app, &self.root.0);
             let _ = app.emit("t2e:jobs", ());
         }
-        self.routine_card(item)
     }
 }

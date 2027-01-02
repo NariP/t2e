@@ -66,7 +66,7 @@
   {
     "suite": "node",
     "file": "tests/factory/verify-changed.test.mjs",
-    "name": "changed verification follows bundle aliases, spawned scripts and folder scans",
+    "name": "a change runs exactly the tests that reach it by import, spawned script, folder scan or declaration",
     "ids": [
       "F17-05"
     ]
@@ -211,8 +211,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/backend/journal-reminders.test.mjs",
-    "name": "saved ideas and rescheduled reminders reach the originating project conversation exactly once",
+    "file": "tests/backend/journal-memos.test.mjs",
+    "name": "a saved memo keeps its original message link after an edit",
     "ids": [
       "F06-02"
     ]
@@ -367,14 +367,6 @@
   {
     "suite": "node",
     "file": "tests/kit/chrome.test.mjs",
-    "name": "AC-56 two hosts use the pinned protocol with different permitted organizations",
-    "ids": [
-      "AC-56"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/kit/chrome.test.mjs",
     "name": "AC-58 isolated source snapshot produces identical extension ZIP bytes with pinned notices",
     "ids": [
       "AC-58"
@@ -422,36 +414,10 @@
   },
   {
     "suite": "node",
-    "file": "tests/kit/external-client.test.mjs",
-    "name": "remote clients pair independently and send only explicitly selected commands over their private origin",
-    "ids": [
-      "F11-02"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/kit/login-form.test.mjs",
     "name": "a reviewed login fills one empty login form at the exact HTTPS document and cannot submit or export a saved password",
     "ids": [
       "F07-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/kit/mobile-dashboard.test.mjs",
-    "name": "paired phone views display only scoped results and offer actions only for permitted devices",
-    "ids": [
-      "AC-24",
-      "F11-03",
-      "N-14"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/kit/mobile-install.test.mjs",
-    "name": "phone installation defers to a deliberate tap, works without a browser prompt, and retains the owner's theme",
-    "ids": [
-      "F11-06"
     ]
   },
   {
@@ -528,16 +494,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/organization-chat.test.mjs",
-    "name": "AC-32 creates and selects a Git author inside current organization, later chat observes same default",
-    "ids": [
-      "AC-32"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/organization-preferences.test.mjs",
-    "name": "all five bot grades resolve model and effort per runner with an independent fallback",
+    "name": "the tier table stores model and effort per runner for one grade and leaves the other grades alone",
     "ids": [
       "F03-10"
     ]
@@ -548,14 +506,6 @@
     "name": "AC-02 stable organization identity, automatic color, rename and recolor",
     "ids": [
       "AC-02"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/organizations.test.mjs",
-    "name": "AC-03 all maps to Personal only when creating projects or bots",
-    "ids": [
-      "AC-03"
     ]
   },
   {
@@ -585,27 +535,10 @@
   },
   {
     "suite": "node",
-    "file": "tests/organizations.test.mjs",
-    "name": "AC-50 AC-54 all view pauses before any call, distinct explicit destinations enforce actor, connector and account scope",
-    "ids": [
-      "AC-50",
-      "AC-54"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/organization-git-routing.test.mjs",
     "name": "F08-17 the Claude bridge lets normal git push, fetch, pull, clone and gh commands run",
     "ids": [
       "F08-17"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/performance/messages.test.mjs",
-    "name": "an unchanged refresh retains all 500 objects; a new reply adds one reference and an edited rating replaces one",
-    "ids": [
-      "performance-contracts"
     ]
   },
   {
@@ -669,8 +602,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/app-update.test.mjs",
-    "name": "the macOS release bundles the app and DMG with updater artifacts",
+    "file": "tests/factory/release-macos.test.mjs",
+    "name": "a mocked release signs five helpers, audits, notarizes and replaces only a complete release",
     "ids": [
       "F17-02"
     ]
@@ -681,14 +614,6 @@
     "name": "a static feed combines inline and file signatures without publishing the path",
     "ids": [
       "N-13"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/voice/mobile.test.mjs",
-    "name": "phone dictation updates only an editable draft and late results cannot move to another conversation",
-    "ids": [
-      "F12-02"
     ]
   },
   {
@@ -849,7 +774,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "remote::tests::private_serve_starts_only_the_requested_foreground_route_and_stops_with_the_app",
+    "name": "remote::tests::private_serve_registers_a_background_route_that_outlives_the_session",
     "ids": [
       "F11-01"
     ]
@@ -1187,6 +1112,30 @@
   {
     "suite": "node",
     "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "icon buttons have names, take an icon size and leave glyph and cell sizes to the shared stylesheet",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "screen stylesheets leave icon button sizes and strokes to the shared stylesheet",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
+    "name": "a signal sent right after a host command belongs in the command table and an allowed send must still exist",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/desktop-ui-guards.test.mjs",
     "name": "moved parts use only class names a stylesheet rule or Tailwind defines",
     "ids": [
       "static-checks"
@@ -1210,32 +1159,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/factory/desktop-ui-guards.test.mjs",
-    "name": "notice tooltips and action menus are drawn on the popover surface and highlight items with the accent tokens",
-    "ids": [
-      "static-checks"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/factory/desktop-ui-guards.test.mjs",
-    "name": "the cloud release stage box sits on the muted surface token rather than a text color",
-    "ids": [
-      "static-checks"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/performance/desktop-ui-budgets.test.mjs",
-    "name": "whole-store subscriptions in the desktop UI only go down",
-    "ids": [
-      "performance-contracts"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/performance/desktop-ui-budgets.test.mjs",
-    "name": "desktop UI screens kept mounted while hidden only go down",
+    "file": "tests/factory/performance-guard.test.mjs",
+    "name": "screens kept mounted while hidden are counted and their ceiling only goes down",
     "ids": [
       "performance-contracts"
     ]
@@ -1317,7 +1242,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/onboarding-guide.test.mjs",
-    "name": "deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired",
+    "name": "deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and nothing pairs before a profile is chosen",
     "ids": [
       "AC-35",
       "N-01"
@@ -1344,7 +1269,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/first-run.test.mjs",
-    "name": "first run offers no migration UI or commands and retains only user settings after reopening",
+    "name": "first run walks the connection guide on an empty profile and keeps only the chosen settings after reopening",
     "ids": [
       "AC-31",
       "N-01"
@@ -1801,32 +1726,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "today::bots::migration::tests::the_classifier_marks_dated_status_versions_and_task_ids_as_work_log_and_keeps_rules_and_facts",
-    "ids": [
-      "F03-12"
-    ]
-  },
-  {
-    "suite": "rust",
-    "file": "src-tauri/src/lib.rs",
-    "name": "today::bots::migration::tests::a_preview_lists_moves_and_keeps_with_reasons_and_writes_nothing",
-    "ids": [
-      "F03-12"
-    ]
-  },
-  {
-    "suite": "rust",
-    "file": "src-tauri/src/lib.rs",
-    "name": "today::bots::migration::tests::apply_moves_lines_into_the_log_in_one_transaction_and_running_it_again_changes_nothing",
-    "ids": [
-      "F03-12",
-      "F03-22"
-    ]
-  },
-  {
-    "suite": "rust",
-    "file": "src-tauri/src/lib.rs",
-    "name": "today::bots::migration::tests::a_failed_apply_leaves_memory_and_log_untouched",
+    "name": "today::bots::work_log_lines::tests::the_classifier_marks_dated_status_versions_and_task_ids_as_work_log_and_keeps_rules_and_facts",
     "ids": [
       "F03-12"
     ]
@@ -1915,9 +1815,15 @@
     ]
   },
   {
+    "file": "desktop-ui/tests/bot-tasks-popover.test.ts",
+    "suite": "node",
+    "name": "plan sections keep parallel feature branches and both waiting reasons",
+    "ids": ["F03-05","F03-08"]
+  },
+  {
     "suite": "node",
     "file": "tests/desktop/bot-plan-branches.test.mjs",
-    "name": "the plan card shows the branch of each handed step as steps under the branch they merge into",
+    "name": "the task popover groups assigned plan steps while keeping their branches separate",
     "ids": [
       "F03-05"
     ]
@@ -1953,6 +1859,14 @@
     "name": "each bot's floating spirit follows its work state and stops moving everywhere when motion is turned off, after reopening too",
     "ids": [
       "F03-18"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::git_authors_stay_in_the_conversation_organization_across_chats",
+    "ids": [
+      "AC-32"
     ]
   },
   {
@@ -2438,7 +2352,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/connector-cards.test.mjs",
-    "name": "AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, 등록 saves one connector in the reviewed scope and a new conversation reads through it",
+    "name": "AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, Register saves one connector in the reviewed scope, a new conversation reads through it, and an unknown draft id says it cannot be found",
     "ids": [
       "F08-07",
       "AC-28",
@@ -2462,14 +2376,6 @@
     "ids": [
       "F08-07",
       "F08-16"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/connector-cards.test.mjs",
-    "name": "an unknown connector draft id says it cannot be found and a block with extra fields stays plain code",
-    "ids": [
-      "F08-07"
     ]
   },
   {
@@ -2565,7 +2471,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/creative-conversation-media.test.mjs",
-    "name": "pictures, a video and audio in a conversation answer open full-window in screen order, zoom up to 8x and back to fit, move left and right, and Keep in panel shows the item in the work panel",
+    "name": "pictures, a video and audio in a conversation answer open full-window in screen order, zoom up to 8x and back to fit, move left and right, and offer no Keep in panel there",
     "ids": [
       "F09-05",
       "F15-08",
@@ -2593,8 +2499,9 @@
   {
     "suite": "node",
     "file": "tests/desktop/creative-polish.test.mjs",
-    "name": "the polish panel sends the original with the chosen Gemini account and the humanizer option, shows only the edited text",
+    "name": "asked in chat, polish_text polishes once with the AI and model of the tier table's polish row and names the model used",
     "ids": [
+      "F03-10",
       "F09-07"
     ]
   },
@@ -2617,7 +2524,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/hide-mode.test.mjs",
-    "name": "hiding chosen organizations from Settings > General removes their projects and conversations everywhere without a visible indicator, work keeps landing while hidden, and Cmd+Shift+H brings them back",
+    "name": "hiding chosen organizations from Settings > General removes their projects, conversations and unsent drafts everywhere without a visible indicator, work keeps landing while hidden, and Cmd+Shift+H brings them back with the open project and its draft",
     "ids": [
       "F15-07"
     ]
@@ -2657,7 +2564,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/storage.test.mjs",
-    "name": "/storage asks the agent in this conversation, the card lists only the chosen cache without busy files and 정리 removes just those once while outputs and sessions stay",
+    "name": "/storage asks the agent in this conversation, the card lists only the chosen cache without busy files and Clean up removes just those once while outputs and sessions stay",
     "ids": [
       "F01-22",
       "AC-36",
@@ -2845,7 +2752,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/workbench-panels.test.mjs",
-    "name": "open_panel opens built-in panels like vault-add and installed addon panels in the workbench",
+    "name": "open_panel opens the built-in key, import, transfer and Figma panels and an installed add-on panel as workbench tabs",
     "ids": [
       "F15-06"
     ]
@@ -2884,14 +2791,6 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/hide-mode.test.mjs",
-    "name": "toggling hide mode on and off preserves hidden organization tabs and unsent drafts",
-    "ids": [
-      "F15-07"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/desktop/inbox.test.mjs",
     "name": "Gmail notice cards show distinct relation labels for important and normal mail",
     "ids": [
@@ -2900,8 +2799,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/workbench-panels.test.mjs",
-    "name": "open_panel tool events open vault-import, vault-transfer and figma-login panels in the workbench",
+    "file": "tests/desktop/panel-registry.test.mjs",
+    "name": "every registered work panel opens as a tab with its registered name, renders without a render failure, and account-tag panels show the chooser in the All scope",
     "ids": [
       "F15-06"
     ]
@@ -2909,9 +2808,10 @@
   {
     "suite": "node",
     "file": "tests/desktop/panel-registry.test.mjs",
-    "name": "every registered work panel opens as a tab with its registered name, renders without a render failure, and account-tag panels show the chooser in the All scope",
+    "name": "a saved layout whose open panel no longer exists opens with the other saved tabs and no error",
     "ids": [
-      "F15-06"
+      "F15-06",
+      "F09-07"
     ]
   },
   {
@@ -2941,7 +2841,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/dev-deployments.test.mjs",
-    "name": "F13-08 Vercel release lists deployments from a local loopback API and promotes only after explicit confirmation",
+    "name": "F13-08 Vercel reads its inventory and deployments from a local loopback API without reaching the internet and promotes only after explicit confirmation",
     "ids": [
       "F13-08"
     ]
@@ -2973,9 +2873,9 @@
     ]
   },
   {
-    "suite": "node",
-    "file": "tests/desktop/imported-data.test.mjs",
-    "name": "project_reconnect lists disconnected imported projects, requires approval card confirmation, keeps project disconnected on deny, and preserves ID and history on approve",
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::model::tests::adding_the_saved_folder_again_continues_the_disconnected_project_with_its_conversations_and_attachments",
     "ids": [
       "AC-25"
     ]
@@ -2991,7 +2891,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/addon-draft-cards.test.mjs",
-    "name": "AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, 저장 makes one original, 내보내기 writes the package and a later change shows what differs before it is saved",
+    "name": "AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, Save makes one original, Export writes the package, a later change shows what differs before it is saved, and an unknown draft id says it cannot be found",
     "ids": [
       "AC-23",
       "AC-26"
@@ -3008,17 +2908,9 @@
   {
     "suite": "node",
     "file": "tests/desktop/addon-draft-cards.test.mjs",
-    "name": "AC-48 a personal workflow is shared with a company project only after 공유 on the confirmation card, that project then edits the same original, and a project outside the shared scope is refused",
+    "name": "AC-48 a company project that a personal workflow was shared with edits the same original, and a project outside the shared scope is refused",
     "ids": [
       "AC-48"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/addon-draft-cards.test.mjs",
-    "name": "an unknown draft id says it cannot be found and a block with extra fields stays plain code",
-    "ids": [
-      "AC-23"
     ]
   },
   {
@@ -3033,7 +2925,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/browser-autofill.test.mjs",
-    "name": "F07-03 the saved-login dialog lists only accounts saved for exactly this site and organization, fills the chosen one once and leaves signing in to the user (page and vault stood in at the browser_login boundary)",
+    "name": "F07-03 the saved-login dialog lists the accounts the host returns for the open tab, fills the chosen one once and leaves signing in to the user (page and vault stood in at the browser_login boundary)",
     "ids": [
       "F07-03"
     ]
@@ -3081,7 +2973,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/provider-check.test.mjs",
-    "name": "stored local generation connections stay visible without a submission form or server check",
+    "name": "a stored local generation connection is listed among the connectors after reopening",
     "ids": [
       "F08-15"
     ]
@@ -3097,7 +2989,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/conversation-details.test.mjs",
-    "name": "a second reaction on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run",
+    "name": "switching to a negative rating on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run",
     "ids": [
       "F01-19"
     ]
@@ -3171,7 +3063,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "agent_desktop::tests::refuses_unknown_refs_extra_flags_and_readonly_mutation",
+    "name": "agent_desktop::tests::rejects_unknown_refs_blocked_targets_extra_options_and_readonly_mutations",
     "ids": [
       "F14-01"
     ]
@@ -3179,7 +3071,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "agent_desktop::tests::text_stays_a_single_literal_argument",
+    "name": "agent_desktop::tests::batch_uses_typed_literal_fields_without_stop_on_error",
     "ids": [
       "F14-01"
     ]
@@ -3187,7 +3079,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "agent_desktop::tests::only_refs_from_snapshot_are_registered",
+    "name": "agent_desktop::tests::root_drilldown_retains_eight_generations_and_uses_the_parent_scope",
     "ids": [
       "F14-01"
     ]
@@ -3195,7 +3087,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "agent_desktop::tests::root_only_is_unknown_but_static_content_and_native_errors_are_preserved",
+    "name": "agent_desktop::tests::root_only_and_partial_observations_are_visible",
     "ids": [
       "F14-01"
     ]
@@ -3357,7 +3249,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "workspace::runner_golden_tests::each_runner_print_command_arguments_and_reply_stay_the_same",
+    "name": "workspace::runner_golden_tests::each_runner_print_command_arguments_and_reply_stay_the_same_and_api_keys_never_reach_the_cli",
     "ids": [
       "F01-02",
       "F01-03"
@@ -3390,7 +3282,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "workspace::runner_golden_tests::tier_defaults_per_runner_stay_the_same",
+    "name": "workspace::tiers::tests::a_family_resolves_to_its_newest_model_and_a_missing_one_falls_back_then_to_the_runner_default",
     "ids": [
       "F03-10"
     ]
@@ -3562,7 +3454,7 @@
   {
     "suite": "node",
     "file": "tests/performance/event-subscriptions.test.mjs",
-    "name": "the pet window re-reads exactly once per pet update and stops its two-second poll once events flow",
+    "name": "the pet window re-reads exactly once per change event and stops its two-second poll once events flow",
     "ids": [
       "performance-contracts"
     ]
@@ -3694,20 +3586,18 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "artifacts::store::adapters_tests::text_and_generation_adapters_send_and_parse_exactly_the_recorded_bytes",
+    "name": "artifacts::store::adapters_tests::generation_adapters_send_and_parse_exactly_the_recorded_bytes",
     "ids": [
       "F08-15",
-      "F09-01",
-      "F09-07"
+      "F09-01"
     ]
   },
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "artifacts::store::credentials_tests::gemini_text_and_figma_send_the_header_their_manifest_declares_and_undeclared_ones_use_bearer",
+    "name": "artifacts::store::credentials_tests::figma_sends_the_header_its_manifest_declares_and_undeclared_ones_use_bearer",
     "ids": [
-      "F05-04",
-      "F09-07"
+      "F05-04"
     ]
   },
   {
@@ -3730,10 +3620,9 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "artifacts::store::credentials_tests::installed_figma_and_gemini_text_connectors_gain_their_credential_header_exactly_once",
+    "name": "artifacts::store::credentials_tests::declared_connectors_load_without_migrating_legacy_files",
     "ids": [
-      "F05-04",
-      "F09-07"
+      "F05-04"
     ]
   },
   {
@@ -3781,7 +3670,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "workspace::model::tests::fallback_strategy_skips_unready_runners_and_respects_disabled_strategy",
+    "name": "workspace::model::tests::recovery_tests::fallback_requires_installation_and_login_and_never_rotates_profiles",
     "ids": [
       "F01-18"
     ]
@@ -3832,16 +3721,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/bridge/runner-profiles.test.mjs",
-    "name": "externalSessions does not let isolated runnerProfileDir override personal external Codex lookup",
-    "ids": [
-      "F01-11"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/desktop/runner-profiles.test.mjs",
-    "name": "input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens AI · 프로필 settings",
+    "name": "input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens the AI · Profiles settings",
     "ids": [
       "F15-03",
       "F10-02"
@@ -3850,7 +3731,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/runner-profiles.test.mjs",
-    "name": "Settings AI · 프로필 tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection",
+    "name": "the AI · Profiles settings tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection",
     "ids": [
       "F15-03"
     ]
@@ -3879,14 +3760,6 @@
     "name": "cloned development SQLite strips runner_profiles.account_hint without changing source",
     "ids": [
       "F17-03"
-    ]
-  },
-  {
-    "suite": "rust",
-    "file": "src-tauri/src/lib.rs",
-    "name": "changes::tests::ready_constant_and_active_flag_default_false_in_isolated_tests",
-    "ids": [
-      "performance-contracts"
     ]
   },
   {
@@ -3951,7 +3824,7 @@
   {
     "suite": "node",
     "file": "tests/factory/spec-gate.test.mjs",
-    "name": "inspectCommitGovernance enforces Spec-Ref, SPEC.md, or tests while supporting open-source mode",
+    "name": "a feature names its spec by SPEC.md, a spec shard or a Spec-Ref, and an unknown spec ID is refused",
     "ids": [
       "static-checks"
     ]
@@ -4173,7 +4046,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/browser-navigation-approvals.test.mjs",
-    "name": "F01-05 http(s) link open and browser navigation skip ask approval without disabling readOnly",
+    "name": "F01-05 http(s) link open and browser navigation skip ask approval without disabling readOnly, reading a page needs none and outward steps always ask",
     "ids": [
       "F01-05",
       "F01-22"
@@ -4183,15 +4056,6 @@
     "suite": "node",
     "file": "desktop-ui/tests/use-bot-mentions.test.ts",
     "name": "matchMentionBots filters by active status, org, project scope, prefix, and disabled",
-    "ids": [
-      "F02-02",
-      "F03-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "desktop-ui/tests/use-bot-mentions.test.ts",
-    "name": "applyMention replaces trailing mention token with formatted handle",
     "ids": [
       "F02-02",
       "F03-04"
@@ -4282,7 +4146,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "workspace::tools::workflows::tests::f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board",
+    "name": "workspace::tools::workflows::host::tests::f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board",
     "ids": [
       "F04-08"
     ]
@@ -4325,6 +4189,170 @@
     "name": "jobs::tests::f03_03_wire_packet_forwards_structured_lead_items_and_plan",
     "ids": [
       "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/remote-multi-org.test.ts",
+    "name": "words dictated in one phone conversation never land in the next one",
+    "ids": [
+      "F12-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/remote-multi-org.test.ts",
+    "name": "a read-only phone offers no dictation into its composer",
+    "ids": [
+      "F12-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/remote-multi-org.test.ts",
+    "name": "leaving the phone screen while dictating stops the mic and keeps the words in the composer",
+    "ids": [
+      "F12-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/remote-multi-org.test.ts",
+    "name": "the phone offers Add to Home Screen only after the browser allows it, opens the prompt on a tap, and keeps the chosen theme",
+    "ids": [
+      "F11-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/remote-multi-org.test.ts",
+    "name": "Today on a phone uses both drawers and respects read-only devices",
+    "ids": [
+      "F11-03",
+      "AC-24",
+      "N-14"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/remote-multi-org.test.ts",
+    "name": "read-only phone shows the warning badge, progress and full panel without actions",
+    "ids": [
+      "F11-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "remote::rpc_tests::home_screen_files_come_from_the_bundle_brand_and_the_service_worker",
+    "ids": [
+      "F11-06"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::polishing_runs_once_with_the_ai_and_model_of_the_polish_row",
+    "ids": [
+      "F03-10",
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::the_humanizer_adds_its_rules_and_an_unreported_model_falls_back_to_the_chosen_one",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::only_the_default_preset_decides_polishing_even_for_a_bot_preset",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::an_empty_profile_uses_the_polish_defaults_which_match_the_light_row",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::text_outside_one_to_five_thousand_characters_never_reaches_the_ai",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::an_empty_or_failed_reply_is_an_error_and_not_a_result",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::tests::startup_removes_installed_copies_of_the_shipped_text_editor_and_leaves_changed_or_authored_ones",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::polish::tests::read_only_empty_and_oversized_text_never_reach_the_ai",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::polish::tests::chat_polishes_through_the_polish_row_and_names_the_model_used",
+    "ids": [
+      "F03-10",
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::polish::tests::redacts_secrets_from_the_text_sent_the_reply_and_errors",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::chat_changes_the_polish_row_of_the_default_table_but_not_of_a_bot_preset",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::runner_tests::a_one_shot_reply_names_the_model_the_runner_reported_or_nothing_when_it_did_not",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::tests::an_installed_gemini_text_editing_connector_from_before_the_upgrade_is_removed_and_the_library_loads",
+    "ids": [
+      "F09-07"
     ]
   }
 ]

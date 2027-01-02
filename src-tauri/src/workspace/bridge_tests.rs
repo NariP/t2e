@@ -34,8 +34,20 @@ fn fixture() -> Fixture {
             .unwrap(),
     }
 }
+fn pending_card(db: &Connection, thread: &str) -> Value {
+    crate::test_support::until("a card to answer", || {
+        let pending = model::query(
+            db,
+            serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+        )
+        .unwrap();
+        pending.as_array().and_then(|rows| rows.first()).cloned()
+    })
+}
 fn agent(permission: &str) -> Agent {
     Agent {
+        overlay: false,
+        all_organizations: false,
         message: "Fix the failing check".into(),
         preface: "Follow the workspace rules.".into(),
         memory: vec![
@@ -329,11 +341,11 @@ printf '%s\n' '{"type":"message","id":"a","text":"ok"}' '{"type":"done","status"
     let db = database(fixture.profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','personal');
-        INSERT INTO threads(id,space,title) VALUES('bot-chat','bot','Chat');",
+        INSERT INTO threads(id,space_id,title) VALUES('bot-chat','bot','Chat');",
     )
     .unwrap();
     db.execute(
-        "INSERT INTO tasks(request,parent,child,prompt,state) VALUES('task-1','bot-chat',?,'Fix it','ready')",
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('task-1','bot-chat',?,'Fix it','ready')",
         [&fixture.thread],
     )
     .unwrap();
@@ -361,24 +373,14 @@ printf '%s\n' '{"type":"resolved","id":"22222222-2222-4222-8222-222222222222"}' 
     let thread = fixture.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
-            let pending = model::query(
-                &db,
-                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
-            )
-            .unwrap();
-            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
-                assert_eq!(card["choices"], json!(["approve", "approve_run", "deny"]));
-                return model::mutate(
-                    &mut db,
-                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve_run"}))
-                        .unwrap(),
-                )
-                .unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("The approval card did not appear");
+        let card = &pending_card(&db, &thread);
+        assert_eq!(card["choices"], json!(["approve", "approve_run", "deny"]));
+        model::mutate(
+            &mut db,
+            serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve_run"}))
+                .unwrap(),
+        )
+        .unwrap()
     });
     let agent = agent("ask");
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -406,27 +408,19 @@ printf '%s\n' '{"type":"resolved","id":"11111111-1111-4111-8111-111111111111"}' 
     let thread = fixture.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
-            let pending = model::query(
-                &db,
-                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+        let card = &pending_card(&db, &thread);
+        assert_eq!(card["kind"], "approval");
+        assert_eq!(card["prompt"], "Bash\nrm -rf build");
+        assert_eq!(card["choices"], json!(["approve", "deny"]));
+        assert_eq!(card["options"]["operation"], "delete");
+        model::mutate(
+            &mut db,
+            serde_json::from_value(
+                json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve"}),
             )
-            .unwrap();
-            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
-                assert_eq!(card["kind"], "approval");
-                assert_eq!(card["prompt"], "Bash\nrm -rf build");
-                assert_eq!(card["choices"], json!(["approve", "deny"]));
-                assert_eq!(card["options"]["operation"], "delete");
-                return model::mutate(
-                    &mut db,
-                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve"}))
-                        .unwrap(),
-                )
-                .unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("The approval card did not appear");
+            .unwrap(),
+        )
+        .unwrap()
     });
     let agent = agent("ask");
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -477,29 +471,20 @@ printf '%s\n' '{"type":"done","status":"failed","error":"The runner stopped earl
     let thread = fixture.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
-            let pending = model::query(
-                &db,
-                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+        let card = &pending_card(&db, &thread);
+        assert_eq!(card["prompt"], "Which branch?");
+        assert_eq!(card["choices"], json!(["main", "dev"]));
+        let reply = |db: &mut Connection, text: &str| {
+            model::mutate(
+                db,
+                serde_json::from_value(
+                    json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":text}),
+                )
+                .unwrap(),
             )
-            .unwrap();
-            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
-                assert_eq!(card["prompt"], "Which branch?");
-                assert_eq!(card["choices"], json!(["main", "dev"]));
-                let reply = |db: &mut Connection, text: &str| {
-                    model::mutate(
-                        db,
-                        serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":text}))
-                            .unwrap(),
-                    )
-                };
-                assert!(reply(&mut db, "other").is_err());
-                reply(&mut db, "dev").unwrap();
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("The question card did not appear");
+        };
+        assert!(reply(&mut db, "other").is_err());
+        reply(&mut db, "dev").unwrap();
     });
     let agent = agent("risky");
     let error = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {})
@@ -533,13 +518,13 @@ fn expired_live_decision_is_cleared_from_pending_when_answered_after_run_ends() 
     let mut db = database(fixture.profile.path()).unwrap();
     let id = "44444444-4444-4444-8444-444444444444";
     db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Run build\ncargo build','[\"approve\",\"deny\"]','{\"operation\":\"create\"}')",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Run build\ncargo build','[\"approve\",\"deny\"]','{\"operation\":\"create\"}')",
         rusqlite::params![id, fixture.thread, format!("live:{id}"), id],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,'[]')",
-        rusqlite::params![id, fixture.thread],
+        "INSERT INTO live_decisions(decision_id,questions) VALUES(?,'[]')",
+        [id],
     )
     .unwrap();
     let err = model::mutate(
@@ -567,7 +552,7 @@ fn expired_live_decision_is_cleared_from_pending_when_answered_after_run_ends() 
     assert_eq!(row, ("denied".into(), "expired".into()));
     let live_count: i64 = db
         .query_row(
-            "SELECT count(*) FROM live_decisions WHERE decision=?",
+            "SELECT count(*) FROM live_decisions WHERE decision_id=?",
             [id],
             |r| r.get(0),
         )
@@ -592,33 +577,24 @@ printf '%s\n' '{"type":"resolved","id":"55555555-5555-4555-8555-555555555555"}' 
     let thread = fixture.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
-            let pending = model::query(
-                &db,
-                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+        let card = &pending_card(&db, &thread);
+        let questions = card["questions"].as_array().unwrap();
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0]["question"], "Target env?");
+        assert_eq!(questions[0]["options"][0]["label"], "staging");
+        assert_eq!(questions[0]["options"][0]["description"], "Pre-prod");
+        assert_eq!(questions[1]["question"], "Run migrations?");
+        assert_eq!(questions[1]["options"][0]["label"], "yes");
+        assert_eq!(questions[1]["options"][1]["label"], "no");
+        let answer = json!({"Target env?": "staging", "Run migrations?": "yes"}).to_string();
+        model::mutate(
+            &mut db,
+            serde_json::from_value(
+                json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":answer}),
             )
-            .unwrap();
-            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
-                let questions = card["questions"].as_array().unwrap();
-                assert_eq!(questions.len(), 2);
-                assert_eq!(questions[0]["question"], "Target env?");
-                assert_eq!(questions[0]["options"][0]["label"], "staging");
-                assert_eq!(questions[0]["options"][0]["description"], "Pre-prod");
-                assert_eq!(questions[1]["question"], "Run migrations?");
-                assert_eq!(questions[1]["options"][0]["label"], "yes");
-                assert_eq!(questions[1]["options"][1]["label"], "no");
-                let answer =
-                    json!({"Target env?": "staging", "Run migrations?": "yes"}).to_string();
-                return model::mutate(
-                    &mut db,
-                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":answer}))
-                        .unwrap(),
-                )
-                .unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("The multi-question card did not appear");
+            .unwrap(),
+        )
+        .unwrap()
     });
     let agent = agent("risky");
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -651,7 +627,14 @@ printf '%s\n' '{"type":"done","status":"failed","error":"limit","code":"usage_li
         &request(&fixture, &agent, RunnerId::Claude),
         |_, _| {},
     );
-    assert_eq!(silent.err().unwrap(), crate::jobs::interruption::REASON);
+    assert_eq!(
+        silent.err().unwrap(),
+        crate::jobs::interruption::reason(crate::language::Language::English)
+    );
+    assert_eq!(
+        crate::workspace::cancel::take_end(),
+        Some(crate::workspace::cancel::RunEnd::Interrupted)
+    );
 }
 #[test]
 fn a_tool_result_that_opens_a_panel_is_recorded_for_the_screen() {
@@ -671,7 +654,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
     let db = database(fixture.profile.path()).unwrap();
     let details: Vec<String> = db
-        .prepare("SELECT detail FROM run_activities WHERE thread=? ORDER BY id")
+        .prepare("SELECT detail FROM run_activities WHERE thread_id=? ORDER BY id")
         .unwrap()
         .query_map([&fixture.thread], |r| r.get(0))
         .unwrap()
@@ -778,7 +761,7 @@ printf '%s\n' '{"type":"done","status":"failed","error":"The runner crashed"}'
     let db = database(fixture.profile.path()).unwrap();
     let kept: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='assistant'",
+            "SELECT body FROM messages WHERE thread_id=? AND role='assistant'",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -823,7 +806,7 @@ fn a_compaction_clears_the_meter_and_makes_the_next_turn_resend_memory() {
     let out = tempdir().unwrap();
     let db = database(fixture.profile.path()).unwrap();
     db.execute(
-        "INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,'claude','bot_soul','old')",
+        "INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES(?,'claude','bot_soul','old')",
         [&fixture.thread],
     )
     .unwrap();
@@ -840,7 +823,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(finished.meter.used, None);
     let kept: i64 = db
         .query_row(
-            "SELECT count(*) FROM thread_context_sections WHERE thread=?",
+            "SELECT count(*) FROM thread_context_sections WHERE thread_id=?",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -878,7 +861,7 @@ fn send_first_reaches_the_running_agent_and_waits_for_its_receipt() {
         r#"IFS= read -r start
 IFS= read -r one
 printf '%s' "$one" > "$OUT/steer"
-sleep 0.4
+IFS= read -r seen_in_flight < "$OUT/gate"
 id=$(printf '%s' "$one" | sed 's/.*"id":"\([^"]*\)".*/\1/')
 printf '{"type":"steer_ack","id":"%s","status":"received"}\n' "$id"
 IFS= read -r two
@@ -889,17 +872,17 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
     );
     let root = fixture.profile.path().to_path_buf();
     let thread = fixture.thread.clone();
+    let gate = out.path().join("gate");
+    assert!(Command::new("/usr/bin/mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap()
+        .success());
     let steering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        let mut sent = false;
-        for _ in 0..200 {
-            if steer(&root, &db, &thread, first).unwrap() {
-                sent = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(sent, "the running agent never became reachable");
+        crate::test_support::until_true("the running agent to become reachable", || {
+            steer(&root, &db, &thread, first).unwrap()
+        });
         let during = db
             .query_row("SELECT state FROM followups WHERE id=?", [first], |r| {
                 r.get::<_, String>(0)
@@ -907,13 +890,16 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
             .unwrap();
         let blocked = !steer(&root, &db, &thread, second).unwrap()
             && model::followups::claim(&mut db, &thread).unwrap().is_none();
-        for _ in 0..200 {
-            if steer(&root, &db, &thread, second).unwrap() {
-                return (during, blocked);
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("the second message was never sent");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&gate)
+            .unwrap()
+            .write_all(b"seen\n")
+            .unwrap();
+        crate::test_support::until_true("the second message to be sent", || {
+            steer(&root, &db, &thread, second).unwrap()
+        });
+        (during, blocked)
     });
     let agent = agent("ask");
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -929,7 +915,7 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
     assert_eq!(state(&fixture, second).unwrap().0, "ready");
     let said: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='user' ORDER BY id DESC LIMIT 1",
+            "SELECT body FROM messages WHERE thread_id=? AND role='user' ORDER BY id DESC LIMIT 1",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -938,8 +924,17 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
 }
 
 #[test]
-fn a_send_first_message_without_a_receipt_is_marked_uncertain_when_the_run_ends() {
+fn a_send_first_message_without_a_receipt_is_marked_uncertain_in_the_display_language_when_the_run_ends(
+) {
+    unconfirmed_when_the_run_ends("ko", "실행기의 수신 확인을 받지 못했어요.");
+    unconfirmed_when_the_run_ends("en", "The runner didn't confirm it received the message.");
+}
+
+fn unconfirmed_when_the_run_ends(language: &str, expected: &str) {
     let fixture = fixture();
+    crate::profile::ProfileRoot(fixture.profile.path().to_path_buf())
+        .write("onboarding", &json!({ "language": language }))
+        .unwrap();
     let out = tempdir().unwrap();
     let item = queued(&fixture, "Stop after the build");
     let cmd = fake(
@@ -953,23 +948,16 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     let thread = fixture.thread.clone();
     let steering = std::thread::spawn(move || {
         let db = database(&root).unwrap();
-        for _ in 0..200 {
-            if steer(&root, &db, &thread, item).unwrap() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("the running agent never became reachable");
+        crate::test_support::until_true("the running agent to become reachable", || {
+            steer(&root, &db, &thread, item).unwrap()
+        });
     });
     let agent = agent("ask");
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
     steering.join().unwrap();
     assert_eq!(
         state(&fixture, item),
-        Some((
-            "failed".into(),
-            "실행기의 수신 확인을 받지 못했어요.".into()
-        ))
+        Some(("failed".into(), expected.into()))
     );
 }
 
@@ -979,7 +967,7 @@ fn a_sent_first_message_keeps_the_screen_request_and_its_attachments() {
     let out = tempdir().unwrap();
     let mut db = database(fixture.profile.path()).unwrap();
     db.execute(
-        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,'earlier','{\"runner\":\"claude\",\"model\":\"\",\"effort\":null}')",
+        "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?,'earlier','{\"runner\":\"claude\",\"model\":\"\",\"effort\":null}')",
         [&fixture.thread],
     )
     .unwrap();
@@ -991,7 +979,7 @@ fn a_sent_first_message_keeps_the_screen_request_and_its_attachments() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO media_drafts(thread,digest,name) VALUES(?,?,'notes.txt')",
+        "INSERT INTO media_drafts(thread_id,digest,name) VALUES(?,?,'notes.txt')",
         params![fixture.thread, stored.digest],
     )
     .unwrap();
@@ -1020,13 +1008,9 @@ printf '%s\n' '{"type":"message","id":"a","text":"Read"}' '{"type":"done","statu
     let thread = fixture.thread.clone();
     let steering = std::thread::spawn(move || {
         let db = database(&root).unwrap();
-        for _ in 0..200 {
-            if steer(&root, &db, &thread, item).unwrap() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("the running agent never became reachable");
+        crate::test_support::until_true("the running agent to become reachable", || {
+            steer(&root, &db, &thread, item).unwrap()
+        });
     });
     let agent = agent("ask");
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -1051,7 +1035,7 @@ printf '%s\n' '{"type":"message","id":"a","text":"Read"}' '{"type":"done","statu
     );
     let drafts: i64 = db
         .query_row(
-            "SELECT count(*) FROM media_drafts WHERE thread=?",
+            "SELECT count(*) FROM media_drafts WHERE thread_id=?",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -1079,7 +1063,9 @@ while IFS= read -r line; do
 done
 "#,
     );
-    let _run = crate::workspace::cancel::Run::begin(&fixture.thread).unwrap();
+    let _run =
+        crate::workspace::cancel::Run::begin(&fixture.thread, crate::language::Language::English)
+            .unwrap();
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let release_rx = Arc::new(Mutex::new(release_rx));
@@ -1087,30 +1073,21 @@ done
     let emitted_watch = Arc::clone(&emitted);
     let thread_id = fixture.thread.clone();
     let stopper = std::thread::spawn(move || {
-        started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        let mut saw_message = false;
-        for _ in 0..100 {
-            if emitted_watch
+        crate::test_support::until("the slow tool to start", || started_rx.try_recv().ok());
+        crate::test_support::until_true("a message while the tool is blocked", || {
+            emitted_watch
                 .lock()
                 .unwrap()
                 .iter()
                 .any(|t| t == "Still responsive")
-            {
-                saw_message = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(
-            saw_message,
-            "message event did not arrive while tool blocked"
-        );
+        });
         crate::workspace::cancel::stop_work(thread_id).unwrap();
     });
 
-    let start_at = Instant::now();
     let agent = agent("risky");
     let emitted_cb = Arc::clone(&emitted);
+    let tool_returned = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tool_returned_cb = Arc::clone(&tool_returned);
     let outcome = run_with_tool(
         cmd,
         &request(&fixture, &agent, RunnerId::Claude),
@@ -1122,18 +1099,21 @@ done
             let _ = release_rx
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(5));
+                .recv_timeout(Duration::from_secs(120));
+            tool_returned_cb.store(true, std::sync::atomic::Ordering::SeqCst);
             json!({"ok": true})
         }),
     );
-    let elapsed = start_at.elapsed();
+    let stopped_while_the_tool_was_still_blocked =
+        !tool_returned.load(std::sync::atomic::Ordering::SeqCst);
     let _ = release_tx.send(());
     stopper.join().unwrap();
+    assert_eq!(outcome.err().as_deref(), Some("The user stopped the task."));
     assert_eq!(
-        outcome.err().as_deref(),
-        Some("사용자가 작업을 중단했어요.")
+        crate::workspace::cancel::take_end(),
+        Some(crate::workspace::cancel::RunEnd::Stopped)
     );
-    assert!(elapsed < Duration::from_secs(2), "took {:?}", elapsed);
+    assert!(stopped_while_the_tool_was_still_blocked);
     assert!(fs::read_to_string(out.path().join("stopped"))
         .unwrap()
         .contains("stop"));
@@ -1187,7 +1167,7 @@ fn manual_profile_switch_on_same_runner_drops_remote_resume_so_history_transfers
     )
     .unwrap();
     db.execute(
-        "INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,'claude','remote-p1',?)",
+        "INSERT INTO thread_sessions(thread_id,runner,remote,profile_id) VALUES(?,'claude','remote-p1',?)",
         rusqlite::params![fixture.thread, first.id],
     )
     .unwrap();
@@ -1209,16 +1189,18 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
     f.options.custom_provider_id = Some("synthetic".into());
     let mut db = database(f.profile.path()).unwrap();
     let project: String = db
-        .query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT space_id AS space FROM threads WHERE id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
         .unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES
       ('ops','project','Ops','acme-ops'),('beta','project','Beta','beta'),('gamma','project','Gamma','gamma'),('masked','bot','Hidden','personal');
-      INSERT INTO threads(id,space,title) VALUES ('masked','masked','Hidden');
-      INSERT INTO messages(id,thread,role,body) VALUES(17,'masked','user','hidden source');").unwrap();
+      INSERT INTO threads(id,space_id,title) VALUES ('masked','masked','Hidden');
+      INSERT INTO messages(id,thread_id,role,body) VALUES(17,'masked','user','hidden source');").unwrap();
     db.execute("WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<6000)
-      INSERT INTO memories(space,org,category,namespace,archived,body)
+      INSERT INTO memories(space_id,org,category,namespace,archived,body)
       SELECT s.id,s.org,CASE i%3 WHEN 0 THEN 'decision' WHEN 1 THEN 'run' ELSE 'note' END,
       CASE i%5 WHEN 0 THEN 'do_not' WHEN 1 THEN 'preference' ELSE 'fact' END, i%7=0,
       s.org||' 자료 '||printf('%0250d',i) FROM seq JOIN spaces s ON s.id=CASE i%4 WHEN 0 THEN ?1 WHEN 1 THEN 'ops' WHEN 2 THEN 'beta' ELSE 'gamma' END",[&project]).unwrap();
@@ -1267,7 +1249,7 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
         ("ops", "acme-ops", "검토-alpha:결과 private", "", "fact", 0),
         ("gamma", "gamma", "검토-alpha:결과 foreign", "", "fact", 0),
     ] {
-        db.execute("INSERT INTO memories(space,org,category,body,source_ref,namespace,archived) VALUES(?,?,'decision',?,?,?,?)",params![space,org,body,source,namespace,archived]).unwrap();
+        db.execute("INSERT INTO memories(space_id,org,category,body,source_ref,namespace,archived) VALUES(?,?,'decision',?,?,?,?)",params![space,org,body,source,namespace,archived]).unwrap();
     }
     crate::profile::ProfileRoot(f.profile.path().into())
         .write(
@@ -1322,7 +1304,7 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
     let mut prefix = None;
     for i in 0..3 {
         if i == 2 {
-            db.execute("INSERT INTO memories(space,org,category,body) VALUES(?,'personal','decision','newly pinned')",[&project]).unwrap();
+            db.execute("INSERT INTO memories(space_id,org,category,body) VALUES(?,'personal','decision','newly pinned')",[&project]).unwrap();
         }
         let mut captured = None;
         model::turn(
@@ -1364,7 +1346,7 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
         assert!(!payload["tools"].as_array().unwrap().is_empty());
         let bytes = serde_json::to_vec(&(&payload["context"], &payload["tools"])).unwrap();
         assert_eq!(prefix.get_or_insert_with(|| bytes.clone()), &bytes);
-        let digest:String=db.query_row("SELECT digest FROM thread_context_sections WHERE thread=? AND section='pinned_notes'",[&f.thread],|r|r.get(0)).unwrap();
+        let digest:String=db.query_row("SELECT digest FROM thread_context_sections WHERE thread_id=? AND section='pinned_notes'",[&f.thread],|r|r.get(0)).unwrap();
         use sha2::{Digest, Sha256};
         assert_eq!(digest, format!("{:x}", Sha256::digest(notes.as_bytes())));
         match i {
@@ -1384,41 +1366,73 @@ include!("context_tests.rs");
 
 #[test]
 fn two_requests_show_only_current_activities_pairing_by_command_identity() {
-    let f = fixture();
-    let first = r#"{"type":"activity","text":"old","detail":"old output"}"#;
-    let second = r#"{"type":"activity","text":"check","detail":"실행 중","commandId":"a"}
-{"type":"activity","text":"check","detail":"실행 중","commandId":"b"}
-{"type":"activity","text":"check","detail":"second","commandId":"b"}
-{"type":"activity","text":"check","detail":"first","commandId":"a"}"#;
-    for (key, events) in [("first", first), ("second", second)] {
+    for running in [model::COMMAND_START, model::LEGACY_COMMAND_START] {
+        let f = fixture();
+        let first = r#"{"type":"activity","text":"old","detail":"old output"}"#;
+        let second = [
+            json!({"type":"activity","text":"check","detail":running,"commandId":"a"}),
+            json!({"type":"activity","text":"check","detail":running,"commandId":"b"}),
+            json!({"type":"activity","text":"check","detail":"second","commandId":"b"}),
+            json!({"type":"activity","text":"check","detail":"first","commandId":"a"}),
+        ]
+        .map(|event| event.to_string())
+        .join("\n");
+        for (key, events) in [("first", first.to_owned()), ("second", second)] {
+            capture(
+                &f,
+                RunnerId::Codex,
+                key,
+                key,
+                &format!("{events}\n{RECEIVED}"),
+            );
+        }
+        let db = database(f.profile.path()).unwrap();
+        let rows = model::query(
+            &db,
+            model::Query::Activities {
+                id: f.thread.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 2, "{running}: {rows}");
+        assert_eq!(rows[0]["detail"], "first");
+        assert_eq!(rows[1]["detail"], "second");
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM run_activities WHERE request='first'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
+}
+
+#[test]
+fn a_command_still_running_reads_as_the_running_code_even_when_an_earlier_version_stored_it() {
+    for running in [model::COMMAND_START, model::LEGACY_COMMAND_START] {
+        let f = fixture();
+        let events = json!({"type":"activity","text":"pnpm test","detail":running,"commandId":"a"});
         capture(
             &f,
             RunnerId::Codex,
-            key,
-            key,
+            "run",
+            "run",
             &format!("{events}\n{RECEIVED}"),
         );
-    }
-    let db = database(f.profile.path()).unwrap();
-    let rows = model::query(
-        &db,
-        model::Query::Activities {
-            id: f.thread.clone(),
-        },
-    )
-    .unwrap();
-    assert_eq!(rows.as_array().unwrap().len(), 2, "{rows}");
-    assert_eq!(rows[0]["detail"], "first");
-    assert_eq!(rows[1]["detail"], "second");
-    assert_eq!(
-        db.query_row(
-            "SELECT count(*) FROM run_activities WHERE request='first'",
-            [],
-            |r| r.get::<_, i64>(0)
+        let db = database(f.profile.path()).unwrap();
+        let rows = model::query(
+            &db,
+            model::Query::Activities {
+                id: f.thread.clone(),
+            },
         )
-        .unwrap(),
-        1
-    );
+        .unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{running}: {rows}");
+        assert_eq!(rows[0]["text"], "pnpm test");
+        assert_eq!(rows[0]["detail"], model::COMMAND_START);
+    }
 }
 
 #[test]
@@ -1455,7 +1469,7 @@ fn an_image_the_runner_made_opens_from_the_reply_after_the_profile_is_gone() {
     let space: String = database(root)
         .unwrap()
         .query_row(
-            "SELECT space FROM threads WHERE id=?",
+            "SELECT space_id AS space FROM threads WHERE id=?",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -1472,9 +1486,13 @@ fn an_image_the_runner_made_opens_from_the_reply_after_the_profile_is_gone() {
 #[test]
 fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records() {
     let runner_exit = r#"sh -c 'exit 7' || printf '%s\n' '{"type":"done","status":"failed","code":"execution_interrupted"}'"#;
-    for script in ["sleep 20 & exit 1", runner_exit] {
+    let orphan_holding_the_output = r#"(i=0; while [ ! -e "$OUT/release" ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done; touch "$OUT/orphan-ended") & exit 1"#;
+    for script in [orphan_holding_the_output, runner_exit] {
         let f = fixture();
         let root = f.profile.path();
+        crate::profile::ProfileRoot(root.to_path_buf())
+            .write("onboarding", &json!({"language": "ko"}))
+            .unwrap();
         let agent = agent("allow");
         let mut req = request(&f, &agent, RunnerId::Claude);
         req.request = "bridge-interrupted";
@@ -1485,15 +1503,17 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
         };
         let cmd=fake(root,&format!("IFS= read -r start\nprintf '%s\\n' '{{\"type\":\"message\",\"text\":\"partial\"}}'\n{script}"));
         let mut db = database(root).unwrap();
-        let start = Instant::now();
+        let partial_arrived = std::rc::Rc::new(std::cell::Cell::new(false));
+        let over = partial_arrived.clone();
+        LAST_EVENTS_ARE_OVER_IN_THIS_TEST.set(Some(Box::new(move || over.get())));
         let result = crate::jobs::with_options(root, &turn, &f.options, false, || {
             model::turn_with_options(&mut db, &turn, &f.options, |_| {
                 model::followups::add(&database(root)?, &turn.id, "queued", f.options.clone())?;
-                run(cmd, &req, |_, _| {}).map(|v| v.reply)
+                run(cmd, &req, |_, _| partial_arrived.set(true)).map(|v| v.reply)
             })
         });
         assert!(result.is_err());
-        let state:(String,String,String)=db.query_row("SELECT d.state,json_extract(j.record,'$.state'),json_extract(j.record,'$.result.reason') FROM deliveries d JOIN run_jobs j ON j.id=d.request WHERE j.id=?",[req.request],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?.unwrap_or_default()))).unwrap();
+        let state:(String,String,String)=db.query_row("SELECT d.state,j.state,json_extract(j.record,'$.result.reason') FROM deliveries d JOIN run_jobs j ON j.id=d.request WHERE j.id=?",[req.request],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?.unwrap_or_default()))).unwrap();
         assert_eq!(
             state,
             (
@@ -1502,10 +1522,11 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
                 "execution_interrupted".into()
             )
         );
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(!root.join("orphan-ended").exists());
+        fs::write(root.join("release"), "").unwrap();
         let text: String = db
             .query_row(
-                "SELECT group_concat(body) FROM messages WHERE thread=?",
+                "SELECT group_concat(body) FROM messages WHERE thread_id=?",
                 [&f.thread],
                 |r| r.get(0),
             )
@@ -1535,10 +1556,17 @@ fn a_result_that_arrives_just_after_the_bridge_exits_is_kept() {
     let agent = agent("allow");
     let cmd = fake(
         f.profile.path(),
-        "IFS= read -r start\n(sleep 1; printf '%s\\n' '{\"type\":\"message\",\"id\":\"a\",\"text\":\"ready\"}' '{\"type\":\"done\",\"status\":\"completed\"}') &\nexit 0",
+        "IFS= read -r start\n(while [ ! -e \"$OUT/exited\" ]; do sleep 0.05; done; printf '%s\\n' '{\"type\":\"message\",\"id\":\"a\",\"text\":\"ready\"}' '{\"type\":\"done\",\"status\":\"completed\"}') &\nexit 0",
     );
+    let exited = f.profile.path().join("exited");
+    LAST_EVENTS_ARE_OVER_IN_THIS_TEST.set(Some(Box::new(move || {
+        fs::write(&exited, "").unwrap();
+        false
+    })));
     let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});
+    assert!(f.profile.path().join("exited").exists());
     assert_eq!(finished.map(|done| done.reply).as_deref(), Ok("ready"));
+    assert_eq!(LAST_EVENTS, Duration::from_secs(5));
 }
 
 #[test]
@@ -1549,9 +1577,11 @@ fn login_code_fake_runner_receives_only_status_and_no_record_contains_the_value(
     let out = tempdir().unwrap();
     let db = database(f.profile.path()).unwrap();
     let project: String = db
-        .query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT space_id AS space FROM threads WHERE id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
         .unwrap();
     let terminals = Terminals::shared();
     let id = terminals
@@ -1564,13 +1594,10 @@ fn login_code_fake_runner_receives_only_status_and_no_record_contains_the_value(
             "stty -echo; printf 'Login code: '; read -r reply; exit\n",
         )
         .unwrap();
-    for _ in 0..150 {
-        if terminals.code_target(&id, &project, &f.thread).is_ok() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let tool = json!({"type":"app_tool","id":"challenge","action":"ask_secret","args":{"service":"Example","kind":"code","name":"문자","length":6,"ttlSeconds":6,"target":{"kind":"terminal","id":id}}});
+    crate::test_support::until_true("the terminal to ask for the code", || {
+        terminals.code_target(&id, &project, &f.thread).is_ok()
+    });
+    let tool = json!({"type":"app_tool","id":"challenge","action":"ask_secret","args":{"service":"Example","kind":"code","name":"문자","length":6,"ttlSeconds":60,"target":{"kind":"terminal","id":id}}});
     let cmd = fake(
         out.path(),
         &format!(
@@ -1587,23 +1614,20 @@ printf '%s\n' '{{"type":"message","id":"a","text":"Finished"}}' '{{"type":"done"
     let thread = f.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
+        let card = crate::test_support::until("a login card", || {
             let cards = model::decisions::pending(&db, None, Some(&thread)).unwrap();
-            if let Some(card) = cards.as_array().unwrap().first() {
-                assert_eq!(card["kind"], "loginCode");
-                return model::mutate(
-                    &mut db,
-                    model::Mutation::AnswerDecision {
-                        thread,
-                        id: card["id"].as_str().unwrap().into(),
-                        answer: "7Q4X19".into(),
-                    },
-                )
-                .unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        panic!("Missing login card");
+            cards.as_array().unwrap().first().cloned()
+        });
+        assert_eq!(card["kind"], "loginCode");
+        model::mutate(
+            &mut db,
+            model::Mutation::AnswerDecision {
+                thread,
+                id: card["id"].as_str().unwrap().into(),
+                answer: "7Q4X19".into(),
+            },
+        )
+        .unwrap()
     });
     let agent = agent("ask");
     let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});
@@ -1644,11 +1668,11 @@ fn delegated(fixture: &Fixture) -> Connection {
     let db = database(fixture.profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Inbox','personal');
-        INSERT INTO threads(id,space,title) VALUES('bot-chat','bot','Chat');",
+        INSERT INTO threads(id,space_id,title) VALUES('bot-chat','bot','Chat');",
     )
     .unwrap();
     db.execute(
-        "INSERT INTO tasks(request,parent,child,prompt,state) VALUES('task-1','bot-chat',?,'Find who made the branch','ready')",
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('task-1','bot-chat',?,'Find who made the branch','ready')",
         [&fixture.thread],
     )
     .unwrap();
@@ -1657,7 +1681,7 @@ fn delegated(fixture: &Fixture) -> Connection {
 
 fn parent_lines(db: &Connection) -> Vec<(String, String)> {
     let mut rows = db
-        .prepare("SELECT role,body FROM messages WHERE thread='bot-chat' ORDER BY id")
+        .prepare("SELECT role,body FROM messages WHERE thread_id='bot-chat' ORDER BY id")
         .unwrap();
     rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()
@@ -1674,9 +1698,7 @@ fn an_answer_reported_first_reaches_the_parent_chat_once_while_the_task_keeps_ru
     let script = format!(
         r#"IFS= read -r start
 printf '%s\n' '{answer}' '{answer}'
-sleep 0.3
 printf '%s\n' '{{"type":"message","id":"a","text":"Still checking pull requests"}}'
-sleep 0.3
 printf '%s\n' '{{"type":"done","status":"completed"}}'
 "#
     );
@@ -1698,7 +1720,7 @@ printf '%s\n' '{{"type":"done","status":"completed"}}'
     assert_eq!(before_reply[0].0, "assistant");
     let body = &before_reply[0].1;
     assert!(
-        body.starts_with("먼저 답 · Bridge\n```t2e-early-answer\n"),
+        body.starts_with("Early answer · Bridge\n```t2e-early-answer\n"),
         "{body}"
     );
     let json_text = body
@@ -1711,7 +1733,7 @@ printf '%s\n' '{{"type":"done","status":"completed"}}'
     assert_eq!(payload["lead"], "The branch was made by account-b.");
     assert_eq!(payload["items"][0]["label"], "Creator");
     assert_eq!(payload["plan"], "Check linked pull requests next.");
-    assert_eq!(payload["confidence"], "추정");
+    assert_eq!(payload["confidence"], "inferred");
     assert_eq!(
         payload["basis"],
         "author of the first commit after the base branch"
@@ -1723,6 +1745,37 @@ printf '%s\n' '{{"type":"done","status":"completed"}}'
         })
         .unwrap();
     assert_eq!(state, "ready");
+}
+
+#[test]
+fn an_early_answer_heads_with_the_display_language_and_carries_the_evidence_code() {
+    let fixture = fixture();
+    let db = delegated(&fixture);
+    let outcome = json!({"status":"partial","lead":"Lead.","items":[{"label":"Creator","detail":"account-b"}],"evidence":["record"],"evidenceKind":"direct","basis":"log","remaining":[],"source":"agent_report"});
+    model::delegation::answer(&db, &fixture.thread, &outcome).unwrap();
+    crate::profile::ProfileRoot(fixture.profile.path().to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    let korean = json!({"status":"partial","lead":"Lead two.","items":[{"label":"Creator","detail":"account-b"}],"evidence":["record"],"evidenceKind":"inferred","basis":"log","remaining":[],"source":"agent_report"});
+    model::delegation::answer(&db, &fixture.thread, &korean).unwrap();
+    let lines = parent_lines(&db);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0]
+        .1
+        .starts_with("Early answer · Bridge\n```t2e-early-answer\n"));
+    assert!(
+        lines[0].1.contains(r#""confidence":"direct""#),
+        "{}",
+        lines[0].1
+    );
+    assert!(lines[1]
+        .1
+        .starts_with("먼저 답 · Bridge\n```t2e-early-answer\n"));
+    assert!(
+        lines[1].1.contains(r#""confidence":"inferred""#),
+        "{}",
+        lines[1].1
+    );
 }
 
 #[test]
@@ -1742,7 +1795,7 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","lead":"Done.
     let db = database(fixture.profile.path()).unwrap();
     let count: i64 = db
         .query_row(
-            "SELECT count(*) FROM messages WHERE body LIKE '먼저 답%'",
+            "SELECT count(*) FROM messages WHERE body LIKE '%```t2e-early-answer%'",
             [],
             |r| r.get(0),
         )
@@ -1767,7 +1820,7 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"pro
     .unwrap();
     let count: i64 = db
         .query_row(
-            "SELECT count(*) FROM messages WHERE body LIKE '먼저 답%'",
+            "SELECT count(*) FROM messages WHERE body LIKE '%```t2e-early-answer%'",
             [],
             |r| r.get(0),
         )
@@ -1775,7 +1828,7 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"pro
     assert_eq!(count, 1);
     let body: String = db
         .query_row(
-            "SELECT body FROM messages WHERE body LIKE '먼저 답%' ORDER BY rowid DESC LIMIT 1",
+            "SELECT body FROM messages WHERE body LIKE '%```t2e-early-answer%' ORDER BY rowid DESC LIMIT 1",
             [],
             |r| r.get(0),
         )
@@ -1787,4 +1840,113 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"pro
     assert!(body.contains("log - trace"), "{body}");
     assert!(!body.contains("—"), "{body}");
     assert!(!body.contains("--"), "{body}");
+}
+
+#[test]
+fn an_approval_keeps_a_known_purpose_code_for_the_screen() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let runner = agent("ask");
+    let run = request(&f, &runner, RunnerId::Codex);
+    ask(&db,&run,&json!({"id":"project","kind":"permission","title":"Create work project · Film","details":"Path: /a","operation":"create","purpose":"createProject"})).unwrap();
+    ask(
+        &db,
+        &run,
+        &json!({"id":"other","kind":"permission","title":"Tool","purpose":"somethingElse"}),
+    )
+    .unwrap();
+    ask(&db,&run,&json!({"id":"asked","kind":"question","title":"Tool","purpose":"createProject","questions":[{"question":"Which?"}]})).unwrap();
+    let pending = model::query(
+        &db,
+        serde_json::from_value(json!({"kind":"pendingDecisions","thread":f.thread})).unwrap(),
+    )
+    .unwrap();
+    let options = |id: &str| {
+        pending
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()["options"]
+            .clone()
+    };
+    assert_eq!(
+        options("project"),
+        json!({"operation":"create","purpose":"createProject"})
+    );
+    assert_eq!(options("other"), json!({}));
+    assert_eq!(options("asked"), json!({}));
+}
+
+#[test]
+fn busy_store_skips_activity_and_records_the_next_event() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let writer = database(f.profile.path()).unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    let agent = agent("allow");
+    let req = request(&f, &agent, RunnerId::Claude);
+    let mut commands = Default::default();
+    let lock =
+        rusqlite::Transaction::new_unchecked(&writer, rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+    note(
+        &db,
+        &req,
+        &json!({"type":"activity","text":"Read"}),
+        &mut commands,
+    )
+    .unwrap();
+    lock.rollback().unwrap();
+    note(
+        &db,
+        &req,
+        &json!({"type":"activity","text":"Bash"}),
+        &mut commands,
+    )
+    .unwrap();
+    let saved: String = db
+        .query_row(
+            "SELECT group_concat(text) FROM run_activities WHERE thread_id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, "Bash");
+}
+
+#[test]
+fn busy_store_retries_configuration_after_the_writer_releases() {
+    thread_local! {
+        static WRITER: std::cell::RefCell<Option<Connection>> = const { std::cell::RefCell::new(None) };
+    }
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let writer = database(f.profile.path()).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    let agent = agent("allow");
+    let req = request(&f, &agent, RunnerId::Claude);
+    let event = json!({"type":"configuration","model":"sample"});
+    let reason = ran_with(&db, &req, &event).unwrap_err();
+    assert_eq!(reason, crate::language::Language::for_database(&db).text(
+        "Another task was saving and run progress couldn't be saved, so check the chat and task history before trying again.",
+        "다른 작업이 저장 중이라 실행 상태를 저장하지 못했으니 대화와 작업 내역을 확인한 뒤 다시 시도해 주세요.",
+    ));
+    WRITER.set(Some(writer));
+    db.busy_handler(Some(|_| {
+        WRITER.take();
+        false
+    }))
+    .unwrap();
+    ran_with(&db, &req, &event).unwrap();
+    assert!(WRITER.take().is_none());
+    let model: String = db
+        .query_row(
+            "SELECT model FROM run_models WHERE run=?",
+            [req.request],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(model, "sample");
 }

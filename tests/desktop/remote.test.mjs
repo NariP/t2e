@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
-const src = resolve("desktop-ui/src");
-const code = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const code = bundleUi(
+  `
 import {createRoot} from "react-dom/client";
 import {botAlerts} from "./lib/bots";
 window.botAlerts=botAlerts;
@@ -19,34 +13,19 @@ import {ChatGit} from "./components/chat-blocks/git";
 window.artifacts=()=>createRoot(document.getElementById("root")).render(<RemoteArtifacts projectId="p" canEdit={false}/>);
 window.git=()=>createRoot(document.getElementById("root")).render(<ChatGit card={{op:"rebase",result:"conflict",state:{branch:"b",base:"main",conflicts:["old"]}}} sessionId="s" canExecute/>);
 import {ChatSuggestion} from "./components/suggestions-panel";
+import {ChatAddonDraft} from "./components/chat-blocks/addon-draft";
+import {ChatConnectorDraft} from "./components/chat-blocks/connector-draft";
+import {notifyMacOnly} from "./components/mac-only";
+import {Toaster} from "./components/ui/toast";
+import {PanelOpener} from "./components/workbench";
+import {openPhonePanel} from "./lib/phone-panels";
+window.drafts=()=>createRoot(document.getElementById("root")).render(<PanelOpener open={(id,org)=>openPhonePanel(id,{},notifyMacOnly,org)}><ChatAddonDraft id="addon" canExecute/><ChatConnectorDraft id="connector" canExecute/><Toaster/></PanelOpener>);
 window.openCard=(canExecute)=>createRoot(document.getElementById("root")).render(<ChatSuggestion id="proposal-1" canExecute={canExecute}/>);
 `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: {
-    ".css": "empty",
-    ".md": "text",
-    ".woff2": "empty",
-    ".svg": "dataurl",
-    ".png": "dataurl",
-    ".webp": "dataurl",
-  },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.DEV": "false",
-    "import.meta.env.MODE": '"test"',
-  },
-});
+);
 for (const action of ["accept", "dismiss", "read"]) {
   test(`phone suggestion card sends registered RPC commands for ${action}`, async (t) => {
-    const view = mountDesktop(
-      (await code).outputFiles[0].text,
-      {},
-      { path: "/remote", visible: true },
-    );
+    const view = mountDesktop(await code, {}, { path: "/remote", visible: true });
     t.after(() => view.close());
     const w = view.doc.defaultView;
     const ops = [];
@@ -95,16 +74,11 @@ for (const action of ["accept", "dismiss", "read"]) {
       );
       assert.ok(ops.includes(action));
     }
-    assert.match(readFileSync("src-tauri/src/remote/rpc.rs", "utf8"), /"bot_suggestions"\s*=>/u);
   });
 }
 
 test("bot alert list matches subscription cursor, Slack reply and pause state", async (t) => {
-  const view = mountDesktop(
-    (await code).outputFiles[0].text,
-    {},
-    { path: "/remote", visible: true },
-  );
+  const view = mountDesktop(await code, {}, { path: "/remote", visible: true });
   t.after(() => view.close());
   const bot = {
     status: "active",
@@ -134,11 +108,7 @@ test("bot alert list matches subscription cursor, Slack reply and pause state", 
 });
 
 async function mountedPhone(t, reply) {
-  const view = mountDesktop(
-    (await code).outputFiles[0].text,
-    {},
-    { path: "/remote", visible: true },
-  );
+  const view = mountDesktop(await code, {}, { path: "/remote", visible: true });
   t.after(() => view.close());
   const w = view.doc.defaultView;
   w.fetch = async (_url, init) => ({
@@ -177,9 +147,32 @@ test("continuing a git conflict reports conflict without success", async (t) => 
   assert.ok(!view.doc.querySelector("output"));
   assert.match(view.doc.querySelector("[role=alert]").textContent, /conflict/u);
 });
-test("Mac-only export and account setup use a phone handoff", () => {
-  for (const block of ["addon-draft", "connector-draft"]) {
-    const card = readFileSync(`desktop-ui/src/components/chat-blocks/${block}.tsx`, "utf8");
-    assert.ok(card.includes("remoteWorkspace") && card.includes("Mac에서 열어 주세요"));
-  }
+test("export and account setup keep their buttons on the phone and say they need the Mac", async (t) => {
+  const context = { org: "personal", project: null };
+  const manifest = { name: "Sample", version: "1.0.0", panels: [], actions: [] };
+  const draft = (kind, rest) => ({
+    kind,
+    context,
+    bundle: { manifest: { ...manifest, kind }, files: {} },
+    ...rest,
+  });
+  const commands = [];
+  const { view, w } = await mountedPhone(t, ({ command }) => {
+    commands.push(command);
+    return command === "addon_draft_review"
+      ? draft("addon", { id: "addon", state: "saved", artifactId: "saved-addon" })
+      : draft("connector", { id: "connector", state: "draft", requiresAuth: true, accounts: [] });
+  });
+  w.drafts();
+  await view.click("내보내기");
+  await view.find(
+    () => view.doc.body.textContent.includes("내보내기 · Mac 전용 기능이에요"),
+    "export needs the Mac",
+  );
+  await view.click("키 등록 열기");
+  await view.find(
+    () => /키[^·]* · Mac 전용 기능이에요/u.test(view.doc.body.textContent),
+    "account setup needs the Mac",
+  );
+  assert.deepEqual(commands.sort(), ["addon_draft_review", "connector_draft_review"]);
 });

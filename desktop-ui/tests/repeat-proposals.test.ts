@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 test("Today routes daily briefing and explicit selection locally; only approval opens a populated routine", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const result = await bundleUi(`
 import {createRoot} from "react-dom/client";
 import {startConversation} from "./lib/host-chat";
 import {CHAT_CARDS as cards} from "./components/chat-blocks/cards";
@@ -18,28 +12,9 @@ window.send=prompt=>startConversation(true,{provider:"claude",org:"all",sessionI
 const card=cards.find(c=>c.language==="t2e-suggestion").read('{"id":"repeat-7"}');
 const show=messageId=>card({sessionId:"day",messageId,canExecute:true,projectId:"today"});
 window.show=()=>createRoot(document.getElementById("root")).render(<>{show("41")}{show("42")}</>);
-`,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: {
-      ".css": "empty",
-      ".md": "text",
-      ".woff2": "empty",
-      ".svg": "dataurl",
-      ".png": "dataurl",
-      ".webp": "dataurl",
-    },
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      "import.meta.env.DEV": "false",
-      "import.meta.env.MODE": '"test"',
-    },
-  });
+`);
   const calls: string[] = [];
-  const view = mountDesktop(result.outputFiles[0].text, {
+  const view = mountDesktop(result, {
     async invoke(
       command: string,
       args: {
@@ -76,19 +51,24 @@ window.show=()=>createRoot(document.getElementById("root")).render(<>{show("41")
   win.addEventListener("t2e-open-routine", (e: CustomEvent) => {
     seed = e.detail;
   });
-  await win.send("오늘 브리핑");
-  await win.send("제안 보기 #7");
-  assert.deepEqual(calls, ["briefing", "selectSuggestion"]);
+  for (const lang of ["ko", "en"]) {
+    win.document.documentElement.lang = lang;
+    for (const [briefing, choice] of [
+      ["daily briefing", "open suggestion #7"],
+      ["오늘 브리핑", "제안 보기 #7"],
+    ]) {
+      await win.send(briefing);
+      await win.send(choice);
+      assert.deepEqual(calls, ["briefing", "selectSuggestion"]);
+      calls.length = 0;
+    }
+  }
+  win.document.documentElement.lang = "ko";
   win.show();
   await view.button("루틴 작성");
   assert.equal(seed, undefined);
   assert.equal(view.doc.querySelectorAll(".suggestion-card").length, 1);
-  assert.deepEqual(calls, [
-    "briefing",
-    "selectSuggestion",
-    "selectedSuggestion",
-    "selectedSuggestion",
-  ]);
+  assert.deepEqual(calls, ["selectedSuggestion", "selectedSuggestion"]);
   await view.click("루틴 작성");
   await view.find(() => seed, "routine editor");
   await view.find(() => !view.doc.querySelector(".suggestion-card"), "approved card closes");

@@ -1,6 +1,8 @@
+import { terms } from "./recognition.ts";
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {BridgeEvent, RunConfig, TaskOutcome} from './types.ts';
+import {text as t} from './language.ts';
 
 const META_APP_TOOLS = new Set([
   'help',
@@ -17,7 +19,7 @@ const META_APP_TOOLS = new Set([
 ]);
 const VISUAL_APP_TOOLS = new Set(['browser', 'chrome_profile', 'browser_control', 'desktop']);
 const MUTATING_GIT_OPS = new Set(['push', 'commit', 'merge', 'rebase', 'tag', 'reset']);
-const WRITE_ACTIVITIES = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write_file', 'edit_file', '파일 변경']);
+const WRITE_ACTIVITIES = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write_file', 'edit_file']);
 const READ_ACTIVITIES = new Set([
   'Read',
   'Glob',
@@ -32,7 +34,7 @@ const READ_ACTIVITIES = new Set([
 const DEV_SERVER_CMD = /\b(?:vite|next\s+dev|pnpm\s+(?:run\s+)?dev|npm\s+run\s+dev|storybook\s+dev|cargo\s+tauri\s+dev|python3?\s+-m\s+http\.server)\b/iu;
 const VISUAL_CMD = /\b(?:playwright|agent-browser|screencapture)\b/iu;
 const EXTERNAL_WRITE_CMD = /\b(?:git\s+push|gh\s+(?:pr|issue|release)\s+(?:create|merge|edit|close|comment)|vercel\s+(?:deploy|--prod)|gcloud\s+\S+\s+deploy|wrangler\s+deploy|flyctl\s+deploy|npm\s+publish|cargo\s+publish)\b/iu;
-const RATE_LIMIT_TEXT = /rate.?limit|\b429\b|quota|too many requests|사용량 제한|호출 한도/iu;
+const RATE_LIMIT_TEXT = new RegExp(terms("rate_limits"), "iu");
 const TIMELINE_FILES = ['timeline.json', 'cuts.json', 'cut_timeline.json', 'project.json', 'render_plan.json', 'scenes.json'];
 const SKIP_DIRS = new Set(['node_modules', '.git', '.out', 'target']);
 
@@ -42,12 +44,19 @@ interface ScopeExclusions {
   skipAudioCutCheck: boolean;
 }
 
+const NEGATIVE_HEADINGS = new RegExp(String.raw`^#{1,3}\s+(?:${terms("negative_headings")})\b`, "iu");
+const VISUAL_EXCLUSIONS = new RegExp([terms("visual_limits"),terms("visual_requests")].join("|"), "iu");
+const VISUAL_TOPICS = new RegExp(terms("visual_topics"), "iu");
+const READBACK_LIMITS = new RegExp(terms("readback_limits"), "iu");
+const READBACK_TOPICS = new RegExp(terms("readback_topics"), "iu");
+const VISUAL_LIMITS = new RegExp(terms("visual_limits"), "iu");
+
 function doNotSectionText(raw: string): string {
   const lines = raw.split(/\r?\n/u);
   const collected: string[] = [];
   let inSection = false;
   for (const line of lines) {
-    if (/^#{1,3}\s+(?:하지\s*말\s*것|do\s+not)\b/iu.test(line.trim())) {
+    if (NEGATIVE_HEADINGS.test(line.trim())) {
       inSection = true;
       continue;
     }
@@ -61,11 +70,11 @@ function doNotSectionText(raw: string): string {
 
 function detectExclusions(text: string): ScopeExclusions {
   const doNot = doNotSectionText(text);
-  const visualDirect = /정지\s*이미지까지만|렌더\s*금지|설계\s*문서만|조회만|읽기\s*전용|do\s+not\s+render|design\s+doc\s+only|read[- ]only/iu.test(text);
-  const visualSection = /렌더|브라우저|화면|서버|render|browser|preview|server/iu.test(doNot);
-  const readbackDirect = /심사까지만|재조회\s*단계는\s*빼|재조회\s*생략|조회만|읽기\s*전용|skip\s+re-?check/iu.test(text);
-  const readbackSection = /재조회|확인\s*호출|re-?check|verify/iu.test(doNot);
-  const audioDirect = /정지\s*이미지까지만|렌더\s*금지|설계\s*문서만|조회만|읽기\s*전용/iu.test(text);
+  const visualDirect = VISUAL_EXCLUSIONS.test(text);
+  const visualSection = VISUAL_TOPICS.test(doNot);
+  const readbackDirect = READBACK_LIMITS.test(text);
+  const readbackSection = READBACK_TOPICS.test(doNot);
+  const audioDirect = VISUAL_LIMITS.test(text);
   return {
     skipVisualOrRender: visualDirect || visualSection,
     skipReadback: readbackDirect || readbackSection,
@@ -106,7 +115,9 @@ function readJsonSafe(file: string): unknown {
   }
 }
 
-function checkTimingPair(dir: string): string | null {
+type Truncation = {cut: string; allocated: string; speech: string};
+
+function checkTimingPair(dir: string): Truncation | null {
   const sentenceFile = join(dir, 'sentence_timing.json');
   if (!existsSync(sentenceFile)) return null;
   const sentenceRaw = readJsonSafe(sentenceFile);
@@ -130,14 +141,14 @@ function checkTimingPair(dir: string): string | null {
       if (speech === undefined) continue;
       const allocated = numericField(row, ['allocatedDuration', 'duration', 'durationSec', 'seconds']);
       if (allocated !== null && speech > allocated + 0.05) {
-        return `컷 ${cutKey} 할당 길이(${allocated.toFixed(2)}s)가 대사 길이(${speech.toFixed(2)}s)보다 짧아 오디오가 잘림`;
+        return {cut: cutKey, allocated: allocated.toFixed(2), speech: speech.toFixed(2)};
       }
     }
   }
   return null;
 }
 
-function findTruncatedAudioCut(cwd: string | undefined): string | null {
+function findTruncatedAudioCut(cwd: string | undefined): Truncation | null {
   if (!cwd || !existsSync(cwd)) return null;
   try {
     const rootHit = checkTimingPair(cwd);
@@ -242,11 +253,11 @@ export function createOutcomeVerifier(): OutcomeVerifier {
     }
   };
 
-  const observeActivity = (text: string, detail: string, commandId?: unknown) => {
+  const observeActivity = (text: string, detail: string, commandId?: unknown, kind?: unknown) => {
     if (RATE_LIMIT_TEXT.test(`${text} ${detail}`)) {
       rateLimited = true;
     }
-    if (WRITE_ACTIVITIES.has(text)) {
+    if (WRITE_ACTIVITIES.has(text) || kind === 'file_change') {
       fileWritten = true;
       inspectedCount += 1;
       return;
@@ -290,7 +301,7 @@ export function createOutcomeVerifier(): OutcomeVerifier {
         return;
       }
       if (event.type === 'activity') {
-        observeActivity(String(event.text ?? ''), String(event.detail ?? ''), event.commandId);
+        observeActivity(String(event.text ?? ''), String(event.detail ?? ''), event.commandId, event.kind);
         return;
       }
       if (event.type === 'diagnostic' && RATE_LIMIT_TEXT.test(String(event.text ?? ''))) {
@@ -315,7 +326,7 @@ export function createOutcomeVerifier(): OutcomeVerifier {
       let caveats = [...(outcome.caveats ?? [])];
 
       if (config?.botChat === true && outcome.status === 'completed' && outcome.evidenceKind === 'direct' && inspectedCount === 0) {
-        caveats = addCaveat(caveats, '이번 턴에 직접 조회 도구를 호출하지 않아 이전 맥락·기억 기반 추정으로 표기됨');
+        caveats = addCaveat(caveats, t('Marked as inferred from earlier context and memory because no lookup tool was called this turn.', '이번 턴에 직접 조회 도구를 호출하지 않아 이전 맥락·기억 기반 추정으로 표기됨'));
         next = {...next, evidenceKind: 'inferred', caveats};
       }
 
@@ -326,17 +337,20 @@ export function createOutcomeVerifier(): OutcomeVerifier {
       const missing: Array<{caveat: string; nudge: string}> = [];
       const truncated = fileWritten && !exclusions.skipAudioCutCheck ? findTruncatedAudioCut(config?.cwd) : null;
       if (truncated) {
-        missing.push({caveat: truncated, nudge: truncated});
+        missing.push({
+          caveat: t('Cut {cut} is {allocated}s long, shorter than its {speech}s of speech, so the audio is cut off.', '컷 {cut} 할당 길이({allocated}s)가 대사 길이({speech}s)보다 짧아 오디오가 잘림', truncated),
+          nudge: `Cut ${truncated.cut} is ${truncated.allocated}s long but its speech runs ${truncated.speech}s, so the audio is cut off.`,
+        });
       }
       if (devServerStarted && !visualInspected && !exclusions.skipVisualOrRender) {
-        missing.push({caveat: '브라우저 실화면 미검증', nudge: '개발 서버 실행 후 브라우저/스크린샷으로 실화면을 아직 확인하지 않았습니다.'});
+        missing.push({caveat: t('The live page was not checked in a browser.', '브라우저 실화면 미검증'), nudge: 'You started a dev server but have not checked the live page in a browser or a screenshot.'});
       }
       if (externalWrite && !readAfterExternalWrite && !exclusions.skipReadback) {
         if (rateLimited) {
-          caveats = addCaveat(caveats, '호출 한도로 변경 후 재조회 생략');
+          caveats = addCaveat(caveats, t('Skipped the recheck after the change because of a rate limit.', '호출 한도로 변경 후 재조회 생략'));
           next = {...next, ...(caveats.length ? {caveats} : {})};
         } else {
-          missing.push({caveat: '변경 후 상태 재조회 미확인', nudge: '외부 변경/배포 후 상태를 재조회해 확인하지 않았습니다.'});
+          missing.push({caveat: t('The state after the change was not rechecked.', '변경 후 상태 재조회 미확인'), nudge: 'You changed or deployed something outside but have not rechecked its state.'});
         }
       }
 
@@ -346,7 +360,7 @@ export function createOutcomeVerifier(): OutcomeVerifier {
 
       if (!outcome.caveats?.length && nudgeCount < 1) {
         nudgeCount += 1;
-        const promptHint = '1회 확인 후 task_result를 다시 호출하거나, 생략해야 한다면 caveats:["..."]에 한계를 적어 다시 보고하세요.';
+        const promptHint = 'Check once, then call task_result again. If you must skip the check, report again with the limit in caveats:["..."].';
         return {
           ok: false,
           code: 'verification_nudge',

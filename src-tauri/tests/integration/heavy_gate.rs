@@ -1,12 +1,14 @@
+use super::waiting::until;
 use std::{
     fs,
     io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{Duration, Instant},
 };
 use t2e::heavy_gate::{install, parse_rules, Gate, Rules};
+
+const WAITING_LINE_THE_GATE_PRINTS_FOR_THE_AI: &str = "Waiting for another heavy task to finish…";
 
 struct Lab {
     dir: tempfile::TempDir,
@@ -28,8 +30,9 @@ fn lab(slots: usize) -> Lab {
     executable(
         &real.join("cargo"),
         &format!(
-            "#!/bin/sh\nrunning='{running}'\ntouch \"$running/$$\"\nls \"$running\" | wc -l | tr -d ' ' >> '{peak}'\nprintf '%s\\n' $$ >> '{pids}'\nsleep \"${{FAKE_SLEEP:-0.4}}\"\nrm -f \"$running/$$\"\nexit \"${{FAKE_EXIT:-0}}\"\n",
+            "#!/bin/sh\nrunning='{running}'\ntouch \"$running/$$\"\nls \"$running\" | wc -l | tr -d ' ' >> '{peak}'\nprintf '%s\\n' $$ >> '{pids}'\nwhile [ -n \"$FAKE_HOLD\" ] && [ ! -e '{release}' ]; do sleep 0.05; done\nrm -f \"$running/$$\"\nexit \"${{FAKE_EXIT:-0}}\"\n",
             running = running.display(),
+            release = dir.path().join("release").display(),
             peak = dir.path().join("peak").display(),
             pids = dir.path().join("pids").display(),
         ),
@@ -88,6 +91,14 @@ impl Lab {
             .unwrap_or(0)
     }
 
+    fn waiting(&self) -> usize {
+        fs::read_dir(self.dir.path().join("slots/waiting")).map_or(0, Iterator::count)
+    }
+
+    fn release(&self) {
+        fs::write(self.dir.path().join("release"), "").unwrap();
+    }
+
     fn started(&self) -> Vec<i32> {
         fs::read_to_string(self.dir.path().join("pids"))
             .unwrap_or_default()
@@ -97,16 +108,22 @@ impl Lab {
     }
 }
 
-fn finish(child: Child, limit: Duration) -> std::process::Output {
-    let started = Instant::now();
-    let mut child = child;
-    while child.try_wait().unwrap().is_none() {
-        if started.elapsed() > limit {
+struct Running(Option<Child>);
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
             let _ = child.kill();
-            panic!("command did not finish within {limit:?}");
         }
-        std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn finish(child: Child) -> std::process::Output {
+    let mut running = Running(Some(child));
+    until("the command to finish", || {
+        let child = running.0.as_mut().unwrap();
+        child.try_wait().unwrap().is_some()
+    });
+    let child = running.0.take().unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -117,14 +134,16 @@ fn at_most_the_configured_number_of_heavy_commands_run_at_once() {
         .map(|i| {
             lab.command("cargo build")
                 .env("FAKE_EXIT", (10 + i).to_string())
+                .env("FAKE_HOLD", "1")
                 .spawn()
                 .unwrap()
         })
         .collect();
-    let outputs: Vec<_> = children
-        .into_iter()
-        .map(|c| finish(c, Duration::from_secs(30)))
-        .collect();
+    until("both slots to fill and the rest to wait", || {
+        lab.started().len() == 2 && lab.waiting() == 3
+    });
+    lab.release();
+    let outputs: Vec<_> = children.into_iter().map(finish).collect();
     for (i, out) in outputs.iter().enumerate() {
         assert_eq!(out.status.code(), Some(10 + i as i32));
     }
@@ -134,14 +153,14 @@ fn at_most_the_configured_number_of_heavy_commands_run_at_once() {
         .iter()
         .filter(|o| {
             String::from_utf8_lossy(&o.stderr)
-                .contains("다른 무거운 작업이 끝나길 기다리는 중 (2/2)")
+                .contains(&format!("{WAITING_LINE_THE_GATE_PRINTS_FOR_THE_AI} (2/2)"))
         })
         .count();
-    assert!(waited >= 1, "a waiting command says so on stderr");
+    assert_eq!(waited, 3, "a waiting command says so on stderr");
     for out in &outputs {
         let lines = String::from_utf8_lossy(&out.stderr)
             .lines()
-            .filter(|l| l.contains("기다리는 중"))
+            .filter(|l| l.contains(WAITING_LINE_THE_GATE_PRINTS_FOR_THE_AI))
             .count();
         assert!(lines <= 1, "the waiting line is printed once");
     }
@@ -155,11 +174,10 @@ fn a_heavy_command_inside_a_held_slot_passes_through() {
             .env("FAKE_EXIT", "4")
             .spawn()
             .unwrap(),
-        Duration::from_secs(10),
     );
     assert_eq!(out.status.code(), Some(5));
     assert_eq!(lab.started().len(), 1);
-    assert!(!String::from_utf8_lossy(&out.stderr).contains("기다리는 중"));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains(WAITING_LINE_THE_GATE_PRINTS_FOR_THE_AI));
 }
 
 #[test]
@@ -167,27 +185,18 @@ fn a_slot_held_by_a_dead_gate_is_reclaimed() {
     let lab = lab(1);
     let holder = lab
         .command("cargo build")
-        .env("FAKE_SLEEP", "30")
+        .env("FAKE_HOLD", "1")
         .spawn()
         .unwrap();
-    let started = Instant::now();
-    while lab.started().is_empty() {
-        assert!(started.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until("the holder to start its command", || {
+        !lab.started().is_empty()
+    });
     let mut holder = holder;
     holder.kill().unwrap();
     holder.wait().unwrap();
-    let next = Instant::now();
-    let out = finish(
-        lab.command("cargo build")
-            .env("FAKE_SLEEP", "0")
-            .spawn()
-            .unwrap(),
-        Duration::from_secs(10),
-    );
+    let out = finish(lab.command("cargo build").spawn().unwrap());
     assert_eq!(out.status.code(), Some(0));
-    assert!(next.elapsed() < Duration::from_secs(5));
+    lab.release();
     for pid in lab.started() {
         let _ = Command::new("/bin/kill")
             .arg(pid.to_string())
@@ -206,7 +215,7 @@ fn exit_code_and_standard_streams_pass_through_unchanged() {
         .unwrap()
         .write_all(b"line one\nline two\n")
         .unwrap();
-    let out = finish(child, Duration::from_secs(10));
+    let out = finish(child);
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(out.stdout, b"line one\nline two\n");
     assert_eq!(out.stderr, b"err\n");

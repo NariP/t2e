@@ -12,8 +12,27 @@ function canonical(value: unknown): unknown {
     );
   return value;
 }
+const withoutTitles = (entries: unknown) =>
+  Array.isArray(entries)
+    ? entries.map((entry) => {
+        if (!entry || typeof entry !== "object") return entry;
+        const { titles: _titles, ...rest } = entry as Record<string, unknown>;
+        return rest;
+      })
+    : entries;
+function beforePerLanguageNames(manifest: unknown): unknown {
+  if (!manifest || typeof manifest !== "object") return manifest;
+  const { names: _names, ...rest } = manifest as Record<string, unknown>;
+  if ("panels" in rest) rest.panels = withoutTitles(rest.panels);
+  if ("headers" in rest) rest.headers = withoutTitles(rest.headers);
+  return rest;
+}
 export function reviewedAddon(manifest: unknown, files: Record<string, unknown>) {
-  const expected = JSON.stringify(canonical({ manifest, files }));
+  const expected = new Set(
+    [manifest, beforePerLanguageNames(manifest)].map((form) =>
+      JSON.stringify(canonical({ manifest: form, files })),
+    ),
+  );
   return (item: InstalledBundle) =>
-    !!item.origin && JSON.stringify(canonical(item.bundle)) === expected;
+    !!item.origin && expected.has(JSON.stringify(canonical(item.bundle)));
 }

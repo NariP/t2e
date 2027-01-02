@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { serviceBundle } from "../../desktop-ui/src/features/artifacts/author.ts";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { ledger, problems } from "./conversation-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const org = "personal";
 const directory = (accounts, connectorBindings) => ({
@@ -15,17 +17,6 @@ const directory = (accounts, connectorBindings) => ({
   connectorBindings,
   defaults: [],
 });
-
-async function choose(view, h, label, option) {
-  const trigger = await view.find(
-    () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-    `${label} select`,
-  );
-  h.key(trigger, "Enter");
-  const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-  item.click();
-  await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
-}
 
 async function install(app, provider) {
   const bundle = serviceBundle(provider);
@@ -40,16 +31,7 @@ async function install(app, provider) {
   return { item, bundle };
 }
 
-async function connectorCalls(app) {
-  const text = await readFile(join(app.root, "fixture-connector-calls.jsonl"), "utf8").catch(
-    () => "",
-  );
-  return text
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
+const connectorCalls = (app) => ledger(app, "fixture-connector-calls.jsonl");
 
 async function openSettings(view) {
   await view.click("알림함");
@@ -57,8 +39,8 @@ async function openSettings(view) {
 }
 
 async function register(view, h, name, { account, target } = {}) {
-  await choose(view, h, "커넥터", name);
-  if (account) await choose(view, h, "계정", account);
+  await h.choose("커넥터", name);
+  if (account) await h.choose("계정", account);
   if (target) await view.field("채널·페이지·파일 ID", target);
   await view.click("소스 등록");
 }
@@ -67,13 +49,13 @@ const cards = (view) =>
   [...view.doc.querySelectorAll(".inbox-list .notice-chat-card")].map((el) => el.textContent);
 
 async function servicesApp(t, providers) {
-  const app = await openApp(t, { language: "ko" });
+  const app = await openApp(t, { language: "ko", clock: FIXED_NOW });
   const accounts = [];
   const bindings = [];
   const installed = {};
   for (const provider of providers) {
     const { item, bundle } = await install(app, provider);
-    const service = provider === "googleGmail" ? "google-gmail" : provider;
+    const service = provider;
     const id = crypto.randomUUID();
     accounts.push({
       id,
@@ -84,7 +66,7 @@ async function servicesApp(t, providers) {
     });
     bindings.push({
       connectorId: item.id,
-      organization: org,
+      org,
       origin: new URL(bundle.manifest.baseUrl).origin,
       service,
       keyId: id,
@@ -117,7 +99,7 @@ test("a Slack vault account installs and binds its inbox preset before the first
       request: { op: "list", context: { organization: org } },
     });
   assert.equal(
-    (await list()).some((row) => row.bundle.manifest.provider === "slack"),
+    (await list()).some((row) => row.bundle.manifest.service === "slack"),
     false,
   );
   await openSettings(view);
@@ -132,7 +114,7 @@ test("a Slack vault account installs and binds its inbox preset before the first
   await view.click("백그라운드 수집 켜기");
   await view.click("백그라운드 수집 끄기");
   await view.button("백그라운드 수집 켜기");
-  const installed = (await list()).filter((row) => row.bundle.manifest.provider === "slack");
+  const installed = (await list()).filter((row) => row.bundle.manifest.service === "slack");
   assert.equal(installed.length, 1);
   const [item] = installed;
   assert.equal(item.origin, "local:inbox/personal/slack");
@@ -140,7 +122,7 @@ test("a Slack vault account installs and binds its inbox preset before the first
   assert.deepEqual(saved.connectorBindings, [
     {
       connectorId: item.id,
-      organization: org,
+      org,
       keyId: account.id,
       service: "slack",
       origin: "https://slack.com",
@@ -183,7 +165,7 @@ test("a migrated Slack account guides the user back to the vault and hides unrel
   const { view } = app;
   await openSettings(view);
   const h = ui(view);
-  await choose(view, h, "커넥터", "Slack");
+  await h.choose("커넥터", "Slack");
   await view.button("계정·금고에서 키 등록");
   assert.ok(app.text().includes("이관된 계정이 있어요."));
   assert.ok(view.doc.querySelector('input[placeholder="C01234567"]'));
@@ -197,14 +179,14 @@ test("vault accounts become Slack, Notion, Figma and Gmail notice sources whose 
     "slack",
     "notion",
     "figma",
-    "googleGmail",
+    "google-gmail",
   ]);
   await openSettings(view);
   const targets = {
     slack: "C123",
     notion: "8288c24c-fb91-44bb-a637-c055110f74b5",
     figma: "DesignFile",
-    googleGmail: "",
+    "google-gmail": "",
   };
   for (const [provider, target] of Object.entries(targets)) {
     const { bundle, label } = installed[provider];
@@ -267,7 +249,7 @@ async function collected(t, providers, targets) {
 }
 
 test("the inbox screen lists every source together, filters by service, importance and search, and keeps read state", async (t) => {
-  const { app, view, h } = await collected(t, ["slack", "googleGmail"], { slack: "C123" });
+  const { app, view, h } = await collected(t, ["slack", "google-gmail"], { slack: "C123" });
   await view.find(
     () =>
       cards(view).some((c) => c.includes("Channel review")) &&
@@ -286,7 +268,7 @@ test("the inbox screen lists every source together, filters by service, importan
   });
   assert.equal(rows.find((r) => r.title === "Fixture mail").bucket, "important");
   assert.equal(rows.find((r) => r.title === "Channel review").bucket, "normal");
-  await choose(view, h, "알림 보기", "중요");
+  await h.choose("알림 보기", "중요");
   await view.find(
     () =>
       cards(view).length === 1 &&
@@ -294,13 +276,13 @@ test("the inbox screen lists every source together, filters by service, importan
       cards(view)[0].includes("중요 메일"),
     "important mail only",
   );
-  await choose(view, h, "알림 보기", "읽지 않음");
-  await choose(view, h, "알림 서비스", "Slack");
+  await h.choose("알림 보기", "읽지 않음");
+  await h.choose("알림 서비스", "Slack");
   await view.find(
     () => cards(view).length === 1 && cards(view)[0].includes("Channel review"),
     "Slack only",
   );
-  await choose(view, h, "알림 서비스", "모든 서비스");
+  await h.choose("알림 서비스", "모든 서비스");
   const search = await view.find(
     () => view.doc.querySelector('input[aria-label="알림 검색"]'),
     "search field",
@@ -323,7 +305,7 @@ test("the inbox screen lists every source together, filters by service, importan
     );
   mail().querySelector('button[aria-label="읽음으로 표시"]').click();
   await view.find(() => cards(view).length === 1 && !mail(), "read mail leaves the unread view");
-  await choose(view, h, "알림 보기", "전체 알림");
+  await h.choose("알림 보기", "전체 알림");
   await view.find(
     () => mail()?.querySelector('button[aria-label="읽지 않음으로 표시"]'),
     "read state kept",
@@ -337,7 +319,7 @@ test("the inbox screen lists every source together, filters by service, importan
 });
 
 function slackSearch() {
-  const base = Math.floor(Date.now() / 1000) - 3600;
+  const base = FIXED_NOW - 3600;
   const ts = (n) => `${String(base + n)}.123456`;
   const message = (n, text, user = "U2", channel = "C1", thread = null) => ({
     ts: ts(n),
@@ -494,7 +476,7 @@ test("today's calendar snapshot shows on Today once across connections even afte
   const accounts = [];
   const bindings = [];
   for (const id of ids) {
-    const bundle = serviceBundle("googleCalendar");
+    const bundle = serviceBundle("google-calendar");
     bundle.manifest = {
       ...bundle.manifest,
       packageId: `google-calendar-${id}`,
@@ -517,7 +499,7 @@ test("today's calendar snapshot shows on Today once across connections even afte
     });
     bindings.push({
       connectorId: item.id,
-      organization: org,
+      org,
       origin: new URL(bundle.manifest.baseUrl).origin,
       service: `google-calendar-${id}`,
       keyId: id,
@@ -590,23 +572,23 @@ test("today's calendar snapshot shows on Today once across connections even afte
 
 async function connectTelegram(view) {
   await view.click("Telegram 커넥터 연결");
-  await view.field("Telegram API ID", "12345");
-  await view.field("Telegram API hash", "0123456789abcdef0123456789abcdef");
-  await view.field("Phone number", "+10000000000");
-  await view.click("Request verification code");
-  await view.field("Verification code", "11111");
-  await view.click("Continue sign-in");
-  await view.field("Telegram password", "synthetic-password");
-  await view.click("Continue sign-in");
+  await view.field("텔레그램 API ID", "12345");
+  await view.field("텔레그램 API 해시", "0123456789abcdef0123456789abcdef");
+  await view.field("전화번호", "+10000000000");
+  await view.click("인증 코드 요청");
+  await view.field("인증 코드", "11111");
+  await view.click("로그인 계속");
+  await view.field("텔레그램 비밀번호", "synthetic-password");
+  await view.click("로그인 계속");
   const channel = await view.find(
     () =>
       [...view.doc.querySelectorAll("label")].find((l) => l.textContent.trim() === "Build channel"),
     "channel choice",
   );
   channel.querySelector("button, input").click();
-  await view.click("Save Telegram connection");
+  await view.click("텔레그램 연결 저장");
   await view.find(
-    () => view.doc.body.textContent.includes("Telegram account connected."),
+    () => view.doc.body.textContent.includes("텔레그램 계정을 연결했어요."),
     "connected",
   );
 }
@@ -620,7 +602,7 @@ for (const name of ["Gmail", "Google Calendar", "Telegram"]) {
     const { view } = app;
     view.doc.documentElement.lang = "ko";
     await openSettings(view);
-    await choose(view, ui(view), "커넥터", name);
+    await ui(view).choose("커넥터", name);
     if (name === "Telegram") await connectTelegram(view);
     else {
       await view.click(`${name} 커넥터 연결`);
@@ -682,7 +664,7 @@ test("a Telegram account signed in from the connectors page becomes a notice sou
     () => cards(view).some((c) => c.includes("Unread build notice")),
     "unread channel message",
   );
-  await choose(view, h, "알림 서비스", "Telegram");
+  await h.choose("알림 서비스", "Telegram");
   assert.equal(cards(view).length, 1);
   const calls = await connectorCalls(app);
   assert.ok(
@@ -691,13 +673,13 @@ test("a Telegram account signed in from the connectors page becomes a notice sou
 });
 
 test("Gmail notice cards show distinct relation labels for important and normal mail", async (t) => {
-  const { app } = await collected(t, ["googleGmail"], {});
+  const { app } = await collected(t, ["google-gmail"], {});
   const [source] = await app.backend.invoke("inbox_action", {
     request: { kind: "sources", organization: org },
   });
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   db.prepare(
-    "INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?,'normal-mail-1','news@example.com','Weekly digest','All clear','','',0,0)",
+    "INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?,'normal-mail-1','news@example.com','Weekly digest','All clear','','',0,0)",
   ).run(source.id);
   db.close();
   const view = await app.restart();
@@ -722,7 +704,7 @@ test("Gmail notice cards show distinct relation labels for important and normal 
 
 test("inbox notices display timestamp and original link when present, open saved URLs before service defaults, and record manual sync check time", async (t) => {
   const { data } = slackSearch();
-  const { app, view, h, installed } = await servicesApp(t, ["slack", "googleGmail"]);
+  const { app, view, h, installed } = await servicesApp(t, ["slack", "google-gmail"]);
   await writeFile(join(app.root, "slack-search.json"), JSON.stringify(data));
   await openSettings(view);
   await register(view, h, installed.slack.bundle.manifest.name, {
@@ -735,13 +717,13 @@ test("inbox notices display timestamp and original link when present, open saved
       ),
     "Slack source",
   );
-  await register(view, h, installed.googleGmail.bundle.manifest.name, {
-    account: installed.googleGmail.label,
+  await register(view, h, installed["google-gmail"].bundle.manifest.name, {
+    account: installed["google-gmail"].label,
   });
   await view.find(
     () =>
       [...view.doc.querySelectorAll(".inbox-settings article")].some((a) =>
-        a.textContent.includes(installed.googleGmail.bundle.manifest.name),
+        a.textContent.includes(installed["google-gmail"].bundle.manifest.name),
       ),
     "Gmail source",
   );
@@ -789,26 +771,17 @@ test("inbox notices display timestamp and original link when present, open saved
   assert.ok(originalLink.textContent.includes("원문 보기"));
   assert.equal(originalLink.getAttribute("href"), data["<@U1>"][0].permalink);
   originalLink.click();
-  const boundaryDeadline = Date.now() + 5000;
-  let openedUrlCall = null;
-  while (Date.now() < boundaryDeadline) {
-    const raw = await readFile(join(app.root, "fixture-boundary-calls.jsonl"), "utf8").catch(
-      () => "",
-    );
-    openedUrlCall = raw
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .find((row) => row.command === "chrome_open_url");
-    if (openedUrlCall) break;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  assert.ok(openedUrlCall, "inbox_open triggers chrome_open_url");
+  const openedUrlCall = await view.find(
+    async () =>
+      (await ledger(app, "fixture-boundary-calls.jsonl")).find(
+        (row) => row.command === "chrome_open_url",
+      ),
+    "inbox_open triggers chrome_open_url",
+  );
   assert.equal(openedUrlCall.args.organizationId, org);
   assert.equal(openedUrlCall.args.url, data["<@U1>"][0].permalink);
   assert.deepEqual(
-    app.errors.filter(([cmd]) => cmd.startsWith("inbox_") || cmd === "chrome_open_url"),
+    problems(app).filter(([cmd]) => cmd.startsWith("inbox_") || cmd === "chrome_open_url"),
     [],
   );
   assert.ok(!view.doc.querySelector('.notification-inbox [role="alert"]'));
@@ -860,11 +833,10 @@ test("all organizations keeps the inbox global while connections and sources fol
   const picker = panel.querySelector('[aria-label="설정할 조직"]');
   assert.ok(picker, "inline organization picker");
   assert.equal(picker.textContent, "Personal");
-  assert.ok(!panel.textContent.includes("조직을 선택하면 수집 계정을 추가할 수 있어요."));
   const h = ui(view);
   await view.button("Gmail 커넥터 연결");
   await view.button("Telegram 커넥터 연결");
-  await choose(view, h, "설정할 조직", "Team");
+  await h.choose("설정할 조직", "Team");
   for (const name of ["Gmail", "Google Calendar", "Telegram"]) {
     await view.click(`${name} 커넥터 연결`);
   }
@@ -874,7 +846,7 @@ test("all organizations keeps the inbox global while connections and sources fol
     );
   await view.find(() => installs().length === 3, "three connector installations");
   assert.deepEqual(
-    installs().map((c) => c.args.request.context.organization),
+    installs().map((c) => c.args.request.context.org),
     ["team", "team", "team"],
   );
   await register(view, h, "Slack", { account: account.label, target: "C123" });
@@ -887,7 +859,7 @@ test("all organizations keeps the inbox global while connections and sources fol
     app.backend.invoke("inbox_action", { request: { kind: "sources", organization } });
   assert.equal((await sources("team"))[0].account, account.id);
   assert.deepEqual(await sources(org), []);
-  await choose(view, h, "설정할 조직", "Personal");
+  await h.choose("설정할 조직", "Personal");
   await view.button("Gmail 커넥터 연결");
   await view.button("Telegram 커넥터 연결");
   assert.equal(panel.querySelector("article")?.textContent, undefined);

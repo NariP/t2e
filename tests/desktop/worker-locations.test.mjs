@@ -1,66 +1,25 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
 import { webcrypto } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import { ui } from "./addon-helpers.mjs";
+import { connectCloudServer } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
-import { buildWorkerBinary, cleanup, workerEnv } from "./fixture-host.mjs";
-import { waitScale } from "./wait-scale.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import { waitFor } from "./dom-fixture.mjs";
+import { FIXED_NOW, cloudServer } from "./fixture-host.mjs";
 
 const org = "personal";
-const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const LATER = FIXED_NOW + 86_400;
 
 async function server(t) {
-  const root = await mkdtemp(join(tmpdir(), "t2e-locations-"));
-  const binary = buildWorkerBinary();
-  assert.ok(binary, "worker binary");
-  const data = join(root, "server");
-  await mkdir(data, { recursive: true });
-  const env = await workerEnv(data);
-  const service = spawn(binary, ["serve"], { env, stdio: "ignore" });
-  const stopped = new Promise((done) => service.once("close", done));
-  cleanup(t, async () => {
-    service.kill("SIGCONT");
-    service.kill();
-    await stopped;
-    await rm(root, { recursive: true, force: true });
+  const worker = await cloudServer(t, { clock: FIXED_NOW });
+  const rpc = (input) => worker.run(["rpc"], JSON.stringify({ organization: org, ...input }));
+  await waitFor(() => rpc({ kind: "describe" }).serviceRunning, "worker service starts", {
+    interval: 100,
   });
-  const run = (args, input = "") => {
-    const out = spawnSync(binary, args, {
-      env,
-      input,
-      encoding: "utf8",
-    });
-    const reply = JSON.parse(out.stdout);
-    if (!reply.ok) throw Error(reply.error);
-    return reply.value;
-  };
-  const rpc = (input) => run(["rpc"], JSON.stringify({ organization: org, ...input }));
-  for (let i = 0; !rpc({ kind: "describe" }).serviceRunning; i++) {
-    assert.ok(i < 100, "worker service starts");
-    await pause(100);
-  }
-  return {
-    root,
-    binary,
-    rpc,
-    run,
-    pause: () => service.kill("SIGSTOP"),
-    resume: () => service.kill("SIGCONT"),
-  };
+  return { ...worker, rpc };
 }
 
-async function until(check, name) {
-  for (let i = 0; i < 150; i++) {
-    const value = await check();
-    if (value) return value;
-    await pause(100);
-  }
-  throw Error(`Timed out waiting for ${name}`);
-}
+const until = (check, name) => waitFor(check, name, { interval: 100 });
 
 function radio(view, group, name) {
   const root = [...view.doc.querySelectorAll('[role="radiogroup"]')].find(
@@ -91,19 +50,6 @@ function secure(view) {
   return view;
 }
 const CLOUD = "클라우드 서버 · Fixture Linux";
-async function connectServer(view) {
-  const settings = await ui(view).openSettingsTab("클라우드 서버");
-  await type(view, "클라우드 서버 이름", "Fixture Linux");
-  await type(view, "SSH 호스트 별칭", "fixture-worker");
-  await view.click("클라우드 서버 연결");
-  await view.find(
-    () =>
-      [...settings.querySelectorAll('[aria-label="연결된 클라우드 서버"] li')].some((li) =>
-        li.textContent.includes("Fixture Linux"),
-      ),
-    "connected cloud server in settings",
-  );
-}
 const locationGroups = ["실행할 위치", "상시 애드온 위치", "결과를 볼 위치"];
 function noLocationUi(view, where, root = view.doc.body) {
   const shown = [...root.querySelectorAll('[role="radiogroup"]')]
@@ -111,31 +57,20 @@ function noLocationUi(view, where, root = view.doc.body) {
     .filter((label) => locationGroups.includes(label));
   assert.deepEqual(shown, [], `${where}: no location picker`);
   const text = root.textContent;
-  for (const word of ["실행 위치", "작업 위치", "이 Mac", "클라우드 서버", "Fixture Linux"])
+  for (const word of ["실행 위치", "이 Mac", "클라우드 서버", "Fixture Linux"])
     assert.ok(!text.includes(word), `${where}: no "${word}"`);
-  const labels = [...root.querySelectorAll("button")].map(
-    (el) => el.getAttribute("aria-label") ?? el.textContent.trim(),
-  );
-  assert.ok(!labels.includes("작업 위치"), `${where}: no composer location button`);
 }
 async function routine(view, text, at) {
   await choose(view, "동작", "일지 기록");
-  await type(view, "기록", text);
-  await type(view, "시작 시각", localDateTime(at));
-  await type(view, "반복 간격(분)", "60");
+  await view.field("기록", text);
+  await view.field("시작 시각", localDateTime(at));
+  await view.field("반복 간격(분)", "60");
 }
 const saved = (view, text) =>
   view.find(
     () => [...view.doc.querySelectorAll("output")].some((o) => o.textContent === text),
     text,
   );
-async function project(app, root) {
-  const folder = join(root, "project");
-  await mkdir(folder);
-  return app.backend.invoke("workspace_mutate", {
-    request: { kind: "connectProject", org, path: folder },
-  });
-}
 const checked = (view, group) =>
   [...view.doc.querySelectorAll('[role="radiogroup"]')]
     .find((el) => el.getAttribute("aria-label") === group)
@@ -157,24 +92,12 @@ function localDateTime(seconds) {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
-async function type(view, label, value) {
-  const control = await view.find(
-    () =>
-      [...view.doc.querySelectorAll("label")]
-        .find((el) => el.firstChild?.textContent.trim() === label)
-        ?.querySelector("input, textarea"),
-    label,
-  );
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), "value").set;
-  setter.call(control, value);
-  control.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-}
-
 test("on a fresh profile without a cloud server no location choice appears in the composer, routines or add-on enabling and everything is kept on this Mac", async (t) => {
   const worker = await server(t);
   const app = await openApp(t, {
     root: worker.root,
     language: "ko",
+    clock: FIXED_NOW,
     env: { T2E_FIXTURE_WORKER_BIN: worker.binary },
   });
   await app.backend.invoke("artifact_library", {
@@ -199,7 +122,7 @@ test("on a fresh profile without a cloud server no location choice appears in th
       },
     },
   });
-  await project(app, worker.root);
+  await helpers(app).project("project", org);
   const view = secure(await app.restart());
   view.doc.defaultView.location.hash = "projects";
   await view.click("project");
@@ -213,7 +136,7 @@ test("on a fresh profile without a cloud server no location choice appears in th
   noLocationUi(view, "routines");
   await view.click("Mac events 켜기");
   await view.button("Mac events 끄기");
-  await routine(view, "Kept here", Math.ceil(Date.now() / 1000) + 3600);
+  await routine(view, "Kept here", LATER);
   await view.click("루틴 저장");
   await saved(view, "저장했어요");
   noLocationUi(view, "routines after saving");
@@ -245,6 +168,7 @@ test("a routine and an always-on add-on placed on the cloud server run while the
   const app = await openApp(t, {
     root: worker.root,
     language: "ko",
+    clock: FIXED_NOW,
     env: { T2E_FIXTURE_WORKER_BIN: worker.binary },
   });
   const addon = await app.backend.invoke("artifact_library", {
@@ -269,12 +193,12 @@ test("a routine and an always-on add-on placed on the cloud server run while the
       },
     },
   });
-  await project(app, worker.root);
+  await helpers(app).project("project", org);
   let view = secure(await app.restart());
   view.doc.defaultView.location.hash = "routines";
   await view.button("Server events 켜기");
   noLocationUi(view, "routines before connecting");
-  await connectServer(view);
+  await connectCloudServer(view);
   view.doc.defaultView.location.hash = "routines";
   await choose(view, "상시 애드온 위치", CLOUD);
   assert.deepEqual(radioNames(view, "상시 애드온 위치"), ["이 Mac", CLOUD]);
@@ -295,7 +219,7 @@ test("a routine and an always-on add-on placed on the cloud server run while the
     "cloud server account required",
   );
   assert.deepEqual(radioNames(view, "실행할 위치"), []);
-  const at = Math.ceil(Date.now() / 1000) + 2 * waitScale;
+  const at = FIXED_NOW + 60;
   await routine(view, "Nightly report", at);
   assert.deepEqual(radioNames(view, "실행할 위치"), ["이 Mac", CLOUD]);
   assert.equal(checked(view, "실행할 위치"), "이 Mac");
@@ -311,18 +235,19 @@ test("a routine and an always-on add-on placed on the cloud server run while the
   noLocationUi(view, "agent routine with a cloud server", dialog);
   view.close();
   await app.backend.close();
-  assert.ok(Date.now() / 1000 < at, "the Mac app closed before the scheduled time");
+  assert.ok(
+    !worker.rpc({ kind: "state" }).results.some((r) => r.value === "Nightly report"),
+    "the Mac app closed before the routine ran",
+  );
   const event = {
     kind: "addon",
     request: { op: "event", addon: addon.id, id: "release-7", topic: "release", text: "draft 7" },
   };
   assert.equal(worker.rpc(event).replayed, false);
   assert.equal(worker.rpc(event).replayed, true);
-  const done = await until(() => {
-    const rows = worker.rpc({ kind: "state" }).results;
-    return rows.some((r) => r.value === "Nightly report") && rows;
-  }, "routine on the cloud server");
-  assert.ok(done.find((r) => r.value === "Nightly report").at >= at);
+  worker.run(["tick"], "", at);
+  const done = worker.rpc({ kind: "state" }).results;
+  assert.equal(done.find((r) => r.value === "Nightly report")?.at, at);
   assert.deepEqual(done.map((r) => r.value).sort(), ["Nightly report", "Received draft 7"]);
   view = secure(await app.restart());
   assert.deepEqual((await results(view, CLOUD)).sort(), ["Nightly report", "Received draft 7"]);

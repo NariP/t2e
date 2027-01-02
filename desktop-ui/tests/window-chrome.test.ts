@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { JSDOM } from "jsdom";
+import { renderComponent } from "../../tests/support/ui.mjs";
 import { applyWindowChrome, isMacDesktopOverlay } from "../src/lib/window-chrome.ts";
 
 const main = { tauri: true, remote: false, pet: false, platform: "MacIntel" };
@@ -135,15 +136,42 @@ test("the icon rail is 44px wide and everything in it fits", () => {
   assert.equal(style(`${rail} .rail-bot`, desktop).width, "36px");
   assert.equal(style(`${rail} .nav-item`, desktop).marginInline, "auto");
   assert.ok(cell <= 44);
-  const icons = readFileSync(
-    new URL("../src/components/sidebar-icon.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.doesNotMatch(icons, /size=|strokeWidth=/u);
-  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /<SidebarIcon icon=\{Search\}/u);
-  assert.match(app, /<SidebarIcon icon=\{Globe\}/u);
-  assert.match(app, /className="nav-item"\s+aria-label="빠르게 찾기"/u);
+});
+
+test("every rail entry, Quick find and Browser included, draws the shared icon at the size the stylesheet sets", async (t) => {
+  const view = await renderComponent(t, {
+    language: "en",
+    setup: `
+      import App from "./App";
+      import { setOrganizations } from "./lib/orgs";
+      setOrganizations([{ id: "personal", name: "Personal" }]);
+    `,
+    component: "<App />",
+    invoke: async (command: string) => {
+      if (command === "plugin:event|listen") return 1;
+      if (command === "workspace_query") return { revision: "1", rows: {} };
+      if (command === "artifact_library") return [];
+      return null;
+    },
+  });
+  const icon = (name: string) => {
+    const entry = view.screen.getByRole("button", { name });
+    assert.ok(entry.classList.contains("nav-item"), name);
+    return Array.from(entry.querySelectorAll(".sidebar-icon > svg"), (svg) =>
+      ["class", "width", "height", "stroke-width"].map((key) => svg.getAttribute(key)),
+    );
+  };
+  assert.deepEqual(icon("Quick find"), [
+    ["lucide lucide-search sidebar-icon-front", "24", "24", "2"],
+  ]);
+  assert.deepEqual(icon("Browser"), [["lucide lucide-globe sidebar-icon-front", "24", "24", "2"]]);
+  const entries = Array.from(view.doc.querySelectorAll("#main-navigation .nav-item"));
+  assert.ok(entries.length > 5);
+  for (const entry of entries) {
+    const sizes = Array.from(entry.querySelectorAll("svg"), (svg) => svg.parentElement?.className);
+    assert.ok(sizes.length > 0, entry.getAttribute("aria-label") ?? "");
+    assert.ok(sizes.every((owner) => owner?.startsWith("sidebar-icon")));
+  }
 });
 
 test("menu items outside a group keep the same gap at every window width", () => {

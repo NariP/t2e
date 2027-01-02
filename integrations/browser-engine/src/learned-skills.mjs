@@ -14,7 +14,6 @@ export const ALLOWED = new Set([
   "wait",
   "assert",
 ]);
-export const VALUE_FIELD = { find_fill: "text", find_select: "value" };
 
 const isDict = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);

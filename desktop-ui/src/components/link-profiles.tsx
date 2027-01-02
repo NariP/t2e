@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { useDirectory } from "@/features/organizations/store";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
@@ -29,22 +30,31 @@ type Profiles = {
 };
 const key = ({ org, profileId }: Choice) => JSON.stringify([org, profileId]);
 
-function selection(data: Profiles, org: string) {
+function profileCountLabel(t: Text, count: number) {
+  if (!count) return t("Not connected", "연결 없음");
+  if (count === 1) return t("1 connected", "{count}개 연결됨", { count });
+  return t("{count} connected", "{count}개 연결됨", { count });
+}
+
+function selection(t: Text, data: Profiles, org: string) {
   const rows = data.profiles.filter((p) => !org || p.org === org);
   const saved = org ? data.organizations[org] : data.defaultProfile?.profileId;
   const owner = org || data.defaultProfile?.org;
   const current = rows.find((p) => p.org === owner && p.profileId === saved);
   const active = rows.filter((p) => !p.paused);
-  let label = "프로필 선택";
-  if (saved && !current) label = "연결 해제됨 · 다시 선택";
-  else if (current?.paused) label = "일시정지됨 · 다시 선택";
-  else if (!org && data.defaultHidden) label = "숨긴 조직의 프로필";
-  else if (!org && active[0]) label = `자동 · ${active[0].label}`;
+  let label = t("Choose profile", "프로필 선택");
+  if (saved && !current) label = t("Disconnected · Choose again", "연결 해제됨 · 다시 선택");
+  else if (current?.paused) label = t("Paused · Choose again", "일시정지됨 · 다시 선택");
+  else if (!org && data.defaultHidden)
+    label = t("Profile of a hidden organization", "숨긴 조직의 프로필");
+  else if (!org && active[0])
+    label = t("Auto · {profile}", "자동 · {profile}", { profile: active[0].label });
   else if (rows.length === 1 && active[0]) label = active[0].label;
   return { active, label, current };
 }
 
 export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: () => void }) {
+  const t = useText();
   const { open } = useWorkbench();
   const { directory } = useDirectory();
   const [data, setData] = useState<Profiles>();
@@ -65,7 +75,12 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
         },
         (e) => {
           if (current === revision.current)
-            setError(errorMessage(e, "Chrome 프로필을 불러오지 못했어요."));
+            setError(
+              errorMessage(e, {
+                en: "Could not load Chrome profiles.",
+                ko: "Chrome 프로필을 불러오지 못했어요.",
+              }),
+            );
         },
       );
     };
@@ -103,7 +118,11 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
         if (value.show) notify(value.show);
         onSelected?.();
       },
-      (e) => errorMessage(e, "기본 프로필을 저장하지 못했어요."),
+      (e) =>
+        errorMessage(e, {
+          en: "Could not save the default profile.",
+          ko: "기본 프로필을 저장하지 못했어요.",
+        }),
     );
   };
 
@@ -122,31 +141,42 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
         );
         reloadRef.current();
       },
-      (e) => errorMessage(e, "Chrome 연결을 해제하지 못했어요."),
+      (e) =>
+        errorMessage(e, {
+          en: "Could not disconnect Chrome.",
+          ko: "Chrome 연결을 해제하지 못했어요.",
+        }),
     );
   };
 
   const picker = (id: string) => {
     if (!data) return null;
-    const { active, label, current } = selection(data, id);
+    const { active, label, current } = selection(t, data, id);
     if (onSelected && !active.length) return null;
-    const ariaTitle = id ? orgName(id) : "조직이 없는 링크";
-    const title = id ? orgName(id) : "조직이 없는 대화의 기본 프로필";
+    const ariaTitle = id ? orgName(id) : t("Links without an organization", "조직이 없는 링크");
+    const title = id
+      ? orgName(id)
+      : t("Default profile for chats without an organization", "조직이 없는 대화의 기본 프로필");
     const hasSelection = !onSelected && current && !current.paused;
     const selected = hasSelection ? key(current) : "";
-    const placeholder = onSelected ? "프로필 선택" : label;
+    const placeholder = onSelected ? t("Choose profile", "프로필 선택") : label;
     return (
       <span className="settings-row" key={id}>
         {!onSelected && (
           <span className="settings-label">
             {title}
             {!id && (
-              <small>오늘(Today) 등 특정 조직이 지정되지 않은 링크를 열 때 사용합니다.</small>
+              <small>
+                {t(
+                  "Used to open links with no organization, such as from Today.",
+                  "오늘(Today) 등 특정 조직이 지정되지 않은 링크를 열 때 사용합니다.",
+                )}
+              </small>
             )}
           </span>
         )}
         <Select
-          label={`${ariaTitle} Chrome 프로필`}
+          label={t("{name} Chrome profile", "{name} Chrome 프로필", { name: ariaTitle })}
           value={selected}
           disabled={busy || !active.length}
           options={[
@@ -167,7 +197,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
       <span>
         {picker(org || "")}
         <Button variant="outline" onClick={() => open("chrome", org || undefined)}>
-          Chrome 연결
+          {t("Connect Chrome", "Chrome 연결")}
         </Button>
         <ErrorLine>{error}</ErrorLine>
       </span>
@@ -182,10 +212,12 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
     <section className="settings-section">
       <div className="settings-group-head">
         <div className="settings-head-group">
-          <h3>Chrome 프로필 (조직별 연결)</h3>
+          <h3>{t("Chrome profiles (by organization)", "Chrome 프로필 (조직별 연결)")}</h3>
           <p className="settings-hint">
-            조직별로 여러 크롬 프로필을 연결합니다. 채팅에서 따로 언급하지 않으면 ★ 기본 링크용
-            프로필로 열립니다.
+            {t(
+              "Connect several Chrome profiles for each organization. Links open in the ★ default link profile unless the chat names another.",
+              "조직별로 여러 크롬 프로필을 연결합니다. 채팅에서 따로 언급하지 않으면 ★ 기본 링크용 프로필로 열립니다.",
+            )}
           </p>
         </div>
       </div>
@@ -194,7 +226,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
           const items = (data?.profiles ?? []).filter((p) => p.org === id);
           const defaultId = data?.organizations[id];
           const orgInfo = orgMap.get(id);
-          const countLabel = items.length ? `${items.length}개 연결됨` : "연결 없음";
+          const countLabel = profileCountLabel(t, items.length);
           return (
             <div className="settings-card overflow-hidden" key={id}>
               <div className="flex items-center justify-between gap-3 rounded-t-xl bg-secondary/50 px-4 py-2.5">
@@ -209,7 +241,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
                 </span>
                 <Button variant="outline" size="xs" onClick={() => open("chrome", id)}>
                   <Plus size={13} />
-                  프로필 추가
+                  {t("Add profile", "프로필 추가")}
                 </Button>
               </div>
               {items.length ? (
@@ -217,6 +249,9 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
                   const isDefault =
                     defaultId === item.profileId || (!defaultId && items.length === 1);
                   const name = item.profileName || item.label;
+                  const defaultLinkLabel = isDefault
+                    ? t("Default for links", "기본 링크용")
+                    : t("Make default for links", "기본 링크용으로 지정");
                   const meta = [item.profileId, item.account].filter(Boolean).join(" · ");
                   return (
                     <div className="settings-row" key={`${item.org}:${item.profileId}`}>
@@ -224,10 +259,12 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
                         <span className="inline-flex flex-wrap items-center gap-1.5">
                           <span>{name}</span>
                           {isDefault && (
-                            <span className="settings-pill is-brand">★ 기본 링크용</span>
+                            <span className="settings-pill is-brand">
+                              {t("★ Default for links", "★ 기본 링크용")}
+                            </span>
                           )}
                           <span className={item.paused ? "settings-pill" : "settings-pill is-ok"}>
-                            {item.paused ? "일시정지" : "연결됨"}
+                            {item.paused ? t("Paused", "일시정지") : t("Connected", "연결됨")}
                           </span>
                         </span>
                         {meta && <small>{meta}</small>}
@@ -243,8 +280,8 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
                               : "text-muted-foreground"
                           }
                           disabled={busy || item.paused || isDefault}
-                          aria-label={isDefault ? "기본 링크용" : "기본 링크용으로 지정"}
-                          title={isDefault ? "기본 링크용" : "기본 링크용으로 지정"}
+                          aria-label={defaultLinkLabel}
+                          title={defaultLinkLabel}
                           onClick={() => change(id, item)}
                         >
                           <Star />
@@ -255,8 +292,8 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
                           variant="ghost"
                           className="settings-icon-danger"
                           disabled={busy}
-                          aria-label={`${name} 연결 해제`}
-                          title={`${name} 연결 해제`}
+                          aria-label={t("Disconnect {name}", "{name} 연결 해제", { name })}
+                          title={t("Disconnect {name}", "{name} 연결 해제", { name })}
                           onClick={() => revoke(item)}
                         >
                           <Unlink />
@@ -267,7 +304,9 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
                 })
               ) : (
                 <div className="settings-row">
-                  <p className="settings-hint">연결된 Chrome 프로필이 없어요.</p>
+                  <p className="settings-hint">
+                    {t("No connected Chrome profiles.", "연결된 Chrome 프로필이 없어요.")}
+                  </p>
                 </div>
               )}
             </div>

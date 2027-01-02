@@ -1,0 +1,38 @@
+{
+  "id": "clarity-resources",
+  "legacyProvider": "cloudResources",
+  "packageId": "resources-clarity",
+  "names": {
+    "en": "Clarity insights",
+    "ko": "Clarity 지표"
+  },
+  "origins": [
+    "https://www.clarity.ms"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "actions": [
+    {
+      "id": "clarity",
+      "title": "List resources",
+      "operation": "read",
+      "path": "/export-data/api/v1/project-live-insights"
+    }
+  ],
+  "does": {
+    "resources": {
+      "query": [
+        [
+          "numOfDays",
+          "1"
+        ]
+      ],
+      "each": "",
+      "metrics": {
+        "name": "/metricName",
+        "items": "/information"
+      }
+    }
+  }
+}

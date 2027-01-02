@@ -1,22 +1,23 @@
 import { createProfileClient } from "./client.mjs";
 import { pageControls } from "./popup-page.mjs";
 
+const message = (key, ...values) => chrome.i18n.getMessage(key, values);
+document.documentElement.lang = chrome.i18n.getUILanguage();
+for (const element of document.querySelectorAll("[data-message]"))
+  element.textContent = message(element.dataset.message);
 const statusLabels = {
-  paired: "연결됨",
-  paused: "일시정지됨",
-  unpaired: "연결 필요",
-  disconnected: "연결 필요",
+  paired: message("connected"),
+  paused: message("paused"),
+  unpaired: message("pairingNeeded"),
+  disconnected: message("pairingNeeded"),
 };
-const webTabHint = "웹페이지(HTTP/HTTPS) 탭에서 열어 주세요.";
+const webTabHint = message("webTab");
 const errors = new Map([
-  [
-    "Invalid or expired pairing code",
-    "연결 코드가 올바르지 않거나 만료됐어요. 티투이에서 코드를 다시 확인해 주세요.",
-  ],
-  ["Pair this profile first", "먼저 이 Chrome 프로필을 연결해 주세요."],
-  ["Profile disconnected", "이 Chrome 프로필의 연결이 해제됐어요."],
-  ["Profile is paused", "일시정지된 프로필을 다시 연결해 주세요."],
-  ["Profile paused", "일시정지된 프로필을 다시 연결해 주세요."],
+  ["Invalid or expired pairing code", message("expired")],
+  ["Pair this profile first", message("pairFirst")],
+  ["Profile disconnected", message("disconnected")],
+  ["Profile is paused", message("resumeProfile")],
+  ["Profile paused", message("resumeProfile")],
   ["Only HTTP(S) URLs without embedded credentials are supported", webTabHint],
 ]);
 
@@ -49,10 +50,9 @@ async function act(action) {
     if (action) await action();
     await refresh();
   } catch (error) {
-    if (!action) el("status").textContent = "확인 실패";
+    if (!action) el("status").textContent = message("failed");
     el("error").dataset.error = "";
-    el("error").textContent =
-      errors.get(error.message) ?? "티투이와 통신하지 못했어요. 앱을 열고 다시 시도해 주세요.";
+    el("error").textContent = errors.get(error.message) ?? message("unavailable");
   }
 }
 el("pair").onsubmit = (e) => {
@@ -73,6 +73,6 @@ el("shareTab").onclick = () =>
       return;
     }
     const { origin } = await client.shareTab(tab.url);
-    el("error").textContent = `공유 완료: ${origin}`;
+    el("error").textContent = message("shared", origin);
   });
 void act();

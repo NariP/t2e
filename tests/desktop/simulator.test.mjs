@@ -1,20 +1,9 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
-import { openApp } from "./app.mjs";
-import { dom, models, projectWith, until } from "./conversation-helpers.mjs";
-import { cleanup } from "./fixture-host.mjs";
+import { conversationApp, dom, personalOnly, projectWith, until } from "./conversation-helpers.mjs";
 
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
 const frame =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
@@ -77,21 +66,11 @@ function device({ failHandoff = false } = {}) {
 
 async function openSimulator(t, options) {
   const sim = device(options);
-  const root = await mkdtemp(join(tmpdir(), "t2e-simulator-"));
-  cleanup(t, () => rm(root, { recursive: true, force: true }));
-  const ready = { installed: true, subscription: true };
-  await writeFile(join(root, "fixture-models.json"), JSON.stringify(models));
-  await writeFile(
-    join(root, "fixture-engines.json"),
-    JSON.stringify({ nodeFound: true, claude: ready, codex: ready, gemini: ready }),
+  const app = await conversationApp(
+    t,
+    { organizations: personalOnly },
+    { commands: { simulator_control: sim.reply } },
   );
-  const app = await openApp(t, {
-    root,
-    language: "ko",
-    visible: true,
-    sections: { organizations },
-    commands: { simulator_control: sim.reply },
-  });
   await app.backend.invoke("fixture_bundled_addons");
   await projectWith(app);
   const view = await app.restart();

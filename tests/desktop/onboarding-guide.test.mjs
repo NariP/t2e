@@ -4,10 +4,16 @@ import { join } from "node:path";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { conversationApp, dom, projectWith, until } from "./conversation-helpers.mjs";
 
 const runnerCalls = /^(workspace_run|today_dialogue|bot_flow|fixture_bot_turn)$/;
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+const installedEngines = () => ({
+  nodeFound: true,
+  claude: { installed: true, subscription: false },
+  codex: { installed: true, subscription: false },
+  gemini: { installed: true, subscription: false },
+});
 const guideDialog = (view) =>
   view.find(() => view.doc.querySelector('[role="dialog"].connection-guide'), "connection guide");
 
@@ -25,10 +31,14 @@ async function chromeFolder(root) {
 }
 
 test("a new install starts the guide in English, offers language only after the AI connects and applies built-in Korean without an AI call", async (t) => {
-  const app = await openApp(t);
+  const nodeNotice = "Install Node.js 24.22.0 or later.";
+  const app = await openApp(t, {
+    commands: { engines_status: () => ({ ...installedEngines(), nodeNotice }) },
+  });
   const view = app.view;
   const dialog = await guideDialog(view);
   await view.find(() => dialog.textContent.includes("Codex"), "runner choices");
+  assert.ok(dialog.textContent.includes(nodeNotice));
   assert.equal(dialog.getAttribute("lang"), "en");
   assert.match(dialog.textContent, /T2E connection guide/);
   assert.match(dialog.textContent, /Which AI subscription would you like to connect on this Mac\?/);
@@ -43,13 +53,15 @@ test("a new install starts the guide in English, offers language only after the 
   assert.equal(dialog.querySelector(".guide-actions button")?.textContent, "Continue");
   assert.equal(dialog.querySelector(".guide-actions button").disabled, true);
   await view.click("Codex");
-  await view.find(() => dialog.textContent.includes("Codex connected"), "connected runner");
+  await view.find(
+    () => dialog.querySelector(".guide-step-title")?.textContent === "Display language",
+    "language step after the AI connects",
+  );
   assert.match(dialog.textContent, /Choose your display language\./);
   await view.click("한국어");
   await view.find(() => dialog.textContent.includes("티투이 연결 가이드"), "Korean guide");
   assert.equal(dialog.getAttribute("lang"), "ko");
   for (const label of ["닫기", "건너뛰기"]) await view.button(label);
-  assert.match(dialog.textContent, /Codex 연결됨/);
   assert.ok(!dialog.querySelector("form"));
   assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
     runner: "codex",
@@ -72,7 +84,7 @@ test("a new install starts the guide in English, offers language only after the 
 });
 
 test("the guide continues in the same dialog after the AI connects; choosing the work Chrome profile pairs exactly that profile", async (t) => {
-  const app = await openApp(t);
+  const app = await openApp(t, { commands: { engines_status: installedEngines } });
   await chromeFolder(app.root);
   const view = app.view;
   const dialog = await guideDialog(view);
@@ -98,25 +110,47 @@ test("the guide continues in the same dialog after the AI connects; choosing the
     .querySelector("button")
     .click();
   await view.find(
-    () => dialog.textContent.includes("Work에서 티투이 확장을 열고 코드를 입력하세요"),
+    () => dialog.textContent.includes("Work의 티투이 확장에 이 코드를 넣으세요."),
     "pairing code prompt",
   );
   const code = [...dialog.querySelectorAll("output")]
     .map((node) => node.textContent.trim())
     .find((text) => /^[A-Za-z0-9_-]{8,}$/.test(text));
   assert.ok(code);
+  await view.click("확장 설치 방법");
+  assert.match(
+    (await view.find(() => dialog.querySelector("[data-install-guide]"), "install guide"))
+      .textContent,
+    /경로가 \.zip 파일이면 앱 밖으로 복사한 뒤 압축을 푸세요\./,
+  );
   const started = app.backend.calls.filter((call) => call.command === "chrome_pair_start");
   assert.deepEqual(JSON.parse(JSON.stringify(started.map((call) => call.args))), [
     { organizationId: "personal", profileId: "Profile 1" },
   ]);
   assert.equal((await app.backend.invoke("fixture_extension_pair", { code })).ok, true);
-  await view.click("연결 확인");
+  await view.find(
+    () => dialog.querySelector('li [data-state="paired"]')?.textContent.includes("Work"),
+    "the app notices the pairing by itself",
+  );
+  assert.ok(dialog.querySelector('li [data-state="paired"] [aria-label="연결됨"]'));
+  await view.click("계속하기");
   await view.button("GitHub로 로그인 (gh)");
   assert.equal(dialog.querySelector(".guide-step-title").textContent, "Git 프로필 (선택)");
   assert.ok(!dialog.querySelector('[data-slot="card"]'));
   await view.click("작성자 추가");
   await view.field("작성자 이름", "Team Author");
   await view.field("이메일", "team@example.test");
+  const stepTitle = () => dialog.querySelector(".guide-step-title").textContent;
+  await view.click("이전");
+  await view.find(() => stepTitle() === "크롬 연결 (선택)", "back on the Chrome step");
+  await view.click("계속하기");
+  await view.find(() => stepTitle() === "Git 프로필 (선택)", "Git step again");
+  const typed = (label) =>
+    [...dialog.querySelectorAll("label")].find(
+      (node) => node.firstChild?.textContent.trim() === label,
+    )?.control?.value;
+  await view.find(() => typed("작성자 이름") === "Team Author", "author name kept after Back");
+  assert.equal(typed("이메일"), "team@example.test");
   await view.click("저장");
   await view.button("지금 바로 시작하기");
   const directory = await app.backend.invoke("read_profile_section", { section: "organizations" });
@@ -126,6 +160,17 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   ]);
   await view.click("지금 바로 시작하기");
   await view.find(() => !view.doc.querySelector(".connection-guide"), "guide closes after Git");
+  await view.find(
+    () =>
+      [...view.doc.querySelectorAll("[data-sonner-toast]")].some((toast) =>
+        toast.textContent.includes("연결 가이드를 마쳤어요."),
+      ),
+    "completion toast",
+  );
+  await view.find(
+    () => view.doc.querySelector('.provider-profile-trigger[aria-label="실행기: Codex"]'),
+    "the runner connected in the guide is preselected in the Today composer",
+  );
   assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
     runner: "codex",
     language: "ko",
@@ -152,8 +197,8 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   );
 });
 
-test("deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired", async (t) => {
-  const app = await openApp(t, { visible: true });
+test("deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and nothing pairs before a profile is chosen", async (t) => {
+  const app = await openApp(t, { visible: true, commands: { engines_status: installedEngines } });
   await chromeFolder(app.root);
   const view = app.view;
   const dialog = await guideDialog(view);
@@ -189,26 +234,11 @@ test("deferring Chrome and Git finishes the guide; the browser screen and the gu
     (node) => node.textContent.trim() === "Chrome 프로필 연결",
   );
   start.click();
-  await view.find(
-    () => browserPicker.textContent.includes("연결할 Chrome 프로필을 고르세요."),
-    "candidates",
-  );
-  const browserChoices = [...browserPicker.querySelectorAll("li")].map((row) =>
-    row.textContent.trim(),
-  );
-  assert.ok(
-    browserChoices.some((row) => row.startsWith("Personal")) &&
-      browserChoices.some((row) => row.startsWith("Work")),
-  );
-  [...browserPicker.querySelectorAll("button")]
-    .find((b) => b.textContent.trim() === "취소")
-    .click();
-  await view.find(
-    () => !browserPicker.textContent.includes("연결할 Chrome 프로필을 고르세요."),
-    "cancelled",
-  );
-  assert.match(browserPicker.textContent, /연결된 Chrome 프로필이 없어요\./);
-  await view.click("Close");
+  const choices = (root) => [...root.querySelectorAll("li")].map((row) => row.textContent.trim());
+  await view.find(() => choices(browserPicker).length === 2, "candidates");
+  assert.deepEqual(choices(browserPicker), ["Personal", "Work"]);
+  assert.doesNotMatch(browserPicker.textContent, /연결된 Chrome 프로필이 없어요\./);
+  await view.click("닫기");
   await writeFile(
     join(app.root, "fixture-runner-tools.json"),
     JSON.stringify({
@@ -234,17 +264,8 @@ test("deferring Chrome and Git finishes the guide; the browser screen and the gu
     "workbench chrome connect button",
   );
   openBtn.click();
-  await view.find(
-    () => panel.textContent.includes("연결할 Chrome 프로필을 고르세요."),
-    "chat picker",
-  );
-  const chatChoices = [...panel.querySelectorAll("li")].map((row) => row.textContent.trim());
-  assert.ok(
-    chatChoices.some((row) => row.startsWith("Personal")) &&
-      chatChoices.some((row) => row.startsWith("Work")),
-  );
-  await pause(20);
-  assert.ok(!app.backend.calls.some((call) => call.command === "chrome_pair_start"));
+  await view.find(() => choices(panel).length === 2, "chat picker");
+  assert.deepEqual(choices(panel), ["Personal", "Work"]);
   assert.deepEqual(
     (await app.backend.invoke("read_profile_section", { section: "onboarding" })).chrome,
     {},
@@ -254,6 +275,7 @@ test("deferring Chrome and Git finishes the guide; the browser screen and the gu
       await app.backend.invoke("chrome_pair_status", { organizationId: "personal", profileId: id }),
       "disconnected",
     );
+  assert.ok(!app.backend.calls.some((call) => call.command === "chrome_pair_start"));
 });
 
 test("in-app sign-in shows profile status, waits for Continue when already signed in, supports waiting_browser cancel, and reveals code input only on needs_code", async (t) => {
@@ -290,15 +312,18 @@ test("in-app sign-in shows profile status, waits for Continue when already signe
     (b) => b.getAttribute("aria-label") === "Claude Code",
   );
   assert.equal(
-    claudeBtn.querySelector('[data-slot="avatar-badge"] .sr-only')?.textContent,
+    claudeBtn.querySelector(".guide-provider-account .sr-only")?.textContent,
     "Signed in",
   );
-  assert.equal(claudeBtn.querySelector(".guide-avatar-hint").textContent, "casey@example.test");
-  assert.doesNotMatch(dialog.textContent, /Continue with Claude Code/);
+  assert.equal(claudeBtn.querySelector(".guide-provider-email").textContent, "casey@example.test");
 
   mode = "browser";
+  const signingIn = () =>
+    [...dialog.querySelectorAll(".guide-provider-status")].some(
+      (node) => node.textContent === "Signing in",
+    );
   await view.click("Codex");
-  await view.find(() => dialog.querySelector(".guide-login-progress"), "login progress");
+  await view.find(signingIn, "login progress");
   assert.equal(dialog.querySelector(".guide-actions button").disabled, true);
   assert.ok(!dialog.querySelector("form"), "code input hidden before needs_code");
   view.emit("t2e:onboarding-login", {
@@ -309,26 +334,32 @@ test("in-app sign-in shows profile status, waits for Continue when already signe
   });
   await view.find(
     () =>
-      dialog.textContent.includes("Finish signing in in your browser…") &&
-      [...dialog.querySelectorAll("button")].some((b) => b.textContent.trim() === "Open link"),
+      dialog.textContent.includes("Finish signing in in your browser to go to the next step.") &&
+      [...dialog.querySelectorAll("button")].some(
+        (b) => b.textContent.trim() === "Open the link again",
+      ),
     "waiting_browser with link",
   );
   assert.ok(!dialog.querySelector("form"));
   await view.click("Cancel");
-  await view.find(() => !dialog.querySelector(".guide-login-progress"), "cancelled login clears");
+  await view.find(() => !signingIn(), "cancelled login clears");
   assert.deepEqual(plain(cancelled), [{ id: "login-browser" }]);
 
   mode = "code";
   await view.click("Codex");
-  await view.find(() => dialog.querySelector(".guide-login-progress"), "code session starting");
+  await view.find(signingIn, "code session starting");
   view.emit("t2e:onboarding-login", {
     id: "login-code-codex",
     runner: "codex",
     state: "needs_code",
   });
-  await view.find(() => dialog.querySelector("form input"), "code input revealed");
-  await view.field("Authorization code", "code-999");
-  await view.click("Submit");
+  const field = await view.find(
+    () => dialog.querySelector('form input[aria-label="Authorization code"]'),
+    "code input revealed",
+  );
+  assert.equal(field.placeholder, "Authorization code shown in your browser");
+  ui(view).type(field, "code-999");
+  await view.click("Continue");
   await view.find(() => submitted.length === 1, "submit command sent");
   assert.deepEqual(plain(submitted), [{ id: "login-code-codex", code: "code-999" }]);
   view.emit("t2e:onboarding-login", {
@@ -337,7 +368,7 @@ test("in-app sign-in shows profile status, waits for Continue when already signe
     state: "succeeded",
   });
   await view.find(
-    () => dialog.textContent.includes("Codex connected"),
+    () => dialog.querySelector(".guide-step-title")?.textContent === "Display language",
     "codex connected after code",
   );
 
@@ -362,8 +393,45 @@ test("in-app sign-in shows profile status, waits for Continue when already signe
   assert.equal(dialog2.querySelector(".guide-step-title")?.textContent, "Connect AI");
   await app2.view.click("Continue");
   await app2.view.find(
-    () => dialog2.textContent.includes("Claude Code connected"),
+    () => dialog2.querySelector(".guide-step-title")?.textContent === "Display language",
     "instant connect without progress UI",
   );
-  assert.ok(!dialog2.querySelector(".guide-login-progress"));
+  assert.equal(
+    (await app2.backend.invoke("read_profile_section", { section: "onboarding" })).runner,
+    "claude",
+  );
+});
+
+test("a project's new chat starts on the runner connected in the guide", async (t) => {
+  const app = await conversationApp(t, {
+    onboarding: { runner: "codex", language: "ko", guideFinished: true },
+  });
+  await projectWith(app);
+  const view = await app.restart();
+  const h = dom(view);
+  const shown = () =>
+    h
+      .all(".desk-pane button")
+      .map((button) => button.getAttribute("aria-label") ?? "")
+      .filter((label) => label.startsWith("실행기 선택"));
+  await until(
+    () => view.doc.querySelector('.provider-profile-trigger[aria-label="실행기: Codex"]'),
+    "the runner connected in the guide is read before a project opens",
+  );
+  await h.openProjects();
+  await h.click("sample-app");
+  await until(() => shown().join() === "실행기 선택: Codex", "a fresh tab starts on Codex");
+  await h.chooseRunner("Claude Code");
+  (
+    await until(
+      () => view.doc.querySelector('button[aria-label="sample-app 새 대화"]'),
+      "new chat button",
+    )
+  ).click();
+  await until(() => shown().length === 2, "a second chat next to the first");
+  assert.deepEqual(
+    shown().toSorted(),
+    ["실행기 선택: Claude Code", "실행기 선택: Codex"],
+    "the first chat keeps the runner picked by hand and the new chat starts on Codex",
+  );
 });

@@ -32,7 +32,7 @@ impl Mode {
         }
         let saved: String = db
             .query_row(
-                "SELECT coalesce((SELECT mode FROM permissions WHERE thread=?1),'risky')",
+                "SELECT coalesce((SELECT mode FROM permissions WHERE thread_id=?1),'risky')",
                 [thread],
                 |r| r.get(0),
             )
@@ -82,7 +82,7 @@ pub struct HttpAction {
     pub body: Option<Value>,
     pub auth: Auth,
     pub response: ResponseFormat,
-    pub headers: Vec<(&'static str, &'static str)>,
+    pub headers: Vec<(String, String)>,
 }
 
 pub fn execute(
@@ -104,11 +104,14 @@ pub fn execute(
         serde_json::from_value(entry["bundle"].clone()).map_err(|e| e.to_string())?;
     let Content::Connector {
         base_url,
+        transport,
         actions,
         requires_auth,
         provider,
+        service,
         auth,
         engine,
+        ..
     } = bundle.manifest.content
     else {
         return Err("Choose a connector".into());
@@ -121,11 +124,11 @@ pub fn execute(
         let db = crate::workspace::model::database(root)?;
         crate::today::proposals::validate_context(
             &db,
-            &call.context.organization,
+            &call.context.org,
             thread,
-            call.context.project.as_deref(),
+            call.context.project_id.as_deref(),
         )?;
-        Some((db, call.context.organization.clone(), thread))
+        Some((db, call.context.org.clone(), thread))
     } else {
         None
     };
@@ -134,13 +137,14 @@ pub fn execute(
     } else {
         call.mode
     };
+    let service = service
+        .as_deref()
+        .map(crate::artifacts::services::by_id)
+        .transpose()?;
     let confirm = match effective_mode {
         Mode::Ask => true,
         Mode::Risky => {
-            let send_reply = matches!(
-                &provider,
-                Some(Provider::Slack | Provider::Notion | Provider::Figma | Provider::GoogleGmail)
-            ) && action.id == "reply"
+            let send_reply = service.is_some_and(|s| s.remembers_send(&action.id))
                 && action.operation == Operation::Create;
             let remembered = if let Some((db, _, thread)) = &originating {
                 send_reply && crate::today::bots::may_skip_ask(db, thread, "send")?
@@ -154,7 +158,9 @@ pub fn execute(
     if confirm && !call.confirmed {
         return Err(NEEDS_CONFIRMATION.into());
     }
-    if provider.is_none()
+    let generic = provider.is_none() && service.is_none();
+    if transport.is_none()
+        && generic
         && action.inputs.is_empty()
         && action.operation == Operation::Read
         && call.body.is_some()
@@ -171,7 +177,7 @@ pub fn execute(
             return Err("The request body exceeds this connector’s size limit".into());
         }
     }
-    let (url, body) = if provider.is_none() {
+    let (url, body) = if transport.is_none() && generic {
         endpoint(&base_url, action, call.body)?
     } else {
         (
@@ -206,11 +212,10 @@ pub fn execute(
         .map_err(|e| e.to_string())?;
     let mut plan = HttpAction {
         own_server: false,
-        oracle_cli: matches!(&provider, Some(Provider::Deployment))
-            && super::deployment::uses_cli(&url),
-        public_no_credentials: matches!(&provider, Some(Provider::OpenMeteo)),
+        oracle_cli: service.is_some_and(|s| s.uses_regional_cli()),
+        public_no_credentials: service.is_some_and(|s| !s.requires_auth()),
         url,
-        organization: call.context.organization,
+        organization: call.context.org,
         connector_id: call.id.to_string(),
         account: call.account,
         requires_auth,
@@ -221,44 +226,45 @@ pub fn execute(
         response: action.response.clone(),
         headers: vec![],
     };
-    let result = match provider {
-        Some(Provider::RecordLookup) => {
-            let input = plan.body.take().ok_or("A record reference is required.")?;
-            let key = input["reference"]
-                .as_str()
-                .filter(|s| super::manifest::identifier(s))
-                .ok_or("Choose a valid record reference.")?;
-            plan.url.query_pairs_mut().append_pair("reference", key);
-            send(&plan)
+    let result = if transport.is_some() {
+        super::peer::execute_peer(
+            root,
+            call.context.project_id,
+            call.id,
+            call.revision,
+            &call.action,
+            &plan,
+        )
+    } else {
+        match provider {
+            Some(Provider::RecordLookup) => {
+                let input = plan.body.take().ok_or("A record reference is required.")?;
+                let key = input["reference"]
+                    .as_str()
+                    .filter(|s| super::manifest::identifier(s))
+                    .ok_or("Choose a valid record reference.")?;
+                plan.url.query_pairs_mut().append_pair("reference", key);
+                send(&plan)
+            }
+            Some(Provider::Generation) => {
+                super::generation::run(engine.as_deref(), plan, &action.id, &mut send)
+            }
+            Some(Provider::GithubPulls) => {
+                let args = plan.body.take().unwrap_or(Value::Null);
+                super::github::run(&plan, &action.id, &args, &mut send)
+            }
+            None => match service {
+                Some(declaration) => crate::artifacts::services::run(
+                    root,
+                    call.request_id,
+                    declaration,
+                    plan,
+                    &action.id,
+                    &mut send,
+                ),
+                None => send(&plan),
+            },
         }
-        Some(text @ Provider::GeminiText) => super::polish::run(&text, plan, &mut send),
-        Some(Provider::CloudResources) => super::resources::run(plan, &action.id, &mut send),
-        Some(Provider::Generation) => {
-            super::generation::run(engine.as_deref(), plan, &action.id, &mut send)
-        }
-        Some(Provider::Deployment) => super::deployment::run(plan, &action.id, &mut send),
-        Some(Provider::GithubPulls) => {
-            let args = plan.body.take().unwrap_or(Value::Null);
-            super::github::run(&plan, &action.id, &args, &mut send)
-        }
-        Some(Provider::OpenMeteo) => super::weather::run(plan, &action.id, &mut send),
-        Some(Provider::Telegram) => {
-            plan.method = "MTPROTO";
-            send(&plan)
-        }
-        Some(Provider::GoogleCalendar) => {
-            let args = plan.body.take().unwrap_or(Value::Null);
-            super::calendar::run(&plan, &action.id, &args, call.request_id, &mut send)
-        }
-        Some(Provider::GoogleGmail) => {
-            let args = plan.body.take().unwrap_or(Value::Null);
-            super::gmail::run(&plan, &action.id, &args, &mut send)
-        }
-        Some(adapter @ (Provider::Slack | Provider::Notion | Provider::Figma)) => {
-            let args = plan.body.take().unwrap_or(Value::Null);
-            super::comments::run(&adapter, &plan, &action.id, &args, &mut send)
-        }
-        None => send(&plan),
     };
     let state = if result.is_ok() {
         "complete"
@@ -276,7 +282,7 @@ pub fn execute(
                 thread,
                 &call.id.to_string(),
                 &action.id,
-                chrono::Utc::now().timestamp(),
+                crate::clock::moment().timestamp(),
             );
         }
     }
@@ -647,11 +653,12 @@ pub fn send_authenticated(
         "20",
         "--max-filesize",
         "1000000",
-        "--header",
-        "Accept: application/json",
         "--request",
         action.method,
     ]);
+    if !action.headers.iter().any(|(name, _)| name == "Accept") {
+        cmd.args(["--header", "Accept: application/json"]);
+    }
     if host.parse::<IpAddr>().is_err() {
         cmd.args(["--resolve", &format!("{host}:{port}:{addr}")]);
     }
@@ -727,6 +734,13 @@ pub fn send_authenticated(
                 "The service echoed a credential; its response was discarded.",
             ));
         }
+    }
+    if action
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Accept" && v.contains("text/event-stream"))
+    {
+        return Ok(Value::String(body.into()));
     }
     parse(&action.response, body).map_err(|error| unconfirmed(format!("{error}.")))
 }

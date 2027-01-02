@@ -8,14 +8,20 @@ impl Rpc<'_> {
         self.org(org)?;
         let action = parse(json!({"kind":"bot","operation":operation}))?;
         if let Some(app) = &self.host.app {
-            today::today_control(app.state(), app.clone(), org.into(), action)
+            serde_json::to_value(today::today_control(
+                app.state(),
+                app.clone(),
+                org.into(),
+                action,
+            )?)
+            .map_err(crate::err)
         } else {
             today::dispatch(self.db, org, action)
         }
     }
     pub(super) fn suggestions(&mut self, args: &Value) -> Result<Value> {
         if !self.shares_all()? {
-            return Err("봇 제안은 모든 조직을 공유한 기기에서만 볼 수 있어요.".into());
+            return Err(super::BOT_SUGGESTIONS_NEED_EVERY_ORGANIZATION.into());
         }
         let operation = field(args, "operation")?;
         match operation {
@@ -80,7 +86,7 @@ impl Rpc<'_> {
             }
             return Ok(Value::Array(rows));
         }
-        if !matches!(op, "get" | "memory" | "log" | "memoryMigrationPreview") {
+        if !matches!(op, "get" | "memory" | "log") {
             self.write()?;
         }
         if op == "reorder" {
@@ -135,8 +141,6 @@ impl Rpc<'_> {
             "chat" => self.bot_operation(&org, json!({"kind":"openChat","bot":bot})),
             "memory" => self.bot_operation(&org, json!({"kind":"memoryView","bot":bot})),
             "log" => self.bot_operation(&org, json!({"kind":"logList","bot":bot,"query":input["query"],"limit":input["limit"],"before":input["before"]})),
-            "memoryMigrationPreview" => self.bot_operation(&org, json!({"kind":"memoryMigrationPreview","bot":bot})),
-            "memoryMigrationApply" => self.bot_operation(&org, json!({"kind":"memoryMigrationApply","bot":bot})),
             "save" | "pause" | "activate" | "get" => {
                 let settings = json!({"kind":"rendererSettings","bot":bot,"op":op,"revision":input["revision"],"patch":input["patch"]});
                 self.bot_operation(&org, settings)

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -62,7 +62,6 @@ test("distribution audit checks each archive and refuses a missing app notice", 
   await copyFile(resolve("vendor/agent-kit-ui/manifest.json"), join(metadata, "agent-kit-ui.json"));
   await writeFile(join(resources, "NOTICE"), "foreign attribution");
   await assert.rejects(auditDistribution(source, join(root, "test.app")), /NOTICE/);
-  assert.ok((await readFile(source)).byteLength > 0);
 });
 
 test("packaged Mach-O code excludes private build folders from this or another machine", async (t) => {

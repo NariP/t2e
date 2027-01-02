@@ -78,3 +78,50 @@ fn the_conversation_starts_a_server_in_its_own_folder_and_a_read_only_one_only_l
     )
     .is_err());
 }
+
+#[test]
+fn every_helper_request_names_the_display_language() {
+    let (profile, _folder, thread, helper) = fixture();
+    for language in ["ko", "en"] {
+        crate::profile::ProfileRoot(profile.path().into())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let listed = chat_with(
+            profile.path(),
+            &helper,
+            &thread,
+            false,
+            &json!({"action":"list"}),
+        )
+        .unwrap();
+        assert_eq!(listed["echo"]["language"], language);
+    }
+}
+
+#[test]
+fn dev_server_refusals_follow_the_display_language() {
+    let (profile, _folder, thread, helper) = fixture();
+    let refuse = |language: &str| {
+        crate::profile::ProfileRoot(profile.path().to_owned())
+            .write("onboarding", &serde_json::json!({ "language": language }))
+            .unwrap();
+        [
+            manage(profile.path(), &helper, &thread, "start", None).unwrap_err(),
+            manage(profile.path(), &helper, "short", "list", None).unwrap_err(),
+        ]
+    };
+    assert_eq!(
+        refuse("en"),
+        [
+            "Choose the development server again.",
+            "Choose the chat again."
+        ]
+    );
+    assert_eq!(
+        refuse("ko"),
+        [
+            "개발 서버를 다시 선택해 주세요.",
+            "대화를 다시 선택해 주세요."
+        ]
+    );
+}

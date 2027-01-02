@@ -63,18 +63,19 @@ pub(super) async fn check<R: Runtime>(
     Ok(latest(app, cfg).await?.map(|update| update.version))
 }
 
-pub(super) async fn install<R: Runtime>(
+pub(super) async fn install<R: Runtime, H>(
     app: &AppHandle<R>,
     cfg: &TauriUpdaterConfig,
     expected_version: &str,
+    before_install: impl FnOnce() -> Result<H, String>,
 ) -> Result<(), String> {
     let update = latest(app, cfg)
         .await?
         .filter(|update| update.version == expected_version)
         .ok_or("The available version changed. Check again.")?;
     let mut downloaded = 0_u64;
-    update
-        .download_and_install(
+    let package = update
+        .download(
             |size, total| {
                 downloaded += size as u64;
                 let _ = app.emit(
@@ -88,6 +89,8 @@ pub(super) async fn install<R: Runtime>(
         )
         .await
         .map_err(|e| e.to_string())?;
+    let _held = before_install()?;
+    update.install(package).map_err(|e| e.to_string())?;
     app.restart()
 }
 
@@ -149,7 +152,18 @@ mod tests {
         );
     }
 
+    const TEST_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFFOThGMzAzMDQyQTZCOUYKUldTZmF5b0VBL09ZSHRYV0FvWnJPcktmSW1vb0x3UXVkLzJkQkNUTlR0V1VsQ2tPRXVFOEQ3OTgK";
+    const TEST_SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTZmF5b0VBL09ZSG9TZ2N4ZlpMMGdoUmdZbXEwUk43Y2Qxd3RMcTluZDJacHF5VWJaclVRYUI0Y2Myemx4SG5kelNlamp5cXMzU3ZmV3ZsRTJsdkJVYm9wdVVaaXZnOHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzQxOTg3CWZpbGU6YXJ0aWZhY3QJdmVyc2lvbjowLjIuMAp5MUNYTDVYcjhOQmVQamFNNVBITVR3TVVaWi9kYWduVnpSbm9wSjBtQkt2YllXSFdocmlROHlONE1hSkxJNHZlQmdQUXlJRDBPdzBnZ25YRVVndmZCUT09Cg==";
+
     async fn serve(version: Option<&str>) -> TauriUpdaterConfig {
+        serve_signed(version, "invalid", "invalid").await
+    }
+
+    async fn serve_signed(
+        version: Option<&str>,
+        pubkey: &str,
+        signature: &str,
+    ) -> TauriUpdaterConfig {
         let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", tcp.local_addr().unwrap());
         let platform = tauri_plugin_updater::target().unwrap();
@@ -157,7 +171,7 @@ mod tests {
             Some(version) => json!({
                 "version": version,
                 "platforms": {
-                    (platform): { "url": format!("{base}/artifact"), "signature": "invalid" }
+                    (platform): { "url": format!("{base}/artifact"), "signature": signature }
                 }
             })
             .to_string(),
@@ -169,7 +183,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(tcp, router).await.unwrap() });
         TauriUpdaterConfig {
             feed: format!("{base}/latest.json"),
-            pubkey: "invalid".into(),
+            pubkey: pubkey.into(),
         }
     }
 
@@ -202,15 +216,47 @@ mod tests {
                 .unwrap()
                 .push(serde_json::from_str(event.payload()).unwrap())
         });
-        let changed = install(app.handle(), &cfg, "0.3.0").await.unwrap_err();
+        let changed = install(app.handle(), &cfg, "0.3.0", || Ok(()))
+            .await
+            .unwrap_err();
         assert!(changed.contains("version changed"), "{changed}");
         assert!(events.lock().unwrap().is_empty());
-        assert!(install(app.handle(), &cfg, "0.2.0").await.is_err());
+        assert!(install(app.handle(), &cfg, "0.2.0", || Ok(()))
+            .await
+            .is_err());
         let progress = events.lock().unwrap();
         assert_eq!(progress.last(), Some(&json!({"stage":"installing"})));
         assert_eq!(
             progress[progress.len() - 2],
             json!({"stage":"downloading","downloaded":8,"total":8})
+        );
+    }
+
+    #[tokio::test]
+    async fn work_that_started_during_the_download_stops_the_installation() {
+        let app = app(true);
+        let cfg = serve_signed(Some("0.2.0"), TEST_KEY, TEST_SIGNATURE).await;
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let observed = events.clone();
+        app.listen("t2e:update-progress", move |event| {
+            observed
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(event.payload()).unwrap())
+        });
+        let reason = install(app.handle(), &cfg, "0.2.0", || {
+            Err::<(), _>("still working".into())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(reason, "still working");
+        assert!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| event["stage"] == "downloading"),
+            "the check runs after the download"
         );
     }
 

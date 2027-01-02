@@ -1,0 +1,714 @@
+{
+  "services": [
+    {
+      "id": "gcp",
+      "names": {
+        "en": "GCP",
+        "ko": "GCP"
+      },
+      "supportedKinds": [
+        "cli"
+      ],
+      "targets": true,
+      "consoleHosts": [
+        "console.cloud.google.com"
+      ],
+      "discovery": {
+        "binary": "gcloud",
+        "args": [
+          "auth",
+          "list",
+          "--format=json(account)"
+        ],
+        "parser": "jsonArrayField",
+        "status": {
+          "en": "Saved sign-in · Verified on lookup",
+          "ko": "저장된 로그인 · 조회 시 검증"
+        },
+        "field": "account"
+      },
+      "resources": {
+        "binary": "gcloud",
+        "args": [
+          "projects",
+          "list",
+          "--account",
+          "{identity}",
+          "--limit=50",
+          "--format=json(projectId,name,lifecycleState)"
+        ],
+        "requireIdentity": {
+          "en": "Choose an account to check.",
+          "ko": "조회할 Google 계정을 선택해 주세요."
+        },
+        "scopeFilter": "exact",
+        "id": "projectId",
+        "name": "name",
+        "status": "lifecycleState",
+        "note": {
+          "en": "Showing up to the first 50 results for the selected account. The global default account has not changed.",
+          "ko": "선택한 계정으로 조회했습니다. 최대 첫 50개이며, 전역 기본 계정은 변경하지 않았습니다."
+        }
+      },
+      "inventory": {
+        "strategy": "groupedCliProject",
+        "projectConsole": "https://console.cloud.google.com/home/dashboard",
+        "projectError": {
+          "en": "The project response is invalid.",
+          "ko": "프로젝트 응답 오류"
+        },
+        "projectDetail": {
+          "en": "Choose a project to check services, jobs and virtual machines.",
+          "ko": "프로젝트를 선택하면 Cloud Run·작업·VM을 조회해요."
+        },
+        "projectNote": {
+          "en": "Up to 50 projects from the registered Google account. An active project does not guarantee that the app works.",
+          "ko": "등록된 Google 계정의 프로젝트 목록 · 최대 50개. 프로젝트 활성 상태는 앱 정상 동작을 뜻하지 않아요."
+        },
+        "invalid": {
+          "en": "The response format is invalid.",
+          "ko": "응답 형식 오류"
+        },
+        "failed": {
+          "en": "Check your login, project permissions and enabled APIs.",
+          "ko": "GCP 조회에 실패했어요. 로그인·프로젝트 권한·API 활성 상태를 확인해 주세요. API를 자동 활성화하지 않았어요."
+        },
+        "note": {
+          "en": "Up to 50 items of each kind in the selected project. This checks Cloud Run readiness, the last job run and VM power only. Costs and app responses are not measured.",
+          "ko": "선택한 프로젝트 · 종류별 최대 50개. Cloud Run 준비 상태·작업의 최근 실행·VM 전원 상태만 조회하며 비용이나 앱 응답은 측정하지 않아요."
+        },
+        "limit": 50,
+        "queryKey": "project",
+        "groups": [
+          {
+            "kind": "services",
+            "args": [
+              "run",
+              "services",
+              "list",
+              "--account",
+              "{identity}",
+              "--project",
+              "{target}",
+              "--limit=50",
+              "--format",
+              "json(metadata.name,metadata.labels,status.conditions,status.latestReadyRevisionName,status.latestCreatedRevisionName,status.observedGeneration,metadata.generation,status.latestCreatedExecution,metadata.creationTimestamp)",
+              "--quiet"
+            ],
+            "console": "https://console.cloud.google.com/run",
+            "name": "/metadata/name",
+            "region": "/metadata/labels/cloud.googleapis.com~1location",
+            "conditions": "/status/conditions",
+            "condition": "Ready",
+            "observed": "/status/observedGeneration",
+            "generation": "/metadata/generation",
+            "updating": [
+              "UPDATING",
+              "progress"
+            ],
+            "detail": "/status/latestReadyRevisionName",
+            "transition": "lastTransitionTime",
+            "states": {
+              "True": [
+                "READY",
+                "healthy"
+              ],
+              "False": [
+                "NOT_READY",
+                "error"
+              ]
+            },
+            "fallback": "UNKNOWN",
+            "queryKey": "project",
+            "typeField": "type",
+            "statusField": "status"
+          },
+          {
+            "kind": "jobs",
+            "args": [
+              "run",
+              "jobs",
+              "list",
+              "--account",
+              "{identity}",
+              "--project",
+              "{target}",
+              "--limit=50",
+              "--format",
+              "json(metadata.name,metadata.labels,status.conditions,status.latestReadyRevisionName,status.latestCreatedRevisionName,status.observedGeneration,metadata.generation,status.latestCreatedExecution,metadata.creationTimestamp)",
+              "--quiet"
+            ],
+            "console": "https://console.cloud.google.com/run",
+            "name": "/metadata/name",
+            "region": "/metadata/labels/cloud.googleapis.com~1location",
+            "state": "/status/latestCreatedExecution/completionStatus",
+            "detail": "/status/latestCreatedExecution/name",
+            "timestamp": [
+              "/status/latestCreatedExecution/completionTimestamp",
+              "/status/latestCreatedExecution/creationTimestamp"
+            ],
+            "states": {
+              "EXECUTION_SUCCEEDED": [
+                "SUCCEEDED",
+                "healthy"
+              ],
+              "EXECUTION_FAILED": [
+                "FAILED",
+                "error"
+              ],
+              "EXECUTION_RUNNING": [
+                "RUNNING",
+                "progress"
+              ]
+            },
+            "fallback": "NO_EXECUTION_DATA",
+            "queryKey": "project"
+          },
+          {
+            "kind": "instances",
+            "args": [
+              "compute",
+              "instances",
+              "list",
+              "--account",
+              "{identity}",
+              "--project",
+              "{target}",
+              "--limit=50",
+              "--format",
+              "json(id,name,status,zone,creationTimestamp,machineType)",
+              "--quiet"
+            ],
+            "console": "https://console.cloud.google.com/compute/instances",
+            "name": "/name",
+            "region": "/zone",
+            "state": "/status",
+            "detail": "/machineType",
+            "lastSegment": true,
+            "health": {
+              "RUNNING": "healthy",
+              "PROVISIONING": "progress",
+              "STAGING": "progress"
+            },
+            "queryKey": "project"
+          }
+        ],
+        "projectKind": "project",
+        "projectLimit": 50,
+        "name": "/name"
+      },
+      "ui": {
+        "scope": {
+          "en": "Project ID (optional)",
+          "ko": "프로젝트 ID (선택)"
+        },
+        "provider": "GCP"
+      },
+      "targetRule": {
+        "maxLength": 63,
+        "alphabet": "abcdefghijklmnopqrstuvwxyz0123456789-",
+        "forbiddenStart": "-",
+        "matchScope": true,
+        "invalid": {
+          "en": "Check the project ID.",
+          "ko": "GCP 프로젝트 ID를 확인해 주세요."
+        },
+        "outside": {
+          "en": "The project is outside the scope registered for this account.",
+          "ko": "이 계정에 등록된 프로젝트 범위를 벗어났어요."
+        }
+      }
+    },
+    {
+      "id": "github",
+      "names": {
+        "en": "GitHub Actions",
+        "ko": "GitHub Actions"
+      },
+      "supportedKinds": [
+        "cli"
+      ],
+      "targets": false,
+      "consoleHosts": [
+        "github.com"
+      ],
+      "discovery": {
+        "binary": "gh",
+        "args": [
+          "auth",
+          "status",
+          "--json",
+          "hosts"
+        ],
+        "parser": "hostsJson",
+        "status": {
+          "en": "Signed in",
+          "ko": "로그인 확인"
+        },
+        "field": "login",
+        "root": "hosts",
+        "statusField": "state",
+        "success": "success",
+        "failed": {
+          "en": "Sign-in needed",
+          "ko": "로그인 필요"
+        },
+        "pooled": true,
+        "tokenEnv": [
+          "GH_TOKEN",
+          "GH_ENTERPRISE_TOKEN"
+        ]
+      },
+      "resources": {
+        "binary": "gh",
+        "args": [
+          "api",
+          "--hostname",
+          "{host}",
+          "user/repos?per_page=50&sort=updated"
+        ],
+        "check": {
+          "mode": "tokenLogin",
+          "token": [
+            "auth",
+            "token",
+            "--hostname",
+            "{host}",
+            "--user",
+            "{login}"
+          ],
+          "args": [
+            "api",
+            "--hostname",
+            "{host}",
+            "user"
+          ],
+          "field": "login",
+          "invalid": {
+            "en": "Choose the account again.",
+            "ko": "GitHub 계정을 다시 선택해 주세요."
+          },
+          "hostError": {
+            "en": "Check the GitHub host.",
+            "ko": "GitHub 호스트를 확인해 주세요."
+          },
+          "mismatch": {
+            "en": "The signed-in account does not match the selected account.",
+            "ko": "로그인 계정이 선택한 계정과 다릅니다."
+          }
+        },
+        "scopeFilter": "owner",
+        "id": "full_name",
+        "name": "full_name",
+        "status": "private",
+        "trueLabel": {
+          "en": "Private",
+          "ko": "비공개"
+        },
+        "falseLabel": {
+          "en": "Public",
+          "ko": "공개"
+        },
+        "note": {
+          "en": "Showing up to the first 50 results for the selected account. The global default account has not changed.",
+          "ko": "선택한 계정으로 조회했습니다. 최대 첫 50개이며, 전역 기본 계정은 변경하지 않았습니다."
+        }
+      },
+      "inventory": {
+        "strategy": "workflows"
+      },
+      "ui": {
+        "provider": "GitHub",
+        "identity": {
+          "en": "GitHub user@host",
+          "ko": "GitHub 사용자@호스트"
+        },
+        "example": "username@github.com",
+        "scope": {
+          "en": "Repository owner / organization (optional)",
+          "ko": "저장소 소유자 / 조직 (선택)"
+        }
+      }
+    },
+    {
+      "id": "vercel",
+      "names": {
+        "en": "Vercel",
+        "ko": "Vercel"
+      },
+      "supportedKinds": [
+        "cli",
+        "api-key"
+      ],
+      "targets": false,
+      "consoleHosts": [
+        "vercel.com"
+      ],
+      "discovery": {
+        "binary": "vercel",
+        "args": [
+          "whoami"
+        ],
+        "parser": "trimmedLine",
+        "status": {
+          "en": "Signed in",
+          "ko": "로그인 확인"
+        }
+      },
+      "resources": {
+        "binary": "vercel",
+        "args": [
+          "project",
+          "ls",
+          "--format",
+          "json"
+        ],
+        "scopeArgs": [
+          "--scope",
+          "{scope}"
+        ],
+        "check": {
+          "mode": "identityLine",
+          "args": [
+            "whoami"
+          ],
+          "mismatch": {
+            "en": "The signed-in Vercel account differs from the registered account and the global account will not be switched automatically.",
+            "ko": "현재 Vercel 로그인과 등록한 계정이 다릅니다. 전역 계정은 자동으로 변경하지 않습니다."
+          }
+        },
+        "list": "projects",
+        "id": "id",
+        "name": "name",
+        "status": "framework",
+        "note": {
+          "en": "Showing up to the first 50 results for the selected account. The global default account has not changed.",
+          "ko": "선택한 계정으로 조회했습니다. 최대 첫 50개이며, 전역 기본 계정은 변경하지 않았습니다."
+        }
+      },
+      "inventory": {
+        "strategy": "deploymentsApiOrCli",
+        "console": "https://vercel.com/deployments",
+        "path": "/v6/deployments?limit=30",
+        "teamsPath": "/v2/teams?limit=100",
+        "teamQuery": "teamId",
+        "scopePrefix": "team_",
+        "ignoreScope": "env:",
+        "args": [
+          "api",
+          "/v6/deployments?limit=30",
+          "--method",
+          "GET",
+          "--raw"
+        ],
+        "scopeArgs": [
+          "--scope",
+          "{scope}"
+        ],
+        "limit": 30,
+        "list": "deployments",
+        "kind": "deployment",
+        "state": "/readyState",
+        "fallbackState": "/state",
+        "id": "/uid",
+        "name": "/name",
+        "branch": "/meta/githubCommitRef",
+        "created": "/created",
+        "target": "/target",
+        "defaultTarget": "preview",
+        "next": "/pagination/next",
+        "health": {
+          "READY": "healthy",
+          "ERROR": "error",
+          "BUILDING": "progress",
+          "QUEUED": "progress",
+          "INITIALIZING": "progress"
+        },
+        "errors": {
+          "connect": {
+            "en": "The connection could not be initialized.",
+            "ko": "연결 초기화 실패"
+          },
+          "path": {
+            "en": "The lookup path is invalid.",
+            "ko": "조회 경로 오류"
+          },
+          "send": {
+            "en": "Check your network connection because the service could not be reached.",
+            "ko": "Vercel에 연결하지 못했어요. 네트워크를 확인해 주세요."
+          },
+          "read": {
+            "en": "The response could not be read.",
+            "ko": "Vercel 응답 읽기 실패"
+          },
+          "tooLarge": {
+            "en": "The response is too large.",
+            "ko": "Vercel 응답이 너무 커요."
+          },
+          "access": {
+            "en": "Check whether the token expired or team access is missing.",
+            "ko": "Vercel 토큰 만료 또는 팀 조회 권한을 확인해 주세요."
+          },
+          "rate": {
+            "en": "Try again later because you have reached the request limit.",
+            "ko": "Vercel 조회 한도에 도달했어요. 잠시 후 다시 시도해 주세요."
+          },
+          "invalid": {
+            "en": "The response format is invalid.",
+            "ko": "Vercel 응답 형식 오류"
+          },
+          "team": {
+            "en": "Check the team ID or exact team name in Accounts & Vault because the team could not be found.",
+            "ko": "Vercel 팀을 찾지 못했어요. 계정·금고에서 범위를 팀 ID 또는 정확한 팀 이름으로 확인해 주세요."
+          },
+          "teamId": {
+            "en": "The team ID response is invalid.",
+            "ko": "Vercel 팀 ID 응답 오류"
+          },
+          "list": {
+            "en": "The deployment list is invalid.",
+            "ko": "Vercel 배포 목록 형식 오류"
+          },
+          "branch": {
+            "en": "No branch information",
+            "ko": "브랜치 정보 없음"
+          },
+          "http": {
+            "en": "The lookup failed with HTTP {code}.",
+            "ko": "Vercel 조회 실패 (HTTP {code})"
+          }
+        },
+        "note": {
+          "en": "Up to 30 recent deployments. Readiness reflects deployment status only. Check traffic and error rates separately.",
+          "ko": "최근 배포 최대 30개 · 배포 준비 상태이며 실제 트래픽·장애율은 별도 확인이 필요해요."
+        },
+        "teamFields": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "teamList": "teams",
+        "teamId": "id",
+        "mismatch": {
+          "en": "Reconnect in Accounts & Vault because the signed-in CLI account does not match the registered account.",
+          "ko": "현재 Vercel CLI 계정이 등록한 계정과 달라요. 계정·금고에서 다시 연결해 주세요."
+        }
+      },
+      "ui": {
+        "releases": true,
+        "provider": "Vercel"
+      },
+      "apiKey": {
+        "origin": "https://api.vercel.com",
+        "overrideEnv": "T2E_VERCEL_API_BASE",
+        "legacyProviders": [
+          "deployment",
+          "cloudResources"
+        ],
+        "connectorServices": [
+          "vercel-deploy",
+          "vercel-resources"
+        ],
+        "missing": {
+          "en": "Connect this organization’s account in the deployment connector first.",
+          "ko": "배포 커넥터에서 이 조직의 Vercel 계정을 먼저 연결해 주세요."
+        }
+      }
+    },
+    {
+      "id": "oci",
+      "names": {
+        "en": "Oracle",
+        "ko": "Oracle"
+      },
+      "supportedKinds": [
+        "cli"
+      ],
+      "targets": false,
+      "consoleHosts": [
+        "cloud.oracle.com"
+      ],
+      "discovery": {
+        "binary": "oci",
+        "args": [],
+        "parser": "iniProfiles",
+        "status": {
+          "en": "Configuration found · Authentication check needed",
+          "ko": "설정 발견 · 인증 확인 필요"
+        },
+        "path": ".oci/config",
+        "scopeKey": "tenancy"
+      },
+      "resources": {
+        "binary": "oci",
+        "args": [
+          "iam",
+          "compartment",
+          "list",
+          "--profile",
+          "{identity}",
+          "--auth",
+          "{auth}",
+          "--compartment-id",
+          "{scope}",
+          "--limit",
+          "50",
+          "--output",
+          "json"
+        ],
+        "auth": {
+          "key": "security_token_file",
+          "present": "security_token",
+          "absent": "api_key"
+        },
+        "list": "data",
+        "empty": {
+          "data": []
+        },
+        "invalid": {
+          "en": "The response has an unexpected format.",
+          "ko": "Oracle 응답 형식이 예상과 다릅니다."
+        },
+        "requireScope": {
+          "en": "Enter the tenancy or compartment OCID to check.",
+          "ko": "조회할 테넌시 또는 컴파트먼트 OCID를 입력해 주세요."
+        },
+        "id": "id",
+        "name": "name",
+        "status": "lifecycle-state",
+        "note": {
+          "en": "Showing up to the first 50 results for the selected account. The global default account has not changed.",
+          "ko": "선택한 계정으로 조회했습니다. 최대 첫 50개이며, 전역 기본 계정은 변경하지 않았습니다."
+        }
+      },
+      "inventory": {
+        "strategy": "cliInstances",
+        "args": [
+          "compute",
+          "instance",
+          "list",
+          "--profile",
+          "{identity}",
+          "--auth",
+          "{auth}",
+          "--compartment-id",
+          "{scope}",
+          "--limit",
+          "50",
+          "--output",
+          "json",
+          "--query",
+          "data[].{id:id,name:\"display-name\",state:\"lifecycle-state\",region:\"region\",shape:shape,created:\"time-created\"}"
+        ],
+        "console": "https://cloud.oracle.com/compute/instances",
+        "limit": 50,
+        "kind": "instance",
+        "name": "/name",
+        "id": "/id",
+        "region": "/region",
+        "detail": "/shape",
+        "state": "/state",
+        "health": {
+          "RUNNING": "healthy",
+          "PROVISIONING": "progress",
+          "STARTING": "progress",
+          "STOPPING": "progress"
+        },
+        "requireScope": {
+          "en": "Register a compartment scope.",
+          "ko": "Oracle 컴파트먼트 범위를 등록해 주세요."
+        },
+        "invalid": {
+          "en": "The response format is invalid.",
+          "ko": "Oracle 응답 형식 오류"
+        },
+        "invalidList": {
+          "en": "The server list is invalid.",
+          "ko": "Oracle 서버 목록 형식 오류"
+        },
+        "note": {
+          "en": "Up to 50 results in the registered region and compartment. RUNNING indicates VM power only. Check Docker and app deployments inside the server separately.",
+          "ko": "등록 프로필의 리전·컴파트먼트만 조회 · 최대 50개. RUNNING은 VM 전원 상태이며 서버 안의 Docker·앱 배포 성공을 뜻하지 않아요."
+        },
+        "empty": []
+      },
+      "ui": {
+        "identity": {
+          "en": "OCI profile",
+          "ko": "OCI 프로필"
+        },
+        "scope": {
+          "en": "Tenancy or compartment OCID",
+          "ko": "테넌시 또는 컴파트먼트 OCID"
+        },
+        "releases": true,
+        "provider": "Oracle"
+      }
+    }
+  ],
+  "scrubEnv": [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "VERCEL_TOKEN"
+  ],
+  "ui": {
+    "defaultService": "github",
+    "linkKey": "github",
+    "workflowActivity": "T2E · github_actions",
+    "workflowKind": "github-actions",
+    "kinds": {
+      "repository": {
+        "en": "Repository",
+        "ko": "저장소"
+      },
+      "project": {
+        "en": "Project",
+        "ko": "프로젝트"
+      },
+      "services": {
+        "en": "Cloud Run",
+        "ko": "Cloud Run"
+      },
+      "instances": {
+        "en": "Compute VM",
+        "ko": "Compute VM"
+      },
+      "instance": {
+        "en": "Compute VM",
+        "ko": "Compute VM"
+      },
+      "deployment": {
+        "en": "Deployment",
+        "ko": "배포"
+      },
+      "jobs": {
+        "en": "Cloud Run jobs",
+        "ko": "Cloud Run 작업"
+      }
+    },
+    "providerOrder": [
+      "github",
+      "gcp",
+      "oci",
+      "vercel"
+    ],
+    "cliKind": "cli",
+    "cliServices": [
+      "github",
+      "gcp",
+      "oci"
+    ],
+    "tokenService": "vercel",
+    "parents": [
+      "project",
+      "repository"
+    ],
+    "activities": [
+      "T2E · deployments",
+      "T2E · cloud_builds",
+      "T2E · cloud_releases"
+    ]
+  }
+}

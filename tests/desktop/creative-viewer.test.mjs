@@ -2,19 +2,16 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { uiClock } from "../support/ui-clock.mjs";
 import { installDirect, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { personalOnly } from "./conversation-helpers.mjs";
+import { nextTask } from "./dom-fixture.mjs";
 
 const pixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
   "base64",
 );
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
 
 async function creativeStudio() {
   const read = async (path) => JSON.parse(await readFile(join("addons/creative-studio", path)));
@@ -25,7 +22,7 @@ async function creativeStudio() {
 }
 
 async function workbenchList(t) {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   await installDirect(app, await creativeStudio(), "local:/synthetic/creative-studio");
   await mkdir(join(app.root, "Gallery"));
   const folder = await realpath(join(app.root, "Gallery"));
@@ -49,12 +46,7 @@ async function workbenchList(t) {
   });
   const h = ui(view);
   await view.click("오늘");
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-    "composer",
-  );
-  h.type(composer, "/create");
-  await view.click("요청 보내기");
+  await h.today("/create");
   await view.find(() => h.tabs().includes("생성 현황"), "creative panel");
   const items = await view.find(() => {
     const body = h.activeBody();
@@ -66,6 +58,11 @@ async function workbenchList(t) {
   return { app, view, h, items, shown: items.map((b) => b.textContent.trim()) };
 }
 const gallery = (view) => view.doc.querySelector("dialog.asset-gallery[open]");
+const asked = (app, command) => app.backend.calls.some((c) => c.command === command);
+async function answeredSoFar(app) {
+  await app.backend.invoke("change_events_active");
+  await new Promise((resolve) => setImmediate(resolve));
+}
 const zoomText = (view) =>
   [...gallery(view).querySelectorAll("footer span")].map((s) => s.textContent).join("");
 
@@ -82,7 +79,7 @@ test("an image preview from the workbench creative list opens as a full-window m
   assert.equal(button("화면에 맞춤").disabled, true);
   for (let i = 0; i < 40 && !button("확대").disabled; i++) {
     button("확대").click();
-    await new Promise((r) => setTimeout(r, 0));
+    await nextTask();
   }
   assert.equal(zoomText(view), "800%");
   assert.equal(button("확대").disabled, true, "zoom stops at 8x");
@@ -115,24 +112,41 @@ test("Next in the enlarged view follows the on-screen order and Keep in panel cl
   assert.equal(h.tabs().at(-1), "생성 현황");
 });
 
-test("old studio links open the results panel on home without an installed package", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations }, path: "/#studio" });
-  const { view } = app;
-  await view.find(
-    () => view.doc.querySelector("main.page-home") && view.doc.querySelector(".generation-panel"),
-    "legacy link",
-  );
-  assert.equal(view.doc.defaultView.location.hash, "#today");
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  assert.ok(view.doc.querySelector(".generation-panel"));
-  assert.ok(!view.doc.body.textContent.includes("크리에이티브"));
-  assert.ok(!view.doc.querySelector(".generation-panel textarea"));
+test("an old studio link opens the generation panel on Today without an installed package, at launch and from another page", async (t) => {
+  const arrivals = {
+    "at launch": () =>
+      openApp(t, { language: "ko", sections: { organizations: personalOnly }, path: "/#studio" }),
+    "from another page": async () => {
+      const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
+      const { view } = app;
+      view.doc.defaultView.location.hash = "skills";
+      await view.find(() => view.doc.querySelector("main.page-skills"), "skills page");
+      view.doc.defaultView.location.hash = "studio";
+      return app;
+    },
+  };
+  for (const [arrival, open] of Object.entries(arrivals)) {
+    const app = await open();
+    const { view } = app;
+    await view.find(
+      () => view.doc.querySelector("main.page-home") && view.doc.querySelector(".generation-panel"),
+      `legacy link ${arrival}`,
+    );
+    assert.equal(view.doc.defaultView.location.hash, "#today", arrival);
+    assert.ok(ui(view).tabs().includes("생성 현황"), arrival);
+    await view.find(
+      () => asked(app, "creative_index") && asked(app, "creative_action"),
+      `results and progress read by the panel ${arrival}`,
+    );
+    await answeredSoFar(app);
+    assert.ok(view.doc.querySelector(".generation-panel"), arrival);
+  }
 });
 
 test("the active bot can ask for progress and sees only its own jobs first", async (t) => {
   const app = await openApp(t, {
     language: "ko",
-    sections: { organizations },
+    sections: { organizations: personalOnly },
     commands: {
       creative_action: ({ request }) => {
         const thread = request.thread || "other";
@@ -175,7 +189,7 @@ test("the active bot can ask for progress and sees only its own jobs first", asy
 });
 
 test("the composer menu opens progress and a collapsed panel stops loading the gallery", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
   const { view } = app;
   await view.click("오늘");
   await view.click("추가 메뉴");
@@ -187,8 +201,11 @@ test("the composer menu opens progress and a collapsed panel stops loading the g
   await view.find(() => reads() > 0, "visible gallery");
   await view.click("패널 접기");
   await view.find(() => !view.doc.querySelector(".generation-panel"), "closed panel");
+  const clock = uiClock({ minimum: 1 });
+  clock.attach(view.doc.defaultView);
   const before = reads();
   view.emit("t2e:jobs");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await answeredSoFar(app);
+  await clock.advance(1000);
   assert.equal(reads(), before);
 });

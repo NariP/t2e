@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   conversationApp,
-  dom,
+  openProject,
   problems,
   projectWith,
   runs,
@@ -14,11 +14,8 @@ const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 7
 test("files chosen, a pasted image and a dropped file wait under the composer, a removed one is left out, and only the next message carries them to the runner", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
+  const { view, ui } = await openProject(app);
   const w = ui.w;
-  await ui.openProjects();
-  await ui.click("sample-app");
   const form = await until(() => view.doc.querySelector("form.work-compose"), "composer form");
   const picker = form.querySelector('input[type="file"][aria-label="첨부 파일 선택"]');
   Object.defineProperty(picker, "files", {
@@ -69,10 +66,7 @@ test("files chosen, a pasted image and a dropped file wait under the composer, a
   assert.equal(second.options.attachments, undefined, "earlier files are not sent again");
   assert.deepEqual(problems(app), []);
 
-  const reopened = await app.restart();
-  const again = dom(reopened);
-  await again.openProjects();
-  await again.click("sample-app");
+  const { view: reopened, ui: again } = await openProject(app);
   await again.openSession("Review these files");
   const sent = () =>
     [...reopened.doc.querySelectorAll(".sent-attachments")].map((box) =>

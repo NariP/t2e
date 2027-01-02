@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { botApp, helpers, noErrors, options, screen, until } from "./bot-helpers.mjs";
+import {
+  botApp,
+  helpers,
+  noErrors,
+  options,
+  screen,
+  taskFinishedAt,
+  until,
+} from "./bot-helpers.mjs";
 
 test("a bot plans steps, hands at most three at once to a project, reports a finished task first in its chat, frees stopped slots and archives finished work after 30 minutes", async (t) => {
   const app = await botApp(t);
@@ -22,15 +30,30 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
   });
   const box = await s.openBot("Builder");
   await s.say(box, "계획을 세워 줘");
-  const plan = () => s.doc().querySelector('[aria-label="Site refresh 진척"]');
-  await until(() => plan(), "plan card");
-  await until(() => plan().textContent.includes("0/2 끝남"), "plan progress");
-  assert.match(plan().textContent, /Copy pass.*시작 전 · 맡길 수 있음/);
-  assert.match(plan().textContent, /Image pass.*앞 task 기다림/);
-  const [saved] = (await h.ask({ kind: "bots" })).find((b) => b.id === bot).plans;
+  const saved = await until(
+    async () => (await h.ask({ kind: "bots" })).find((b) => b.id === bot)?.plans?.[0],
+    "saved plan",
+  );
+  assert.deepEqual(
+    saved.steps.map((step) => [step.title, step.after]),
+    [
+      ["Copy pass", []],
+      ["Image pass", ["s1"]],
+    ],
+  );
+  const plan = () =>
+    [...s.doc().querySelectorAll(".bot-board .bot-tasklist-section")].find((el) =>
+      el.textContent.includes("Site refresh"),
+    );
   const run = (requestId, prompt, extra = {}) => ({
     action: "bot_run",
-    args: { projectId: site, prompt, requestId, ...extra },
+    args: {
+      projectId: site,
+      prompt,
+      requestId,
+      changes: [],
+      ...extra,
+    },
   });
   await h.tools({
     "첫 단계를 맡겨 줘": [run("copy-pass", "Copy pass work", { planId: saved.id, stepId: "s1" })],
@@ -70,7 +93,11 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
   app.view.emit("t2e:jobs");
   await until(async () => (await replies()).some((m) => m.text === "Copy summary"), "one summary");
   assert.equal((await replies()).length, 4);
-  assert.ok(!(await h.feed(chat.id)).some((m) => m.text.startsWith("[봇 보고]")));
+  assert.ok(
+    !(await h.feed(chat.id)).some(
+      (m) => m.text.startsWith("[Bot report]") || m.text.startsWith("[봇 보고]"),
+    ),
+  );
   const details = await until(
     () => s.doc().querySelector(".bot-chat-pane details.task-result"),
     "task result",
@@ -90,8 +117,12 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
       s.doc().querySelector(".bot-chat-pane")?.textContent.includes("Local runner response"),
     "result report on screen",
   );
-  await until(() => plan()?.textContent.includes("1/2 끝남"), "plan progress after the step");
-  assert.match(plan().textContent, /Image pass.*시작 전 · 맡길 수 있음/);
+  await until(() => plan()?.textContent.includes("1/2 완료"), "plan progress after the step");
+  assert.match(plan().closest(".bot-board").textContent, /Image pass/u);
+  assert.match(plan().textContent, /Site refresh/u);
+  const [updated] = (await h.ask({ kind: "bots" })).find((b) => b.id === bot).plans;
+  assert.equal(updated.steps[0].sessionId, first.id);
+  assert.equal(updated.steps[1].sessionId, null);
   await s.say(box, "남은 하나를 다시 맡겨 줘");
   await until(async () => (await tasks()).length === 4, "freed slot used");
   const two = (await tasks()).find((x) => x.name === "Extra two");
@@ -106,9 +137,10 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
   );
   await s.say(box, "하나 더 맡겨 줘");
   await until(async () => (await tasks()).length === 5, "slot freed by the stop");
-  const now = Math.floor(Date.now() / 1000);
-  assert.equal(await app.backend.invoke("fixture_archive_tick", { at: now + 1700 }), 0);
-  assert.equal(await app.backend.invoke("fixture_archive_tick", { at: now + 1900 }), 1);
+  const finished = taskFinishedAt(app, first.id);
+  assert.equal(typeof finished, "number", "the first task has a finish time");
+  assert.equal(await app.backend.invoke("fixture_archive_tick", { at: finished + 1700 }), 0);
+  assert.equal(await app.backend.invoke("fixture_archive_tick", { at: finished + 1900 }), 1);
   assert.equal((await tasks()).find((x) => x.id === first.id).detail, "archived");
   app.view.emit("t2e:jobs");
   await until(
@@ -122,8 +154,7 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
     null,
   );
   assert.equal((await replies()).filter((m) => m.text === "Copy summary").length, 1);
-  const again = await s.openBot("Builder");
-  assert.ok(again);
+  await s.openBot("Builder");
   await until(
     () =>
       board()?.textContent.includes("Extra one") && !board().textContent.includes("Copy pass work"),

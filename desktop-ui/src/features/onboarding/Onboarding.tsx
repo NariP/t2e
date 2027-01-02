@@ -1,35 +1,31 @@
+import { PackRow } from "@/components/language-pack-controls";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { type Copy, errorMessage, ignoreOptional } from "@/lib/error-text";
+import { displayLanguage, ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
+import { usePacks } from "@/lib/language-packs";
 import type { RunnerProfilesStatus } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
-import { useAction } from "@/lib/use-action";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { useDirectory } from "../organizations/store";
+import { textFor } from "@/lib/translation";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { GitDraft } from "../organizations/GitProfileSettings";
+import { ChromePicker, ScopedChrome, useTask } from "./ChromeStep";
+import { CliInstallGuide } from "./CliInstallGuide";
 import { GitStep } from "./GitStep";
 import { GuideActions, type GuideStep, GuideStepper } from "./GuideStepper";
-import { ProfileRow } from "./ProfileRow";
 import { ProviderCards, providerChoices } from "./ProviderCards";
 import { guide } from "./bridge";
-import {
-  type ChromeProfile,
-  type EnginesStatus,
-  type GuideState,
-  type Language,
-  type LoginEvent,
-  type LoginState,
-  type PairTicket,
-  type RunnerId,
-  runnerChoices,
-} from "./model";
+import type { EnginesStatus, GuideState, Language, LoginEvent, RunnerId } from "./model";
+import { providerName } from "./runner-definitions";
+
+const LANGUAGE_NAMES: Record<Language, string> = { en: "English", ko: "한국어" };
+const TEXT_BUTTON = "h-auto p-0 text-[13px] text-foreground underline";
 
 function useGuideState() {
   const [state, setState] = useState<GuideState | null>(null);
@@ -70,6 +66,7 @@ function useGuideState() {
 }
 
 function useProviders(active: boolean) {
+  const t = useText();
   const hide = useHide();
   type Status = [EnginesStatus | null, RunnerProfilesStatus | null];
   const [status, setStatus] = useState<Status | null>(null);
@@ -85,281 +82,8 @@ function useProviders(active: boolean) {
       live = false;
     };
   }, [active, status]);
-  const choices = status ? providerChoices(...status, hide) : [];
-  return { choices, reset: () => setStatus(null) };
-}
-
-function useTask(failureId: string, fallback: Copy) {
-  const { busy, error, run } = useAction<unknown>(null);
-  return {
-    busy,
-    error,
-    run: (task: () => Promise<void>) =>
-      run(
-        () => {
-          clearFailure(failureId);
-          return task();
-        },
-        (cause) => {
-          notifyFailure(failureId, cause, fallback);
-          return cause;
-        },
-      ),
-  };
-}
-
-type PendingPair = { organization: string; profile: ChromeProfile; ticket: PairTicket };
-
-function ChromePicker({
-  organization,
-  state,
-  autoOpen = false,
-  onPaired,
-}: {
-  organization: string;
-  state: GuideState;
-  autoOpen?: boolean;
-  onPaired?: (org: string) => void;
-}) {
-  const ko = state.language === "ko";
-  const [candidates, setCandidates] = useState<ChromeProfile[] | null>(null);
-  const [pending, setPending] = useState<PendingPair | null>(null);
-  const [notice, setNotice] = useState("");
-  const task = useTask("onboarding-chrome", {
-    ko: "Chrome 프로필을 연결하지 못했어요.",
-    en: "Could not complete Chrome pairing.",
-  });
-  const profiles = state.chrome[organization] ?? [];
-  const available = candidates?.filter(({ id }) => !profiles.some((item) => item.id === id));
-  const open = useCallback(async () => {
-    setCandidates(await guide.profiles());
-    setNotice("");
-  }, []);
-  useEffect(() => {
-    if (!autoOpen) return;
-    let active = true;
-    guide.profiles().then(
-      (list) => {
-        if (active) setCandidates(list);
-      },
-      (cause) => {
-        if (active) {
-          const failed = {
-            ko: "Chrome 프로필을 찾지 못했어요.",
-            en: "Could not list Chrome profiles.",
-          };
-          setNotice(errorMessage(cause, failed, state.language ?? "en"));
-          notifyFailure("onboarding-chrome-profiles", cause, failed);
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [autoOpen, state.language]);
-  return (
-    <div>
-      {profiles.length === 0 ? (
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {ko ? "연결된 Chrome 프로필이 없어요." : "No Chrome profiles connected."}
-        </p>
-      ) : (
-        <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
-          {profiles.map((profile) => (
-            <ProfileRow
-              key={profile.id}
-              profile={profile}
-              same={profiles}
-              action={ko ? "연결 해제" : "Disconnect"}
-              busy={task.busy}
-              onAction={() =>
-                task.run(async () => {
-                  await guide.revoke(organization, profile);
-                })
-              }
-            />
-          ))}
-        </ul>
-      )}
-      {!pending && candidates === null && (
-        <Button disabled={task.busy} onClick={() => task.run(open)}>
-          {ko ? "Chrome 프로필 연결" : "Connect a Chrome profile"}
-        </Button>
-      )}
-      {!pending && candidates !== null && (
-        <div className="mt-2 flex flex-col gap-1.5 text-[13px]">
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko ? "연결할 Chrome 프로필을 고르세요." : "Choose a Chrome profile to pair."}
-          </p>
-          {!candidates.length && (
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {ko
-                ? "이 Mac에서 Chrome 프로필을 찾지 못했어요. Chrome에서 프로필을 만든 뒤 다시 열어 주세요."
-                : "No profiles found on this Mac. Create a profile in Chrome and try again."}
-            </p>
-          )}
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {available?.map((profile) => (
-              <ProfileRow
-                key={profile.id}
-                profile={profile}
-                same={candidates}
-                action={ko ? "연결" : "Pair"}
-                busy={task.busy}
-                onAction={() =>
-                  task.run(async () => {
-                    const ticket = await guide.beginPair(organization, profile);
-                    setPending({ organization, profile, ticket });
-                  })
-                }
-              />
-            ))}
-          </ul>
-          <Button
-            className="self-start"
-            size="sm"
-            variant="ghost"
-            disabled={task.busy}
-            onClick={() => {
-              setCandidates(null);
-              setNotice("");
-            }}
-          >
-            {ko ? "취소" : "Cancel"}
-          </Button>
-        </div>
-      )}
-      {pending && (
-        <div>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko
-              ? `${pending.profile.name}에서 티투이 확장을 열고 코드를 입력하세요.`
-              : `Open the T2E extension in ${pending.profile.name} and enter this code.`}
-          </p>
-          <output className="text-[13px] text-muted-foreground">{pending.ticket.code}</output>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko
-              ? `유효 시간 ${pending.ticket.expiresInSeconds}초`
-              : `Valid for ${pending.ticket.expiresInSeconds} seconds.`}
-          </p>
-          <details>
-            <summary>{ko ? "확장 설치" : "Install the extension"}</summary>
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {ko
-                ? "압축 파일이면 먼저 풀고, Chrome 확장 관리 화면에서 개발자 모드를 켜고 압축해제된 확장 프로그램을 로드하세요."
-                : "Extract the package if zipped, enable Developer mode in Chrome Extensions, then choose Load unpacked."}
-            </p>
-            <code>{pending.ticket.packagePath}</code>
-          </details>
-          <Button
-            disabled={task.busy}
-            onClick={() =>
-              task.run(async () => {
-                const status = await guide.verifyPair(pending.organization, pending.profile);
-                if (status === "paired" || status === "paused") {
-                  setCandidates(null);
-                  setPending(null);
-                  setNotice("");
-                  onPaired?.(pending.organization);
-                } else if (status === "disconnected") {
-                  setPending(null);
-                  setNotice(
-                    ko
-                      ? "코드가 만료됐어요. 프로필을 다시 선택해 주세요."
-                      : "The code expired. Select the profile to try again.",
-                  );
-                } else
-                  setNotice(
-                    ko
-                      ? "확장에서 코드 입력을 기다리고 있어요."
-                      : "Waiting for the code in the extension.",
-                  );
-              })
-            }
-          >
-            {ko ? "연결 확인" : "Check connection"}
-          </Button>
-          <Button
-            variant="outline"
-            disabled={task.busy}
-            onClick={() =>
-              task.run(async () => {
-                await guide.revoke(pending.organization, pending.profile);
-                setPending(null);
-                setCandidates(null);
-                setNotice("");
-              })
-            }
-          >
-            {ko ? "취소" : "Cancel"}
-          </Button>
-        </div>
-      )}
-      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
-      {task.error != null && (
-        <ErrorLine
-          error={task.error}
-          failed={ko ? "Chrome 연결을 마치지 못했어요." : "Could not complete Chrome pairing."}
-        />
-      )}
-    </div>
-  );
-}
-
-function ScopedChrome({
-  state,
-  autoOpen,
-  onPaired,
-}: { state: GuideState; autoOpen?: boolean; onPaired?: (org: string) => void }) {
-  const { directory, error } = useDirectory();
-  const [selection, setSelection] = useState("");
-  const ko = state.language === "ko";
-  if (error)
-    return (
-      <ErrorLine
-        error={error}
-        failed={ko ? "조직 목록을 불러오지 못했어요." : "Could not load organizations."}
-      />
-    );
-  if (!directory)
-    return (
-      <output className="text-[13px] text-muted-foreground">
-        {ko ? "조직 불러오는 중…" : "Loading organizations…"}
-      </output>
-    );
-  const selected = directory.organizations.some((org) => org.id === selection) ? selection : "";
-  const current =
-    directory.current ??
-    (directory.organizations.length === 1
-      ? (directory.organizations[0]?.id ?? selected)
-      : selected);
-  return (
-    <div>
-      {!directory.current && directory.organizations.length > 1 && (
-        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-          {ko ? "조직" : "Organization"}{" "}
-          <Select
-            label={ko ? "조직" : "Organization"}
-            value={current}
-            onValueChange={setSelection}
-            options={[
-              { value: "", label: ko ? "조직 선택" : "Choose an organization" },
-              ...directory.organizations.map((org) => ({ value: org.id, label: org.name })),
-            ]}
-          />
-        </Label>
-      )}
-      {current && (
-        <ChromePicker
-          key={current}
-          organization={current}
-          state={state}
-          autoOpen={autoOpen}
-          onPaired={onPaired}
-        />
-      )}
-    </div>
-  );
+  const choices = status ? providerChoices(...status, hide, t) : [];
+  return { choices, nodeNotice: status?.[0]?.nodeNotice, reset: () => setStatus(null) };
 }
 
 export function BrowserConnections({ organization }: { organization?: string } = {}) {
@@ -374,13 +98,15 @@ export function BrowserConnections({ organization }: { organization?: string } =
         }}
       />
     );
-  if (!state) return <output className="text-[13px] text-muted-foreground">Loading…</output>;
+  const t = textFor(state?.language ?? displayLanguage());
+  if (!state)
+    return (
+      <output className="text-[13px] text-muted-foreground">{t("Loading…", "불러오는 중…")}</output>
+    );
   return (
     <Card className="gap-4 rounded-[14px] py-5 shadow-none">
       <CardHeader className="px-5">
-        <CardTitle className="text-[15px]">
-          {state.language === "ko" ? "Chrome 프로필" : "Chrome profiles"}
-        </CardTitle>
+        <CardTitle className="text-[15px]">{t("Chrome profiles", "Chrome 프로필")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-3 px-5">
         {organization ? (
@@ -395,7 +121,7 @@ export function BrowserConnections({ organization }: { organization?: string } =
 
 export function Onboarding({
   embedded = false,
-  language: displayLanguage = "en",
+  language: shownLanguage = "en",
   button: Action = Button,
   input: CodeInput = Input,
   providerIcon: ProviderIcon,
@@ -404,18 +130,17 @@ export function Onboarding({
   language?: Language;
   button?: typeof Button;
   input?: React.ComponentType<
-    Pick<React.ComponentProps<"input">, "value" | "onChange" | "placeholder">
+    Pick<React.ComponentProps<"input">, "value" | "onChange" | "placeholder" | "aria-label">
   >;
   providerIcon?: React.ComponentType<{ provider: RunnerId }>;
 } = {}) {
   const { state, error } = useGuideState();
-  const failure = {
-    ko: "연결 작업을 마치지 못했어요.",
-    en: "Could not complete the connection step.",
-  };
-  const task = useTask("onboarding-action", failure);
+  const task = useTask();
   const [git, setGit] = useState({ ready: false, busy: false });
   const [gitOrg, setGitOrg] = useState("");
+  const [gitDraft, setGitDraft] = useState<GitDraft>({ open: false, org: "", name: "", email: "" });
+  const [missingRunner, setMissingRunner] = useState<RunnerId | null>(null);
+  const packs = usePacks();
   const [step, setStep] = useState<GuideStep | null>(null);
   const [selectedRunner, setSelectedRunner] = useState<RunnerId | null>(null);
   const afterAI = state?.language ? 3 : 2;
@@ -429,6 +154,8 @@ export function Onboarding({
   const startingRef = useRef<{ runner: RunnerId; events: LoginEvent[] } | null>(null);
 
   const connected = providers.choices.filter((choice) => choice.signedIn);
+  const allMissing =
+    providers.choices.length > 0 && providers.choices.every((choice) => !choice.installed);
   const completeLogin = async (runner: RunnerId) => {
     await guide.recordRunner(runner);
     setSelectedRunner(runner);
@@ -438,7 +165,6 @@ export function Onboarding({
     setLogin(null);
     setCode("");
     setLoginError(null);
-    clearFailure("onboarding-login");
   };
 
   const applyLoginEvent = useEffectEvent((payload: LoginEvent) => {
@@ -447,10 +173,6 @@ export function Onboarding({
         () => completeLogin(payload.runner),
         async (cause) => {
           setLoginError(cause);
-          notifyFailure("onboarding-login", cause, {
-            ko: "AI 연결 상태를 저장하지 못했어요.",
-            en: "Could not save the AI connection.",
-          });
         },
       );
       return;
@@ -465,12 +187,7 @@ export function Onboarding({
       activeLoginRef.current = null;
       setLogin(null);
       setCode("");
-      const cause = payload.message || "Sign-in did not complete.";
-      setLoginError(cause);
-      notifyFailure("onboarding-login", cause, {
-        ko: "AI 구독에 로그인하지 못했어요.",
-        en: "Could not sign in to the AI subscription.",
-      });
+      setLoginError(payload.message || "Sign-in did not complete.");
       return;
     }
     const next = { ...payload, url: payload.url ?? activeLoginRef.current?.url };
@@ -491,28 +208,23 @@ export function Onboarding({
     if (activeLoginRef.current?.id === payload.id) applyLoginEvent(payload);
   });
 
+  const selectedLanguage = state?.language ?? shownLanguage;
+  const t = textFor(selectedLanguage);
   if (error != null)
     return (
       <ErrorLine
         error={error}
-        failed={
-          displayLanguage === "ko"
-            ? "연결 상태를 불러오지 못했어요."
-            : "Could not load connection settings."
-        }
+        failed={t("Could not load connection settings.", "연결 상태를 불러오지 못했어요.")}
       />
     );
   if (!state)
     return (
-      <output className="text-[13px] text-muted-foreground">
-        {displayLanguage === "ko" ? "불러오는 중…" : "Loading…"}
-      </output>
+      <output className="text-[13px] text-muted-foreground">{t("Loading…", "불러오는 중…")}</output>
     );
-  const ko = (state.language ?? displayLanguage) === "ko";
-  const runnerName = runnerChoices.find((item) => item.id === state.runner)?.name;
+
+  const runnerName = state.runner ? providerName(state.runner) : "";
   const startSignIn = async (runner: RunnerId) => {
     setLoginError(null);
-    clearFailure("onboarding-login");
     setCode("");
     startingRef.current = { runner, events: [] };
     const started = await attempt(
@@ -549,156 +261,199 @@ export function Onboarding({
     setLogin(null);
     setCode("");
   };
-  const language = async (value: Language) => {
-    await guide.language(value);
-    setStep(null);
-    signals.language.send(value);
+  const chooseLanguage = async (value: Language) => {
+    if (packs.status) await packs.choose(value);
+    else await guide.language(value);
+    setStep(packs.status && !state.guideFinished ? 3 : null);
+    if (!packs.status) signals.language.send(value);
   };
   async function finish() {
     await guide.finish();
   }
   const { guideFinished: finished } = state;
-  const shouldShowRunner = !finished && currentStep !== 1 && currentStep !== 4 && !!runnerName;
   const saved = connected.find((choice) => choice.id === state.runner);
   const selected = selectedRunner ?? saved?.id ?? connected[0]?.id ?? state.runner;
   const canContinue = connected.some((choice) => choice.id === selected);
-  const isContinueDisabled = task.busy || !!login || !canContinue;
+  const needsCode = login?.state === "needs_code";
+  const isWaitingForBrowser = !!login && !needsCode;
+  const canSubmit = needsCode ? !!code.trim() : canContinue;
+  const isContinueDisabled = task.busy || isWaitingForBrowser || !canSubmit;
   const paired = Object.values(state.chrome ?? {}).some((profiles) => profiles.length > 0);
 
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
-  const loginStatusText = (current: LoginState) => {
-    if (current === "starting") return ko ? "로그인을 준비하고 있어요…" : "Starting sign-in…";
-    if (current === "needs_code")
-      return ko
-        ? "브라우저에 표시된 인증 코드를 입력해 주세요."
-        : "Enter the authorization code shown in your browser.";
-    return ko ? "브라우저에서 로그인을 완료해 주세요…" : "Finish signing in in your browser…";
-  };
   const body = (
     <>
-      {!finished && <GuideStepper step={currentStep} ko={ko} />}
+      {!finished && <GuideStepper step={currentStep} language={selectedLanguage} />}
       <div className="guide-body">
-        {shouldShowRunner && (
-          <output className="text-[13px] text-muted-foreground">
-            {ko ? `${runnerName} 연결됨` : `${runnerName} connected`}
-          </output>
-        )}
         {shouldShowProviders && (
           <>
+            {providers.nodeNotice && <output>{providers.nodeNotice}</output>}
             <ProviderCards
               choices={providers.choices}
               button={Action}
               providerIcon={ProviderIcon}
-              ko={ko}
+              language={selectedLanguage}
               selected={selected}
+              busy={login?.runner ?? null}
               disabled={task.busy || !!login}
               onSelect={(choice) => {
-                if (choice.signedIn) setSelectedRunner(choice.id);
-                else void task.run(() => startSignIn(choice.id));
+                if (choice.signedIn) {
+                  setMissingRunner(null);
+                  setSelectedRunner(choice.id);
+                } else if (!choice.installed) setMissingRunner(choice.id);
+                else {
+                  setMissingRunner(null);
+                  void task.run(() => startSignIn(choice.id));
+                }
               }}
             />
-            {login && (
-              <div className="guide-login-progress flex flex-col gap-3 rounded-lg border border-border bg-secondary/40 p-3">
-                <output className="text-[13px] leading-relaxed text-foreground">
-                  {loginStatusText(login.state)}
-                </output>
-                {login.state === "needs_code" && (
-                  <form
-                    className="flex flex-wrap items-end gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void task.run(submitCode);
-                    }}
-                  >
-                    <Label className="flex min-w-0 flex-1 flex-col gap-1.5 text-[13px] font-medium">
-                      {ko ? "인증 코드" : "Authorization code"}
-                      <CodeInput
-                        value={code}
-                        onChange={(e) => setCode(e.target.value)}
-                        placeholder={ko ? "코드 입력" : "Enter code"}
-                      />
-                    </Label>
-                    <Action type="submit" disabled={task.busy || !code.trim()}>
-                      {ko ? "확인" : "Submit"}
-                    </Action>
-                  </form>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  {safeUrl && (
-                    <Action
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
-                    >
-                      {ko ? "링크 열기" : "Open link"}
-                    </Action>
+            <CliInstallGuide
+              language={selectedLanguage}
+              runner={missingRunner}
+              allMissing={allMissing}
+              disabled={task.busy || !!login}
+              onRecheck={() => {
+                setMissingRunner(null);
+                providers.reset();
+              }}
+            />
+            {isWaitingForBrowser && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+                <span>
+                  {t(
+                    "Finish signing in in your browser to go to the next step.",
+                    "브라우저에서 로그인을 마치면 다음 단계로 넘어가요.",
                   )}
+                </span>
+                {safeUrl && (
                   <Action
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={task.busy}
-                    onClick={() => task.run(cancelSignIn)}
+                    variant="link"
+                    size="xs"
+                    className={TEXT_BUTTON}
+                    onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
                   >
-                    {ko ? "취소" : "Cancel"}
+                    {t("Open the link again", "링크 다시 열기")}
                   </Action>
-                </div>
+                )}
+                <Action
+                  type="button"
+                  variant="link"
+                  size="xs"
+                  className={TEXT_BUTTON}
+                  disabled={task.busy}
+                  onClick={() => task.run(cancelSignIn)}
+                >
+                  {t("Cancel", "취소")}
+                </Action>
               </div>
+            )}
+            {needsCode && (
+              <form
+                className="flex items-center gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void task.run(submitCode);
+                }}
+              >
+                <CodeInput
+                  aria-label={t("Authorization code", "인증 코드")}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder={t(
+                    "Authorization code shown in your browser",
+                    "브라우저에 표시된 인증 코드",
+                  )}
+                />
+                <Action
+                  type="button"
+                  variant="link"
+                  size="xs"
+                  className={TEXT_BUTTON}
+                  disabled={task.busy}
+                  onClick={() => task.run(cancelSignIn)}
+                >
+                  {t("Cancel", "취소")}
+                </Action>
+              </form>
             )}
           </>
         )}
         {(finished || currentStep === 2) && (
           <>
-            {finished && <p>{ko ? "연결 가이드를 마쳤어요." : "Setup complete."}</p>}
+            {finished && <p>{t("Setup complete.", "연결 가이드를 마쳤어요.")}</p>}
             <div className="guide-languages">
               {(["en", "ko"] as const).map((value) => (
                 <Action
                   key={value}
                   variant="outline"
                   disabled={task.busy}
-                  aria-pressed={state.language === value}
-                  onClick={() => task.run(() => language(value))}
+                  aria-pressed={!state.languagePack && (state.language ?? shownLanguage) === value}
+                  onClick={() => task.run(() => chooseLanguage(value))}
                 >
-                  {value === "en" ? "English" : "한국어"}
+                  {LANGUAGE_NAMES[value]}
+                </Action>
+              ))}
+              {packs.status?.packs.map((pack) => (
+                <Action
+                  key={pack.code}
+                  variant="outline"
+                  disabled={task.busy || packs.busy}
+                  aria-pressed={packs.active === pack.code}
+                  onClick={() => task.run(() => packs.choose(pack.code))}
+                >
+                  {pack.name}
                 </Action>
               ))}
             </div>
+            <PackRow controls={packs} guide runner={runnerName} />
           </>
         )}
+        {!finished && currentStep > 2 && <PackRow controls={packs} guide later />}
         {!finished && currentStep === 3 && (
-          <ScopedChrome
-            state={state}
-            onPaired={(org) => {
-              setGitOrg(org);
-              setStep(4);
-            }}
-          />
+          <ScopedChrome state={state} onPaired={(org) => setGitOrg(org)} />
         )}
         {!finished && currentStep === 4 && (
-          <GitStep ko={ko} organization={gitOrg} onStatus={setGit} />
+          <GitStep
+            language={selectedLanguage}
+            organization={gitOrg}
+            draft={gitDraft}
+            onDraftChange={setGitDraft}
+            onStatus={setGit}
+          />
         )}
         {task.busy && !login && (
           <output className="text-[13px] text-muted-foreground">
-            {ko ? "처리 중이에요…" : "Working…"}
+            {t("Working…", "처리 중이에요…")}
           </output>
         )}
         {(task.error != null || loginError != null) && (
-          <ErrorLine error={loginError ?? task.error} failed={ko ? failure.ko : failure.en} />
+          <ErrorLine
+            error={loginError ?? task.error}
+            failed={t("Could not complete the connection step.", "연결 작업을 마치지 못했어요.")}
+          />
         )}
       </div>
       {!finished && (
         <GuideActions
           button={Action}
           step={currentStep}
-          ko={ko}
+          language={selectedLanguage}
           busy={task.busy || git.busy}
           disabled={isContinueDisabled}
-          language={!!state.language}
           paired={paired}
           ready={git.ready}
           go={setStep}
-          connect={() => selected && task.run(() => completeLogin(selected))}
+          connect={() => {
+            if (needsCode) return task.run(submitCode);
+            return selected && task.run(() => completeLogin(selected));
+          }}
+          onContinueLanguage={() =>
+            void task.run(async () => {
+              if (!state.language) await guide.language(shownLanguage);
+              setStep(3);
+            })
+          }
           finish={() => task.run(finish)}
         />
       )}
@@ -708,7 +463,7 @@ export function Onboarding({
   return (
     <Card className="gap-4 rounded-[14px] py-5 shadow-none">
       <CardHeader className="px-5">
-        <CardTitle className="text-[15px]">{ko ? "연결 가이드" : "Connection guide"}</CardTitle>
+        <CardTitle className="text-[15px]">{t("Connection guide", "연결 가이드")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-3 px-5">{body}</CardContent>
     </Card>

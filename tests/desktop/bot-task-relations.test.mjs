@@ -46,7 +46,7 @@ test("a bot's chat lists the tasks it handed off, a task started from another ta
       el,
       title: el.querySelector(".task-line-text b")?.textContent,
       state: el.querySelector(".task-line-row > :first-child")?.textContent,
-      child: !!el.querySelector(".task-line-branch"),
+      child: Number.parseInt(el.querySelector(".task-line-row").style.paddingLeft || "0", 10) > 0,
     }));
   const shape = (rows) => rows.map((x) => [x.title, x.child]);
   await until(() => lines().length === 3, "three task rows in the bot chat");
@@ -62,7 +62,7 @@ test("a bot's chat lists the tasks it handed off, a task started from another ta
   );
   assert.equal(at("Review the landing design"), at("Design the landing page") + 1);
   assert.ok(rows.every((x) => x.state === "대기"));
-  assert.match(list().textContent, /대기 3/);
+  assert.match(list().textContent, /대기\s*3/);
 
   rows[at("Review the landing design")].el.querySelector("button").click();
   await until(
@@ -72,7 +72,7 @@ test("a bot's chat lists the tasks it handed off, a task started from another ta
     "chain from parent to child",
   );
 
-  await s.button("Finder에서 열기", list);
+  await s.button("폴더 열기", list);
   await s.click("크게 보기", list);
   const panel = () => s.doc().querySelector(".task-panel");
   await until(() => lines(panel()).length === 3, "task panel rows");
@@ -85,7 +85,7 @@ test("a bot's chat lists the tasks it handed off, a task started from another ta
   });
   await until(
     () =>
-      lines().filter((x) => x.state === "대기").length === 2 && /대기 2/.test(list().textContent),
+      lines().filter((x) => x.state === "대기").length === 2 && /대기\s*2/.test(list().textContent),
     "finished child leaves the open rows",
   );
   const parent = lines().find((x) => x.title === "Design the landing page");

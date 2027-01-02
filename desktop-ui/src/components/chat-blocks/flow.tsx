@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { type BotRow, refreshBots, useWorkspacePart } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { remoteWorkspace } from "@/lib/workspace";
@@ -10,7 +11,16 @@ type Props = {
   runner?: string;
 };
 function FlowPanel({ thread, id, canExecute, projects, runner }: Props) {
-  if (!thread || remoteWorkspace) return <p>Mac 앱의 봇 대화에서 플로우를 열어 주세요.</p>;
+  const t = useText();
+  if (!thread || remoteWorkspace)
+    return (
+      <p>
+        {t(
+          "Open the flow in a bot chat in the Mac app.",
+          "Mac 앱의 봇 대화에서 플로우를 열어 주세요.",
+        )}
+      </p>
+    );
   return (
     <Plans
       key={thread}

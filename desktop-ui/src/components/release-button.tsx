@@ -1,8 +1,8 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { readProfileSection } from "@/features/bridge/profile";
-import { type Language, useText } from "@/features/organizations/language";
+import type { Language } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
+import { displayLanguage, errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { remoteWorkspace } from "@/lib/workspace";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -12,7 +12,6 @@ import { type UpdateProgress, releaseButtonLabel } from "./release-button-policy
 import { Button } from "./ui/button";
 
 export function ReleaseButton() {
-  const fallback = useText();
   const [language, setLanguage] = useState<Language | null>(null);
   signals.language.useOn(setLanguage);
   const [version, setVersion] = useState<string | null>(null);
@@ -55,7 +54,12 @@ export function ReleaseButton() {
         setVersion(null);
       },
       async (cause) => {
-        setError(errorMessage(cause, "업데이트를 시작하지 못했어요."));
+        setError(
+          errorMessage(cause, {
+            en: "Could not start the update.",
+            ko: "업데이트를 시작하지 못했어요.",
+          }),
+        );
       },
       async () => {
         if (unlisten) ignoreOptional(Promise.resolve().then(unlisten));
@@ -73,7 +77,7 @@ export function ReleaseButton() {
             ...progress,
             version,
             busy,
-            language: language ?? (fallback("en", "ko") === "ko" ? "ko" : "en"),
+            language: language ?? displayLanguage(),
           })}
         </Button>
       )}

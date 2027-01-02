@@ -58,7 +58,7 @@ function valid(data: unknown): data is Directory {
       !data.connectorBindings.every(
         (b) =>
           record(b) &&
-          ids.has(b.organization) &&
+          ids.has(b.org) &&
           nonempty(b.connectorId) &&
           nonempty(b.origin) &&
           nonempty(b.service) &&
@@ -125,6 +125,20 @@ export function makeSectionRepository<T>(
   }
   return { read, update };
 }
+function normalizeConnectorBindings(data: unknown): unknown {
+  if (!record(data) || !Array.isArray(data.connectorBindings)) return data;
+  return {
+    ...data,
+    connectorBindings: data.connectorBindings.map((item: unknown) => {
+      if (!record(item) || !("organization" in item)) return item;
+      const { organization, ...binding } = item;
+      if (binding.org !== undefined && binding.org !== organization)
+        throw new Error("Invalid organization data. Restore the profile from a backup.");
+      return { ...binding, org: organization };
+    }),
+  };
+}
+
 export function makeRepository(
   storage: { read(): Promise<unknown>; write(directory: Directory): Promise<void> },
   lock?: Lock,
@@ -133,9 +147,10 @@ export function makeRepository(
     storage,
     (data) => {
       if (data === null) return emptyDirectory();
-      if (!valid(data))
+      const normalized = normalizeConnectorBindings(data);
+      if (!valid(normalized))
         throw new Error("Invalid organization data. Restore the profile from a backup.");
-      return data;
+      return normalized;
     },
     lock,
   );

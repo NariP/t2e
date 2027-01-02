@@ -1,71 +1,114 @@
-import type { FlowStep } from "@/features/artifacts/author";
+import { type Text, useText } from "@/features/organizations/language";
+import { flowSteps } from "@/lib/addon-draft";
 import { requestFromUi } from "@/lib/agent-ui-catalog";
 import { attempt } from "@/lib/attempt";
+import type { WorkflowRunView } from "@/lib/ipc.generated";
 import { useVisibleInterval } from "@/lib/use-event";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
-import { FlowButton, type Mark, SavedFlow } from "./workflow-flow";
+import { FlowButton, SavedFlow } from "./workflow-flow";
 import { Approvals, AskPanel, CheckPanel } from "./workflow-panels";
-import {
-  AutoSwitch,
-  type Output,
-  type Result,
-  Results,
-  type StepItem,
-  StepNote,
-} from "./workflow-parts";
+import { AutoSwitch, Results, StepNote, lines } from "./workflow-parts";
 
-export type CheckItem = { id: string; thumbnail?: Output };
-export type Risk = { id: string; tool: string };
+const output = z.looseObject({ digest: z.string().nullish(), name: z.string() });
+const usableFile = (value: unknown) => output.safeParse(value).data;
+const checkItem = z.looseObject({
+  id: z.string(),
+  thumbnail: z.unknown().optional().transform(usableFile),
+});
+const risk = z.looseObject({ id: z.string(), tool: z.string() });
+const stepItem = z.looseObject({
+  id: z.string(),
+  error: z.string().optional(),
+  uncertain: z.boolean().optional(),
+  reason: z.string().optional(),
+  plan: z
+    .looseObject({
+      tool: z.string().optional(),
+      input: z.unknown().optional(),
+      unknown: z.string().optional(),
+    })
+    .optional(),
+  result: z.unknown().optional(),
+});
+const result = z.looseObject({
+  id: z.string(),
+  outputs: z
+    .unknown()
+    .optional()
+    .transform((value) => {
+      if (!Array.isArray(value)) return [];
+      return value.flatMap((item) => {
+        const file = usableFile(item);
+        return file ? [file] : [];
+      });
+    }),
+  result: z.unknown().optional(),
+  output: z.unknown().optional(),
+});
+const approval = z.looseObject({
+  id: z.string(),
+  review: z.looseObject({ title: z.string(), details: z.unknown().optional() }),
+});
+const question = z.looseObject({
+  key: z.string(),
+  text: z.unknown().transform(lines),
+  type: z.enum(["text", "number", "choice", "file"]),
+  choices: z.array(z.string()),
+});
+const step = z.looseObject({
+  key: z.string().optional(),
+  id: z.string(),
+  round: z.string().nullish(),
+  items: z.array(stepItem),
+});
+const marks = z.record(z.string(), z.enum(["now", "done", "failed", "skipped"]));
+
+export type CheckItem = z.infer<typeof checkItem>;
 export type Choice = "accept" | "redo" | "skip";
-export type Question = {
-  key: string;
-  text: string;
-  type: "text" | "number" | "choice" | "file";
-  choices: string[];
-};
-export type Run = {
-  id: string;
-  title: string;
-  state: string;
-  step: string | null;
-  completed: number;
-  total: number;
-  count: number;
-  itemsTotal: number;
-  auto: boolean;
-  canToggle: boolean;
-  test: boolean;
-  risks: Risk[];
-  items: CheckItem[];
-  approvals: { id: string; review: { title: string; details: unknown } }[];
-  rounds?: { id: string; round: number; max: number }[];
-  marks?: Record<string, Mark>;
-  question?: Question | null;
-  steps: {
-    key?: string;
-    id: string;
-    round?: string | null;
-    items: StepItem[];
-  }[];
-  results?: Result[];
-};
+export type Question = z.infer<typeof question>;
+
+export const readRisks = (rows: unknown) => z.array(risk).parse(rows ?? []);
+export function readRun(raw: WorkflowRunView) {
+  return {
+    ...raw,
+    approvals: z.array(approval).parse(raw.approvals),
+    steps: z.array(step).parse(raw.steps),
+    marks: marks.parse(raw.marks),
+    risks: readRisks(raw.risks),
+    question: question.nullable().parse(raw.question),
+    items: z.array(checkItem).parse(raw.items),
+    results: z.array(result).parse(raw.results),
+  };
+}
+export type Run = ReturnType<typeof readRun>;
+
 const watching = new Set(["running", "check", "ask", "approval", "failed", "uncertain"]);
-const states: Record<string, string> = {
-  running: "실행 중",
-  check: "확인 대기",
-  ask: "입력 대기",
-  approval: "승인 대기",
-  failed: "실패",
-  uncertain: "확인이 필요해요",
-  done: "완료",
-  stopped: "중단",
+const states = (t: Text): Record<string, string> => ({
+  running: t("Running", "실행 중"),
+  check: t("Waiting for review", "확인 대기"),
+  ask: t("Waiting for input", "입력 대기"),
+  approval: t("Waiting for approval", "승인 대기"),
+  failed: t("Failed", "실패"),
+  uncertain: t("Needs checking", "확인이 필요해요"),
+  done: t("Done", "완료"),
+  stopped: t("Stopped", "중단"),
+});
+export const request = <const Request extends Record<string, unknown>>(
+  thread: string,
+  args: Request,
+) => call("workflow_card", { thread, request: args });
+export const readFlow = async (
+  thread: string,
+  args: { runId: string } | { id: string; org: string },
+) => {
+  const response = await request(thread, { action: "flow", ...args });
+  return { ...response, steps: flowSteps(response.steps) };
 };
-export const request = <T,>(thread: string, args: Record<string, unknown>) =>
-  call<T>("workflow_card", { thread, request: args });
-export const riskText = (risks: Risk[]) =>
+export const riskText = (risks: ReturnType<typeof readRisks>) =>
   risks.map(({ id, tool }) => `${id} (${tool})`).join(", ");
 
 const roundMarks = (run: Run) =>
@@ -87,6 +130,7 @@ export function WorkflowCard({
   canExecute: boolean;
   initial?: Run;
 }) {
+  const t = useText();
   const [run, setRun] = useState<Run | null>(initial ?? null);
   const [problem, setProblem] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -97,7 +141,7 @@ export function WorkflowCard({
     const turn = ++gate.current;
     await attempt(
       async () => {
-        const next = await request<Run>(thread, { action: "status", runId: id });
+        const next = readRun(await request(thread, { action: "status", runId: id }));
         if (turn === gate.current) {
           setRun((old) => (sameRun(old, next) ? old : next));
           setProblem(null);
@@ -115,20 +159,33 @@ export function WorkflowCard({
     };
   }, [refresh]);
   const readStep = useCallback(
-    (step: string) => request<{ rows: object[] }>(thread, { action: "flow", runId: id, step }),
+    (step: string) => request(thread, { action: "flow", runId: id, step }),
     [id, thread],
   );
   const askStep = (step: string) =>
     requestFromUi({
       projectId,
       sessionId: thread,
-      text: `워크플로우 ‘${run?.title ?? ""}’의 ${step} 단계를 고쳐 줘: `,
+      text: t(
+        "Fix step {step} of workflow ‘{title}’: ",
+        "워크플로우 ‘{title}’의 {step} 단계를 고쳐 줘: ",
+        {
+          title: run?.title ?? "",
+          step,
+        },
+      ),
     });
   useVisibleInterval(() => void refresh(), run?.state === "running" ? 1200 : 5000, {
     on: !!run && watching.has(run.state),
     first: false,
   });
-  if (!run) return <ErrorLine failed="워크플로우를 읽지 못했어요." error={problem} />;
+  if (!run)
+    return (
+      <ErrorLine
+        failed={t("Couldn't read the workflow.", "워크플로우를 읽지 못했어요.")}
+        error={problem}
+      />
+    );
   const update = (args: Record<string, unknown>, patch: Partial<Run>) => {
     if (!canExecute || pending.current) return;
     pending.current = true;
@@ -137,7 +194,7 @@ export function WorkflowCard({
     setRun({ ...run, ...patch });
     void attempt(
       async () => {
-        const next = await request<Run>(thread, { ...args, runId: id });
+        const next = readRun(await request(thread, { ...args, runId: id }));
         if (turn !== gate.current) return;
         setRun((old) => (sameRun(old, next) ? old : next));
         setProblem(null);
@@ -164,11 +221,11 @@ export function WorkflowCard({
       <div className="flex items-center gap-2">
         <strong className="min-w-0 flex-1 truncate">
           {run.title}
-          {run.test ? " · 시험" : ""}
+          {run.test ? ` · ${t("Test", "시험")}` : ""}
         </strong>
         <FlowButton
           title={run.title}
-          load={() => request(thread, { action: "flow", runId: id })}
+          load={() => readFlow(thread, { runId: id })}
           marks={run.marks}
           rounds={roundMarks(run)}
           read={readStep}
@@ -176,24 +233,39 @@ export function WorkflowCard({
         />
       </div>
       <output className="text-muted-foreground">
-        {states[run.state] ?? run.state} · {run.completed}/{run.total} 단계
+        {states(t)[run.state] ?? run.state} ·{" "}
+        {t("{done}/{total} steps", "{done}/{total} 단계", {
+          done: run.completed,
+          total: run.total,
+        })}
         {run.step && <> · {run.step}</>}
         {run.rounds?.map(({ id, round, max }) => (
           <span key={id}>
             {" "}
-            · {id} {round}/{max}번째
+            ·{" "}
+            {t("{id} round {round}/{max}", "{id} {round}/{max}번째", { id, round, max: max ?? "" })}
           </span>
         ))}
         {run.itemsTotal > 1 && (
           <>
             {" "}
-            · {run.count}/{run.itemsTotal} 항목
+            ·{" "}
+            {t("{done}/{total} items", "{done}/{total} 항목", {
+              done: run.count,
+              total: run.itemsTotal,
+            })}
           </>
         )}
       </output>
       {run.risks?.length > 0 && watching.has(run.state) && (
         <p className="text-muted-foreground">
-          전송·비용이 생길 수 있는 단계: {riskText(run.risks)}
+          {t(
+            "Steps that may send data or cost money: {steps}",
+            "전송·비용이 생길 수 있는 단계: {steps}",
+            {
+              steps: riskText(run.risks),
+            },
+          )}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -209,7 +281,7 @@ export function WorkflowCard({
             disabled={disabled}
             onClick={() => update({ action: "stop" }, { state: "stopped" })}
           >
-            멈추기
+            {t("Stop", "멈추기")}
           </Button>
         )}
         {run.state === "failed" && (
@@ -218,7 +290,7 @@ export function WorkflowCard({
             disabled={disabled}
             onClick={() => update({ action: "retry" }, { state: "running" })}
           >
-            실패한 것만 다시
+            {t("Retry only the failed ones", "실패한 것만 다시")}
           </Button>
         )}
       </div>
@@ -256,7 +328,14 @@ export function WorkflowCard({
         step.items.map((item) => (
           <StepNote
             key={item.id}
-            name={step.round ? `${step.id} (${step.round}번째)` : step.id}
+            name={
+              step.round
+                ? t("{id} (round {round})", "{id} ({round}번째)", {
+                    id: step.id,
+                    round: step.round,
+                  })
+                : step.id
+            }
             item={item}
             test={run.test}
             disabled={disabled}
@@ -266,7 +345,10 @@ export function WorkflowCard({
           />
         )),
       )}
-      <ErrorLine failed="워크플로우를 갱신하지 못했어요." error={problem} />
+      <ErrorLine
+        failed={t("Couldn't update the workflow.", "워크플로우를 갱신하지 못했어요.")}
+        error={problem}
+      />
     </section>
   );
 }
@@ -277,10 +359,8 @@ export function SavedWorkflow({
   thread,
   projectId,
 }: { id: string; org: string; thread: string; projectId: string }) {
-  const load = useCallback(
-    () => request<{ title: string; steps: FlowStep[] }>(thread, { action: "flow", id, org }),
-    [id, org, thread],
-  );
+  const t = useText();
+  const load = useCallback(() => readFlow(thread, { id, org }), [id, org, thread]);
   return (
     <SavedFlow
       load={load}
@@ -288,7 +368,9 @@ export function SavedWorkflow({
         requestFromUi({
           projectId,
           sessionId: thread,
-          text: `워크플로우의 ${step} 단계를 고쳐 줘: `,
+          text: t("Fix step {step} of the workflow: ", "워크플로우의 {step} 단계를 고쳐 줘: ", {
+            step,
+          }),
         })
       }
     />

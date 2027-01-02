@@ -54,6 +54,53 @@ pub struct PairCode {
     expires_in_seconds: u32,
     package_path: PathBuf,
 }
+fn extension_package_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let packaged = app
+        .path()
+        .resource_dir()
+        .map_err(|e| e.to_string())?
+        .join("chrome/t2e-chrome-extension.zip");
+    if cfg!(debug_assertions) && !packaged.is_file() {
+        let cwd = env::current_dir().map_err(|e| e.to_string())?;
+        let base = if cwd.ends_with("src-tauri") {
+            cwd.parent().unwrap_or(&cwd)
+        } else {
+            &cwd
+        };
+        Ok(base.join(".out/chrome-extension"))
+    } else {
+        Ok(packaged)
+    }
+}
+fn reveal_extension_with(
+    path: &Path,
+    isolated: bool,
+    open: impl FnOnce(&Path) -> Result<bool, String>,
+) -> Result<(), String> {
+    if isolated {
+        return Err("Finder is disabled in isolated profiles".into());
+    }
+    if !path.exists() {
+        return Err("Chrome extension package is unavailable".into());
+    }
+    if !open(path)? {
+        return Err("Could not reveal the Chrome extension in Finder".into());
+    }
+    Ok(())
+}
+#[tauri::command(async)]
+pub fn chrome_reveal_extension(app: AppHandle) -> Result<(), String> {
+    let path = extension_package_path(&app)?;
+    let isolated = crate::dev::isolated() || env::var_os("T2E_PROFILE_ROOT").is_some();
+    reveal_extension_with(&path, isolated, |target| {
+        std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(target)
+            .status()
+            .map(|status| status.success())
+            .map_err(|e| e.to_string())
+    })
+}
 #[tauri::command(async)]
 pub fn chrome_pair_start(
     app: AppHandle,
@@ -61,24 +108,7 @@ pub fn chrome_pair_start(
     organization_id: String,
     profile_id: String,
 ) -> Result<PairCode, String> {
-    let packaged = app
-        .path()
-        .resource_dir()
-        .map_err(|e| e.to_string())?
-        .join("chrome/t2e-chrome-extension.zip");
-    let package_path = if cfg!(debug_assertions) && !packaged.is_file() {
-        {
-            let cwd = env::current_dir().map_err(|e| e.to_string())?;
-            let base = if cwd.ends_with("src-tauri") {
-                cwd.parent().unwrap_or(&cwd)
-            } else {
-                &cwd
-            };
-            base.join(".out/chrome-extension")
-        }
-    } else {
-        packaged
-    };
+    let package_path = extension_package_path(&app)?;
     pair_start(&root, &organization_id, &profile_id, package_path)
 }
 pub fn pair_start(
@@ -128,7 +158,7 @@ pub(crate) fn conversation_group(
     let hidden = crate::today::dialogue::privacy(root, org)?;
     let db = crate::workspace::model::database(root)?;
     let (space,title):(String,String)=db.query_row(
-        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.kind='today' AND s.id='today' AND s.org='')) AND t.archived=0 AND s.connected=1",
+        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND (s.org=? OR (s.kind='today' AND s.id='today' AND s.org='')) AND t.archived=0 AND s.connected=1",
         rusqlite::params![thread,org],
         |r|Ok((r.get(0)?,r.get(1)?)),
     ).map_err(|_|"Choose a conversation in this organization")?;
@@ -139,14 +169,66 @@ pub(crate) fn conversation_group(
     Ok((key, title))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeReceipt {
+    origin: String,
+    step: String,
+    state: String,
+    at: u64,
+}
+
 #[tauri::command(async)]
 pub fn chrome_review_receipts(
     root: State<ProfileRoot>,
     organization_id: String,
     thread_id: String,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<ChromeReceipt>, String> {
     let (key, _) = conversation_group(&root.0, &organization_id, &thread_id)?;
-    host::review_receipts(&root.0, &organization_id, &key, host::now())
+    host::review_receipts(&root.0, &organization_id, &key, host::now())?
+        .into_iter()
+        .map(|v| serde_json::from_value(v).map_err(crate::err))
+        .collect()
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChromeOpened {
+    opened: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    org: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    profile_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    notice: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize)]
+pub struct ChromeProfilePrompt {
+    code: &'static str,
+    message: &'static str,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum ChromeOpenError {
+    Profile(ChromeProfilePrompt),
+    Message(String),
+}
+
+fn open_error(root: &Path, error: String) -> ChromeOpenError {
+    match links::guidance(&error, crate::language::Language::read(root)) {
+        Some(message) => ChromeOpenError::Profile(ChromeProfilePrompt {
+            code: "chrome_profile_required",
+            message,
+        }),
+        None => ChromeOpenError::Message(error),
+    }
 }
 
 #[tauri::command]
@@ -156,9 +238,10 @@ pub async fn chrome_open_url(
     profile_id: Option<String>,
     thread_id: Option<String>,
     url: String,
-) -> Result<serde_json::Value, serde_json::Value> {
+) -> Result<ChromeOpened, ChromeOpenError> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let root_for_error = root.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let org = organization_id.as_deref().filter(|id| !id.is_empty());
         let Some(thread) = thread_id else {
             return links::open(&root, org, profile_id.as_deref(), &[url]);
@@ -176,9 +259,7 @@ pub async fn chrome_open_url(
         Ok(json!({"opened":1}))
     })
     .await
-    .map_err(|e| json!(e.to_string()))?
-    .map_err(|error| match links::guidance(&error) {
-        Some(message) => json!({"code":"chrome_profile_required","message":message}),
-        None => json!(error),
-    })
+    .map_err(|e| ChromeOpenError::Message(e.to_string()))?
+    .map_err(|error| open_error(&root_for_error, error))?;
+    serde_json::from_value(result).map_err(|e| ChromeOpenError::Message(e.to_string()))
 }

@@ -1,4 +1,4 @@
-function reviewContactForm(request) {
+function reviewContactForm(request, lists) {
   if (window !== window.top || location.href !== request.url || location.protocol !== "https:")
     return { ok: false };
   if (request.kind === "fill" && performance.timeOrigin !== request.revision) return { ok: false };
@@ -13,17 +13,12 @@ function reviewContactForm(request) {
     "postal-code",
     "organization-title",
   ]);
-  const names = new Map([
-    ["name", /^(fullname|name|이름|성명)$/],
-    ["organization", /^(organization|company(name)?|회사(명)?|소속)$/],
-    ["organization-title", /^(jobtitle|organizationtitle|직책|직함)$/],
-    ["address-level2", /^(city|addresslevel2|도시)$/],
-    ["country-name", /^(country(name)?|국가(명)?)$/],
-    ["email", /^(email(address)?|이메일(주소)?)$/],
-    ["tel", /^(tel|telephone|phone(number)?|mobile|전화(번호)?|휴대폰(번호)?|연락처)$/],
-    ["street-address", /^(streetaddress|address|주소|도로명주소)$/],
-    ["postal-code", /^(postalcode|zipcode|zip|우편번호)$/],
-  ]);
+  const names = new Map(
+    Array.from(keys, (key) => {
+      const { ko, en } = lists[key];
+      return [key, new RegExp(`^(?:${[...ko, ...en].join("|")})$`)];
+    }),
+  );
   function fieldKey(el) {
     if (el.autocomplete && el.autocomplete !== "on") return el.autocomplete;
     const hints = [

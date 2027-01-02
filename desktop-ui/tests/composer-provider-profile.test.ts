@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
-const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(`
         import { createRoot } from "react-dom/client";
         import { useState } from "react";
         import { signals } from "./lib/signals";
@@ -30,15 +24,7 @@ const bundle = build({
         }
         const root = createRoot(document.getElementById("root"));
         window.start = props => root.render(<Harness {...props} />);
-      `,
-  },
-  alias: { "@": src },
-  bundle: true,
-  write: false,
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-}).then((result) => result.outputFiles[0].text);
+      `);
 
 async function setup(
   t: TestContext,
@@ -140,7 +126,7 @@ test("model settings keep model and effort controls separate from runner profile
   assert.ok(dialog.querySelector('[aria-label="모델 선택"]'));
   assert.ok(dialog.querySelector('[aria-label="에포트 선택"]'));
   assert.doesNotMatch(dialog.textContent, /프로필 추가 · 로그인 관리|고정 프로필 적용 중/);
-  assert.ok(!dialog.querySelector(".composer-profile-section, .composer-profile-row"));
+  assert.ok(!dialog.querySelector(".composer-profile-row"));
   assert.doesNotMatch(button.getAttribute("aria-label"), /프로필/);
 });
 

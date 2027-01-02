@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { tagLabel } from "@/lib/orgs";
 import { Archive, Check, RefreshCw, RotateCcw } from "lucide-react";
 
@@ -20,11 +21,13 @@ export type ResourceResult = {
   checkedAt: string;
 };
 
-function accountStatus(account: Account, result?: ResourceResult, error?: string) {
-  if (account.archived) return "보관됨";
-  if (result) return "조회 확인";
-  if (error) return "연결 확인 필요";
-  return account.hasSecret ? "키 저장됨 · 연동 별도" : "계정 등록됨";
+function accountStatus(t: Text, account: Account, result?: ResourceResult, error?: string) {
+  if (account.archived) return t("Archived", "보관됨");
+  if (result) return t("Lookup worked", "조회 확인");
+  if (error) return t("Check the connection", "연결 확인 필요");
+  return account.hasSecret
+    ? t("Key saved · Linked separately", "키 저장됨 · 연동 별도")
+    : t("Account added", "계정 등록됨");
 }
 export function VaultAccountCard({
   account,
@@ -45,37 +48,41 @@ export function VaultAccountCard({
   onQuery: () => void;
   onArchive: () => void;
 }) {
+  const t = useText();
   return (
     <article>
       <div className="vault-account-top">
         <div>
           <h3>{account.label}</h3>
           <p>
-            {tagLabel(account.org)} · {account.identity || "계정 정보 미입력"}
+            {tagLabel(account.org)} ·{" "}
+            {account.identity || t("No account details", "계정 정보 미입력")}
           </p>
         </div>
-        <span className="vault-status">{accountStatus(account, result, error)}</span>
+        <span className="vault-status">{accountStatus(t, account, result, error)}</span>
       </div>
       {account.scope && (
         <p className="vault-scope">
-          {account.scope.startsWith("env:") ? "환경 파일에서 가져옴" : `범위: ${account.scope}`}
+          {account.scope.startsWith("env:")
+            ? t("Imported from an env file", "환경 파일에서 가져옴")
+            : t("Scope: {scope}", "범위: {scope}", { scope: account.scope })}
         </p>
       )}
       <div className="vault-actions">
         {!account.archived && (
           <Button size="sm" variant="outline" disabled={busy} onClick={onEdit}>
-            계정 수정
+            {t("Edit account", "계정 수정")}
           </Button>
         )}
         {!account.archived && canQuery && (
           <Button size="sm" variant="outline" disabled={busy} onClick={onQuery}>
             <RefreshCw size={14} />
-            계정으로 조회
+            {t("Look up with this account", "계정으로 조회")}
           </Button>
         )}
         <Button size="sm" variant="ghost" disabled={busy} onClick={onArchive}>
           {account.archived ? <RotateCcw size={14} /> : <Archive size={14} />}
-          {account.archived ? "복원" : "보관"}
+          {account.archived ? t("Restore", "복원") : t("Archive", "보관")}
         </Button>
       </div>
       <ErrorLine>{error}</ErrorLine>
@@ -95,7 +102,12 @@ export function VaultAccountCard({
               ))}
             </ul>
           ) : (
-            <p>조회된 항목이 없습니다. 계정 권한과 범위를 확인하세요.</p>
+            <p>
+              {t(
+                "Nothing found. Check the account's permissions and scope.",
+                "조회된 항목이 없습니다. 계정 권한과 범위를 확인하세요.",
+              )}
+            </p>
           )}
         </div>
       )}

@@ -1,3 +1,4 @@
+import { terms } from "./recognition.mjs";
 import { EMPTY } from "./shared-page.mjs";
 
 function trackEditors() {
@@ -43,11 +44,15 @@ export const UNSAVED = `() => {
   });
 }`;
 
-function bindTargets(guard) {
+function bindTargets(guard, countUnits) {
   const doc = document;
   const targets = new WeakMap();
   const rowSelector =
     "tr,li,article,[role=row],[role=listitem],[data-id],[data-key],[data-row-id],[data-item-id]";
+  const countSuffix = new RegExp(
+    String.raw`(?:[（(]\s*|\s+)\d+\s*(?:${countUnits})?\s*[）)]?$`,
+    "u",
+  );
   const identity = (e) => [
     e.id,
     e.getAttribute("data-id"),
@@ -57,10 +62,7 @@ function bindTargets(guard) {
     e.getAttribute("aria-rowindex"),
   ];
   function key(e, row, publication = false) {
-    const normalize = (value) =>
-      publication
-        ? value?.replace(/(?:[（(]\s*|\s+)\d+\s*(?:개|건)?\s*[）)]?$/u, "").trim()
-        : value;
+    const normalize = (value) => (publication ? value?.replace(countSuffix, "").trim() : value);
     const label = e.isContentEditable ? "" : normalize(e.innerText);
     const target = [
       identity(e),
@@ -143,5 +145,5 @@ export const CAPTURE = `options=>{
   const guard=(${EMPTY.capture})(options);
   if(!options.retain)return guard;
   (${trackEditors})();
-  return (${bindTargets})(guard);
+  return (${bindTargets})(guard, ${JSON.stringify(terms("count_units"))});
 }`;

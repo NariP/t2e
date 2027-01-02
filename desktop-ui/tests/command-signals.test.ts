@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { renderComponent } from "../../tests/support/ui.mjs";
 import { afterCommand, commandSignals, commandTopics } from "../src/lib/command-signals.ts";
-
-const src = new URL("../src/", import.meta.url).pathname;
 
 const samples: Record<string, Record<string, unknown>> = {
   today_control: { action: { kind: "selectSuggestion", thread: "day", selector: "#1" } },
@@ -119,106 +116,141 @@ test("request kinds and options decide whether a command changes anything", () =
   assert.deepEqual(commandTopics("update_preferences", { items: [] }), []);
 });
 
-const uiOnlyTopics = new Set([
-  "warning",
-  "openBot",
-  "openBrowser",
-  "openRoutine",
-  "settingsTab",
-  "assistantResume",
-  "captureSource",
-  "captureOpen",
-  "botHandoff",
-  "uiRequest",
-  "addonRequest",
-  "terminalFocus",
-  "navigate",
-  "botSeen",
-  "openChatLink",
-  "remoteSettings",
-  "compactionStart",
-  "compactionEnd",
-  "closeActiveTab",
-  "openGuide",
-  "browserOpen",
-  "language",
-]);
-
-const notAfterCommand: Record<string, string> = {
-  "features/onboarding/bridge.ts guideChange":
-    "guide.write tells the guide screens after its own profile write in both browser and app modes",
-  "lib/settings.ts profileSync": "profile sync finished after reads; no command changed data",
-  "components/followup-composer.tsx workspaceChange":
-    "refreshes after a failed hold so the queue drops its optimistic state",
-  "lib/use-live-reply.ts workspaceChange": "a streamed reply finished; no command was called",
-};
-
-const hostCall = /\b(?:call|invoke|poll|hostCommand)\s*(?:<[^>]*>)?\s*\(/;
-const sendPattern = /signals\.([A-Za-z]+)\.send\(/g;
-const span = 12;
-
-function sendsAfterHostCalls(file: string, code: string) {
-  const lines = code.split("\n");
-  const found: { key: string; line: number; afterHost: boolean }[] = [];
-  lines.forEach((text, index) => {
-    for (const match of text.matchAll(sendPattern)) {
-      const topic = match[1] ?? "";
-      if (uiOnlyTopics.has(topic)) continue;
-      const before = lines.slice(Math.max(0, index - span), index + 1).join("\n");
-      found.push({ key: `${file} ${topic}`, line: index + 1, afterHost: hostCall.test(before) });
-    }
+test("the command wrappers screens call publish their command's topics once the host succeeds", async (t) => {
+  let refused = false;
+  let asked = 0;
+  const view = await renderComponent(t, {
+    setup: `
+      import { library } from "./features/artifacts/client";
+      import { worker } from "./features/jobs/worker";
+      import { signals } from "./lib/signals";
+      import { call } from "./lib/workspace";
+      window.heard = [];
+      for (const topic of ["workspaceChange", "addonsChange", "workersChange"])
+        signals[topic].on(() => window.heard.push(topic));
+      window.wrappers = {
+        archive: () => call("manage_session", { sessionId: "s", archived: true }),
+        status: () => call("release_status"),
+        install: () => library.install({ origin: "local:/synthetic", commit: null, bundle: {} }, null),
+        list: () => library.list(null),
+        connect: () => worker({ kind: "connect", organization: "personal" }),
+        discover: () => worker({ kind: "discoverHosts" }),
+      };
+    `,
+    component: "<></>",
+    invoke: async () => {
+      asked++;
+      if (refused) throw new Error("The host refused.");
+      return {};
+    },
   });
-  return found;
+  const w = view.doc.defaultView;
+  const heardAfter = async (name: string) => {
+    w.heard.length = 0;
+    const before = asked;
+    await w.wrappers[name]();
+    assert.equal(asked, before + 1, name);
+    return [...w.heard];
+  };
+  assert.deepEqual(await heardAfter("archive"), ["workspaceChange"]);
+  assert.deepEqual(await heardAfter("status"), []);
+  assert.deepEqual(await heardAfter("install"), ["addonsChange"]);
+  assert.deepEqual(await heardAfter("list"), []);
+  assert.deepEqual(await heardAfter("connect"), ["workersChange"]);
+  assert.deepEqual(await heardAfter("discover"), []);
+  refused = true;
+  w.heard.length = 0;
+  for (const name of ["archive", "install", "connect"])
+    await assert.rejects(w.wrappers[name](), /The host refused\./u, name);
+  assert.deepEqual([...w.heard], []);
+});
+
+type Args = Record<string, unknown>;
+type Heard = { topic: string; detail: unknown };
+
+async function screen(
+  t: TestContext,
+  setup: string,
+  component: string,
+  answer: (command: string, args: Args) => unknown,
+) {
+  const ran: string[] = [];
+  const state = { refuse: "" };
+  const view = await renderComponent(t, {
+    language: "en",
+    setup: `
+      import { signals } from "./lib/signals";
+      ${setup}
+      window.heard = [];
+      for (const topic of ["noticeChange", "vaultChange"])
+        signals[topic].on((detail) => window.heard.push({ topic, detail }));
+    `,
+    component,
+    invoke: async (command: string, args: Args) => {
+      if (command === "plugin:event|listen") return 1;
+      if (command === "read_profile_section")
+        return args.section === "organizations" ? directory : null;
+      if (command === state.refuse) throw new Error("The host refused.");
+      ran.push(command);
+      return answer(command, args);
+    },
+  });
+  const w = view.doc.defaultView;
+  const act = async (role: string, name: string, work: (found: HTMLElement) => Promise<void>) => {
+    const found = await view.screen.findByRole(role, { name });
+    await w.flush(() => work(found));
+  };
+  const press = (name: string, role = "button") =>
+    act(role, name, (found) => view.user.click(found));
+  const type = (name: string, text: string) =>
+    act("textbox", name, (found) => view.user.type(found, text));
+  const heard = (): Heard[] => JSON.parse(JSON.stringify(w.heard));
+  const pressRefusedThenAccepted = async (name: string, command: string) => {
+    assert.deepEqual(heard(), [], `${name}: nothing was announced before`);
+    state.refuse = command;
+    await press(name);
+    await view.screen.findByText(/The host refused\.|Couldn't import\./u);
+    assert.deepEqual(heard(), [], `${command}: a refusal announces nothing`);
+    state.refuse = "";
+    ran.length = 0;
+    await press(name);
+    await view.find(() => ran.includes(command), command);
+  };
+  const announced = async (command: string, expected: Heard[]) => {
+    await view.find(() => heard().length >= expected.length, `${command} announcement`);
+    assert.deepEqual(heard(), expected, command);
+    w.heard.length = 0;
+  };
+  return { press, type, pressRefusedThenAccepted, announced };
 }
 
-test("the source scan notices a hand-written send right after a host call", () => {
-  const code = [
-    "async function save() {",
-    '  await call("save_vault_account", { input });',
-    "  setSaved(true);",
-    '  signals.warning.send({ message: "Check the queue" });',
-    "  signals.vaultChange.send();",
-    "}",
-    'const open = () => signals.navigate.send("today");',
-  ].join("\n");
-  assert.deepEqual(sendsAfterHostCalls("x.tsx", code), [
-    { key: "x.tsx vaultChange", line: 5, afterHost: true },
-  ]);
-});
+const directory = {
+  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
+  accounts: [],
+  defaults: [],
+  current: "personal",
+};
 
-test("every send left in the desktop UI is UI-only or not a follow-up to a host command", async () => {
-  const files = (await readdir(src, { recursive: true })).filter(
-    (file) => /\.tsx?$/.test(file) && !/\.(test|d)\.tsx?$/.test(file),
-  );
-  const offenders: string[] = [];
-  const used = new Set<string>();
-  for (const file of files.sort()) {
-    const code = await readFile(join(src, file), "utf8");
-    for (const row of sendsAfterHostCalls(file, code)) {
-      if (row.key in notAfterCommand) used.add(row.key);
-      else if (row.afterHost) offenders.push(`${file}:${row.line} ${row.key.split(" ")[1]}`);
-    }
-  }
-  assert.deepEqual(offenders, [], "add the command to lib/command-signals.ts instead");
-  assert.deepEqual(
-    Object.keys(notAfterCommand).filter((key) => !used.has(key)),
-    [],
-    "remove allow-list entries whose send is gone",
-  );
-});
-
-test("every mutating command wrapper publishes through the table", async () => {
-  const workspace = await readFile(join(src, "lib/workspace.ts"), "utf8");
-  assert.equal(workspace.match(/publishOnSuccess\(command, args,/g)?.length, 2);
-  for (const [file, command] of [
-    ["features/artifacts/client.ts", '"artifact_library"'],
-    ["features/organizations/EnvImport.tsx", "command"],
-    ["features/jobs/worker.ts", '"jobs_control"'],
-    ["features/inbox/InboxPanel.tsx", '"inbox_action"'],
-    ["features/inbox/InboxPanel.tsx", '"inbox_sync"'],
-    ["features/inbox/InboxPanel.tsx", '"inbox_reply"'],
+test("importing keys or moving accounts from another profile announces the changed vault", async (t) => {
+  const entries = [{ id: "key-1", name: "EXAMPLE_KEY" }];
+  for (const [only, choose, accept, command] of [
+    ["api-key", "Import .env…", "Import selected keys", "import_env_credentials"],
+    [
+      "transfer",
+      "Transfer from a T2E profile…",
+      "Import selected accounts",
+      "apply_vault_transfer",
+    ],
   ] as const) {
-    const code = await readFile(join(src, file), "utf8");
-    assert.match(code, new RegExp(`publishOnSuccess\\(\\s*${command}`), file);
+    const { press, pressRefusedThenAccepted, announced } = await screen(
+      t,
+      'import { EnvImport } from "./features/organizations/EnvImport";',
+      `<EnvImport organization="personal" only="${only}" />`,
+      (asked) => (asked.startsWith("choose_") ? { ticket: "ticket-1", entries } : null),
+    );
+    await press(choose);
+    await press("EXAMPLE_KEY", "checkbox");
+    await pressRefusedThenAccepted(accept, command);
+    await announced(command, [{ topic: "vaultChange", detail: null }]);
   }
 });

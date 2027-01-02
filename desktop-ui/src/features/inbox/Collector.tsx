@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { formatDateTime } from "@/lib/format";
+import { textFor } from "@/lib/translation";
 import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -10,7 +11,7 @@ type Status = { enabled: boolean; lastAttempt: number | null; failed: number };
 export function Collector({ org, language }: { org: string; language: Language }) {
   const [status, setStatus] = useState<Status | null>(null);
   const { busy, error, run: execute, setError } = useAction("");
-  const t = (en: string, ko: string) => (language === "ko" ? ko : en);
+  const t = textFor(language);
   useEffect(() => {
     let live = true;
     void invoke<Status>("collector_status", { organization: org })

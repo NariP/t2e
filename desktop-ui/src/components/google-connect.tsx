@@ -1,19 +1,16 @@
+import { loopbackIds, loopbackService, loopbackServices } from "#notification-declarations";
 import { ConnectorAccount } from "./connector-account";
 export function GoogleConnect({
   org,
-  service = "gmail",
+  service,
   onConnected,
 }: {
   org: string;
-  service?: "gmail" | "google-calendar";
+  service?: string;
   onConnected?: () => void;
 }) {
-  return (
-    <ConnectorAccount
-      key={org + service}
-      org={org}
-      service={service === "gmail" ? "googleGmail" : "googleCalendar"}
-      onConnected={onConnected}
-    />
-  );
+  const spec = service ? loopbackService(service) : loopbackServices[0];
+  const id = loopbackIds.find((key) => key === spec?.id);
+  if (!id) return null;
+  return <ConnectorAccount key={org + service} org={org} service={id} onConnected={onConnected} />;
 }

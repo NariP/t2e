@@ -1,9 +1,5 @@
 import type { BotRow } from "./bots.ts";
 
-function mentionOf(name: string): string {
-  return /\s/.test(name) ? `@{${name}}` : `@${name}`;
-}
-
 function botCoversOrg(bot: BotRow, org: string): boolean {
   if (!org) return true;
   if (bot.org === org) return true;
@@ -16,13 +12,16 @@ function botCoversProject(bot: BotRow, projectId?: string): boolean {
   return bot.scope.ids.includes(projectId);
 }
 
+const typedMention = (prompt: string) => /(?:^|\s)@([^\s@{}]*)$/.exec(prompt);
+
 export function matchMentionBots(
   bots: readonly BotRow[],
   prompt: string,
-  options?: { org?: string; projectId?: string; disabled?: boolean },
+  options?: MentionOptions,
+  limit = 6,
 ): BotRow[] {
   if (options?.disabled) return [];
-  const mention = /(?:^|\s)@([^\s@{}]*)$/.exec(prompt)?.[1];
+  const mention = typedMention(prompt)?.[1];
   if (mention === undefined) return [];
   const query = mention.toLowerCase();
   const org = options?.org ?? "";
@@ -35,9 +34,50 @@ export function matchMentionBots(
         botCoversProject(b, projectId) &&
         b.name.toLowerCase().startsWith(query),
     )
-    .slice(0, 6);
+    .slice(0, limit);
 }
 
-export function applyMention(prompt: string, botName: string): string {
-  return prompt.replace(/@[^\s@{}]*$/, `${mentionOf(botName)} `);
+export type PeerMentionRow = {
+  id: string;
+  packageId: string;
+  name: string;
+  displayName?: string;
+  org: string;
+  grants?: string[];
+  driver: string;
+  description?: string;
+  canJoinMeeting?: boolean;
+};
+
+export type MentionOptions = { org?: string; projectId?: string; disabled?: boolean };
+
+function peerCoversOrg(peer: PeerMentionRow, org?: string) {
+  return !org || org === "all" || peer.org === org || !!peer.grants?.includes(org);
+}
+
+export function matchMentionTargets(
+  bots: readonly BotRow[],
+  peers: readonly PeerMentionRow[],
+  prompt: string,
+  options?: MentionOptions,
+  limit = 6,
+) {
+  const query = typedMention(prompt)?.[1]?.toLowerCase();
+  if (options?.disabled || query === undefined) return { bots: [], peers: [] };
+  const org = options?.org === "all" ? "" : options?.org;
+  return {
+    bots: matchMentionBots(bots, prompt, { ...options, org }, limit),
+    peers: peers
+      .filter(
+        (peer) =>
+          peer.canJoinMeeting !== false &&
+          peerCoversOrg(peer, org) &&
+          [peer.name, peer.displayName].some((name) => name?.toLowerCase().startsWith(query)),
+      )
+      .slice(0, limit),
+  };
+}
+
+export function peerLabels(t: import("./translation.ts").Text) {
+  return { group: t("External peers", "외부 동료"), kind: t("External", "외부") };
 }

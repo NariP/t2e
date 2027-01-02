@@ -23,32 +23,44 @@ test("a component receives fixture commands and exposes rendered output", async 
   await assert.rejects(invoke("unsupported"), /unsupported/u);
 });
 
-test("the UI clock moves the window's dates with it and leaves timers without a delay to run", async () => {
+test("the UI clock moves the window's dates with it and leaves timers without a delay to run, however long the test itself takes", async () => {
   const { uiClock } = await import("./ui-clock.mjs");
   const real = [];
+  const started = 1_700_000_000_000;
+  let outside = started;
+  class Frozen extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : [outside]));
+    }
+    static now() {
+      return outside;
+    }
+  }
   const window = {
-    Date,
+    Date: Frozen,
     setTimeout: (fn, delay) => real.push([fn, delay]),
     clearTimeout() {},
     addEventListener() {},
   };
   const clock = uiClock({ dates: true });
   clock.attach(window);
-  const start = window.Date.now();
+  const { Date: Moved, setTimeout: schedule } = window;
+  outside += 5000;
   let fired = false;
-  window.setTimeout(() => {
+  schedule(() => {
     fired = true;
   }, 4000);
-  window.setTimeout(() => {});
+  schedule(() => {});
   assert.deepEqual(
     real.map(([, delay]) => delay),
     [undefined],
   );
   await clock.advance(3999);
   assert.equal(fired, false);
+  assert.equal(Moved.now(), started + 3999);
   await clock.advance(1);
   assert.equal(fired, true);
-  assert.ok(window.Date.now() - start >= 4000);
-  assert.ok(new window.Date().getTime() - start >= 4000);
-  assert.equal(new window.Date(0).getTime(), 0);
+  assert.equal(Moved.now(), started + 4000);
+  assert.equal(new Moved().getTime(), started + 4000);
+  assert.equal(new Moved(0).getTime(), 0);
 });

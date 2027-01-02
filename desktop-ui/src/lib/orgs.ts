@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { displayLanguage, watchDisplayLanguage } from "./error-text.ts";
+import { type Text, textFor } from "./translation.ts";
 export interface Org {
   id: string;
   name: string;
@@ -48,14 +50,15 @@ export const orgName = (id: string) => org(id)?.name ?? id;
 export const visibleIn = (owner: string | undefined | null, view: string) =>
   view === ALL || owner === view;
 
-export function organizationName(id: string, rows: { id: string; name: string }[] = ORGS) {
-  if (id === ALL) return "전체";
-  if (id === SHARED) return "공유";
+export function organizationName(id: string, t: Text, rows: { id: string; name: string }[] = ORGS) {
+  if (id === ALL) return t("All", "전체");
+  if (id === SHARED) return t("Shared", "공유");
   const name = rows.find((row) => row.id === id)?.name?.trim();
   if (!name || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name))
-    return "알 수 없는 조직";
+    return t("Unknown organization", "알 수 없는 조직");
   return name;
 }
 export function OrganizationName({ id }: { id: string }) {
-  return organizationName(id, useOrganizations());
+  const language = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
+  return organizationName(id, textFor(language), useOrganizations());
 }

@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { botOrg, groupByOrg } from "@/lib/bot-org";
 import {
   type BotRow,
@@ -22,6 +23,8 @@ import { call, nativeWorkspace } from "@/lib/workspace";
 import { Plus, Settings2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
+import { proposedBotsLabel, rosterLine } from "./bot-roster-policy";
+import { moreBotsLabels, railBotLabel } from "./rail-bot-label";
 import { SideNavigator } from "./side-navigator";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/rows";
@@ -35,20 +38,12 @@ type Row = {
   suggestions: number;
   suggestionAt?: string;
 };
-const moodText: Record<string, string> = {
-  wait: "결정 대기",
-  fail: "실패",
-  work: "작업 중",
-  done: "방금 끝냄",
-  think: "생각 중",
-  paused: "멈춤",
-  idle: "대기",
-};
 const byOrder = (a: BotRow, b: BotRow) =>
   (a.order ?? 1e9) - (b.order ?? 1e9) ||
   (a.createdAt || "").localeCompare(b.createdAt || "") ||
   a.id.localeCompare(b.id);
 export function useRosterRows() {
+  const t = useText();
   const bots = useBots();
   const suggestions = useSuggestions();
   const projects = useSyncedProjects();
@@ -64,7 +59,7 @@ export function useRosterRows() {
         return {
           bot,
           org: botOrg(bot, projects),
-          state: botState(bot, sessions),
+          state: botState(bot, sessions, t),
           suggestions: mine.length,
           suggestionAt: mine
             .map((s) => s.createdAt)
@@ -73,18 +68,19 @@ export function useRosterRows() {
         };
       });
     return { rows };
-  }, [bots, suggestions, sessions, projects]);
+  }, [bots, suggestions, sessions, projects, t]);
 }
 function useWaitingRows(rows: Row[]) {
   const seen = useBotSeen();
   return useMemo(() => rows.filter((r) => needsAttention(r, seen[r.bot.id])), [rows, seen]);
 }
 export function BotLiveAvatar({ bot, size, label }: { bot: BotRow; size: number; label?: string }) {
+  const t = useText();
   const data = useBotView(bot.id);
   const all = useSuggestions();
   const { state: inbox } = useInbox("all");
   const seen = useBotSeen()[bot.id];
-  const state = useMemo(() => botState(bot, data.sessions), [bot, data.sessions]);
+  const state = useMemo(() => botState(bot, data.sessions, t), [bot, data.sessions, t]);
   const mine = useMemo(
     () => all.filter((s) => s.status === "new" && s.botId === bot.id),
     [all, bot.id],
@@ -114,24 +110,6 @@ export function BotLiveAvatar({ bot, size, label }: { bot: BotRow; size: number;
     />
   );
 }
-function getRosterLine(
-  alerts: ReturnType<typeof botAlerts>,
-  state: BotState,
-  suggestions: number,
-  waiting?: boolean,
-) {
-  const first = alerts[0];
-  if (first) return `새 알림 ${alerts.length} · ${first.title}`;
-  const shouldShowSuggestion = waiting && !state.waiting && suggestions;
-  return shouldShowSuggestion ? `제안 ${suggestions}개가 있어요` : state.line;
-}
-function getRailLabel({ bot, state }: Row, alerts: number) {
-  if (alerts) return `${bot.name} · 새 알림 ${alerts}`;
-  const mood = bot.status === "paused" ? "일시정지" : moodText[state.mood];
-  const time = state.at ? ` · ${relativeTime(state.at)}` : "";
-  return `${bot.name} · ${mood}${time}`;
-}
-
 function RosterRow({
   row: { bot, state, suggestions },
   waiting,
@@ -145,9 +123,16 @@ function RosterRow({
   onOpen: (id: string) => void;
   drag?: ReturnType<ReturnType<typeof useDragReorder>["bind"]>;
 }) {
+  const t = useText();
   const { state: inbox } = useInbox("all");
   const alerts = botAlerts(bot, inbox.items);
-  const line = getRosterLine(alerts, state, suggestions, waiting);
+  const line = rosterLine(t, {
+    alerts: alerts.length,
+    firstTitle: alerts[0]?.title,
+    suggestions,
+    showSuggestion: !!(waiting && !state.waiting && suggestions),
+    line: state.line,
+  });
   const rowClass = `bot-roster-row ${selected ? "selected" : ""} ${waiting ? "is-waiting" : ""} ${bot.status === "paused" ? "paused" : ""} ${drag ? "draggable" : ""}`;
   return (
     <MenuButton
@@ -162,7 +147,7 @@ function RosterRow({
       <span className="bot-roster-text">
         <span className="bot-roster-name">
           <strong>{bot.name}</strong>
-          {state.at && <time>{relativeTime(state.at)}</time>}
+          {state.at && <time>{relativeTime(t, state.at)}</time>}
         </span>
         <span className="bot-roster-line">{line}</span>
       </span>
@@ -174,6 +159,7 @@ export function BotRoster({
   onOpen,
   create = true,
 }: { selected?: string; onOpen: (id: string) => void; create?: boolean }) {
+  const t = useText();
   const { rows: base } = useRosterRows();
   const waiting = useWaitingRows(base);
   const [local, setLocal] = useState<string[] | null>(null);
@@ -190,7 +176,7 @@ export function BotRoster({
     setLocal(null);
   }
   const reorderable = !!nativeWorkspace && rows.length > 1;
-  const groups = groupByOrg(rows, (r) => r.org, useOrganizations());
+  const groups = groupByOrg(rows, (r) => r.org, t, useOrganizations());
   const commit = (org: string, next: string[]) => {
     const all = groups.flatMap((g) => (g.id === org ? next : g.rows.map((r) => r.bot.id)));
     setLocal(all);
@@ -200,11 +186,14 @@ export function BotRoster({
   };
   return (
     <div className="bot-roster">
-      <section aria-label="봇">
+      <section className="bot-roster-section" aria-label={t("Bots", "봇")}>
         <h3>
-          봇
+          {t("Bots", "봇")}
           {!!waiting.length && (
-            <span className="bot-roster-waiting-count" title="나를 기다리는 봇">
+            <span
+              className="bot-roster-waiting-count"
+              title={t("Bots waiting for you", "나를 기다리는 봇")}
+            >
               {waiting.length}
             </span>
           )}
@@ -224,7 +213,7 @@ export function BotRoster({
         {create && (
           <Button variant="ghost" size="xs" type="button" onClick={() => onOpen("")}>
             <Plus size={14} />
-            <span>봇 만들기</span>
+            <span>{t("Create bot", "봇 만들기")}</span>
           </Button>
         )}
       </section>
@@ -276,22 +265,27 @@ export function RailBots({
   selected,
   onOpen,
 }: { selected?: string; onOpen: (id: string) => void }) {
+  const t = useText();
   const { rows } = useRosterRows();
   const waiting = useWaitingRows(rows);
   const seen = useBotSeen();
   const { state: inbox } = useInbox("all");
   if (!rows.length) return null;
   const alertsOf = (bot: BotRow) => unseenAlerts(botAlerts(bot, inbox.items), seen[bot.id]).length;
-  const groups = groupByOrg(rows, (r) => r.org);
+  const groups = groupByOrg(rows, (r) => r.org, t);
   const shown = groups.flatMap((g) => g.rows.slice(0, 1));
   const rest = groups.flatMap((g) => g.rows.slice(1));
   const restNeeds = rest.some((r) => waiting.includes(r) || alertsOf(r.bot) > 0);
+  const more = moreBotsLabels(
+    t,
+    rest.map((r) => r.bot.name),
+  );
   return (
-    <fieldset data-block="div" className="rail-bots" aria-label="봇">
+    <fieldset data-block="div" className="rail-bots" aria-label={t("Bots", "봇")}>
       {shown.map((row) => {
         const { bot, state } = row;
         const alerts = alertsOf(bot);
-        const label = getRailLabel(row, alerts);
+        const label = railBotLabel(t, bot, state, alerts);
         return (
           <SidebarTooltip key={bot.id} label={label}>
             <Pressable
@@ -313,11 +307,11 @@ export function RailBots({
         );
       })}
       {rest.length > 0 && (
-        <SidebarTooltip label={`봇 ${rest.length}개 더: ${rest.map((r) => r.bot.name).join(", ")}`}>
+        <SidebarTooltip label={more.tooltip}>
           <Pressable
             type="button"
             className="rail-bot rail-bot-more"
-            aria-label={`봇 ${rest.length}개 더 보기`}
+            aria-label={more.button}
             onClick={() => onOpen("")}
           >
             <span className="rail-bot-more-chip">+{rest.length}</span>
@@ -343,10 +337,11 @@ export function BotNavigator({
   onManage: () => void;
   onCreate?: () => void;
 }) {
+  const t = useText();
   return (
     <SideNavigator
-      title="봇"
-      label="봇 목록"
+      title={t("Bots", "봇")}
+      label={t("Bot list", "봇 목록")}
       storageKey="t2e.bot-nav.collapsed"
       className="bot-navigator"
       actions={
@@ -356,8 +351,8 @@ export function BotNavigator({
               variant="ghost"
               size="icon-sm"
               type="button"
-              aria-label="봇 만들기"
-              title="오늘 대화에서 봇 만들기"
+              aria-label={t("Create bot", "봇 만들기")}
+              title={t("Create a bot from the Today chat", "오늘 대화에서 봇 만들기")}
               onClick={onCreate}
             >
               <Plus />
@@ -367,8 +362,8 @@ export function BotNavigator({
             variant="ghost"
             size="icon-sm"
             type="button"
-            aria-label="봇 관리"
-            title="봇 관리"
+            aria-label={t("Manage bots", "봇 관리")}
+            title={t("Manage bots", "봇 관리")}
             aria-pressed={managing}
             onClick={onManage}
           >
@@ -391,7 +386,7 @@ export function BotNavigator({
             className="bot-navigator-proposed"
             onClick={onManage}
           >
-            제안된 봇 {proposed}개
+            {proposedBotsLabel(t, proposed)}
           </Button>
         )}
       </div>

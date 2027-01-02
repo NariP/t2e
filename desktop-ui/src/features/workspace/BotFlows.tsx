@@ -4,52 +4,37 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
+import type { BotFlowStep } from "@/lib/ipc.generated";
 import { signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
 import { useInterval } from "@/lib/use-event";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { useText } from "../organizations/language";
+import { type Text, useText } from "../organizations/language";
 import type { Project } from "./api";
-type Step = {
-  attempts?: number;
-  after?: string[];
-  id?: string;
-  kind: "user" | "decision" | "work" | "design" | "review";
-  title: string;
-  project?: string;
-  branch?: string;
-  base?: string;
-  result?: string;
-  state: string;
-  choices: string[];
-  child?: string;
-  answer?: string;
-  error?: string;
-};
 type Flow = {
   current?: number;
   id: string;
   rev: number;
   state: string;
   draft: { title: string };
-  steps: Step[];
+  steps: BotFlowStep[];
 };
 type Snapshot = { flows: Flow[]; templates: { id: string; title: string }[] };
-const FLOW_STATE: Record<string, [string, string]> = {
-  draft: ["Draft", "초안"],
-  running: ["Running", "진행 중"],
-  waiting: ["Waiting", "기다리는 중"],
-  failed: ["Failed", "실패"],
-  done: ["Flow completed", "플로우 완료"],
-  cancelled: ["Cancelled", "취소됨"],
-};
-const STEP_STATE: Record<string, [string, string]> = {
-  pending: ["Not started", "시작 전"],
-  running: ["Running", "진행 중"],
-  done: ["Done", "끝남"],
-  failed: ["Failed", "실패"],
-};
+const flowStates = (t: Text): Record<string, string> => ({
+  draft: t("Draft", "초안"),
+  running: t("Running", "진행 중"),
+  waiting: t("Waiting", "기다리는 중"),
+  failed: t("Failed", "실패"),
+  done: t("Flow completed", "플로우 완료"),
+  cancelled: t("Cancelled", "취소됨"),
+});
+const stepStates = (t: Text): Record<string, string> => ({
+  pending: t("Not started", "시작 전"),
+  running: t("Running", "진행 중"),
+  done: t("Done", "끝남"),
+  failed: t("Failed", "실패"),
+});
 export function BotFlows({
   thread,
   projects,
@@ -68,12 +53,11 @@ export function BotFlows({
   onChange: () => Promise<void>;
 }) {
   const t = useText();
-  const named = (table: Record<string, [string, string]>, key: string) =>
-    table[key] ? t(...table[key]) : key;
+  const named = (table: (t: Text) => Record<string, string>, key: string) => table(t)[key] ?? key;
   const [snapshot, setSnapshot] = useState<Snapshot>({ flows: [], templates: [] });
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState(() =>
-    JSON.stringify([{ kind: "work", title: "", project: projects[0]?.id ?? "" }], null, 2),
+    JSON.stringify([{ kind: "work", title: "", projectId: projects[0]?.id ?? "" }], null, 2),
   );
   const { busy, error, run: execute, setError } = useAction("");
   const generation = useRef(0);
@@ -84,7 +68,8 @@ export function BotFlows({
         if (seq === generation.current) setSnapshot(value);
       },
       (e) => {
-        if (seq === generation.current) setError(errorMessage(e, "플로우를 불러오지 못했어요."));
+        if (seq === generation.current)
+          setError(errorMessage(e, t("Could not load flows.", "플로우를 불러오지 못했어요.")));
       },
     );
   };
@@ -120,7 +105,7 @@ export function BotFlows({
         setSnapshot(next);
         await onChange();
       },
-      (e) => errorMessage(e, "플로우를 처리하지 못했어요."),
+      (e) => errorMessage(e, t("Could not process the flow.", "플로우를 처리하지 못했어요.")),
     );
   }
   return (
@@ -197,7 +182,7 @@ export function BotFlows({
             <article key={f.id}>
               <h4 className="text-sm font-semibold">{f.draft.title}</h4>
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                {named(FLOW_STATE, f.state)} · {f.steps.filter((s) => s.state === "done").length}/
+                {named(flowStates, f.state)} · {f.steps.filter((s) => s.state === "done").length}/
                 {f.steps.length}
               </p>
               <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-[13px]">
@@ -207,7 +192,7 @@ export function BotFlows({
                     {s.title} ·{" "}
                     {asking && s === step
                       ? t("Waiting for your answer", "답을 기다리는 중")
-                      : named(STEP_STATE, s.state)}
+                      : named(stepStates, s.state)}
                     {!!s.after?.length && (
                       <small>
                         {" "}
@@ -234,10 +219,10 @@ export function BotFlows({
                       </p>
                     )}
                     {s.answer && <span> · {s.answer}</span>}
-                    {s.child && s.project && (
+                    {s.child && s.projectId && (
                       <Button
                         variant="ghost"
-                        onClick={() => onOpen(s.project as string, s.child as string)}
+                        onClick={() => onOpen(s.projectId as string, s.child as string)}
                       >
                         {t("Open task", "작업 대화 열기")} · {s.title}
                       </Button>

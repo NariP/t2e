@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
+import { setDisplayLanguage } from "../../../desktop-ui/src/lib/error-text.ts";
 import { pageRequest } from "../ui/page-request.ts";
 
 type Video = {
@@ -147,4 +148,16 @@ test("search results are read as tracks, and a results page starts its first vid
   ]);
   assert.deepEqual(found.run("search_play"), { ready: false, navigated: true });
   assert.equal(found.location.href, WATCH);
+});
+
+test("page feedback uses the display language", () => {
+  try {
+    setDisplayLanguage("en");
+    assert.equal(
+      page(WATCH, video()).run("shuffle").error,
+      "Open a playlist before using shuffle.",
+    );
+  } finally {
+    setDisplayLanguage("ko");
+  }
 });

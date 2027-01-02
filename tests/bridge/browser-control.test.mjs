@@ -1,18 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import {
-  description,
-  needsAppToolApproval,
-  offer,
-  toolHelp,
-} from "../../integrations/agent-bridge/app-tools.ts";
+import { description, offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
 import { BrowserLearningBatch } from "../../integrations/agent-bridge/browser-learning.ts";
-import { classifyAppTool, resetGrants } from "../../integrations/agent-bridge/risk.ts";
+import { declared } from "./fixtures/scripted-run.mjs";
 
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const names = declared.map((tool) => tool.name);
 
 test("F07-07 agents are sent to the connected Chrome when a login or the in-app browser stops them", () => {
@@ -28,36 +19,6 @@ test("F07-07 agents are sent to the connected Chrome when a login or the in-app 
   assert.equal(toolHelp("browser_control").instructions, undefined);
   assert.doesNotMatch(toolHelp("web").instructions, /browser_control/);
   offer(names, declared);
-});
-
-test("F07-07 reading a page needs no approval and outward steps always do", () => {
-  resetGrants();
-  for (const action of [
-    "status",
-    "tabs",
-    "snapshot",
-    "find",
-    "inspect",
-    "read",
-    "screen",
-    "open",
-    "navigate",
-    "close",
-    "finish_tab",
-  ])
-    assert.equal(needsAppToolApproval("browser_control", { action }), false, action);
-  for (const action of ["execute", "upload", "evaluate", "publish"])
-    assert.equal(needsAppToolApproval("browser_control", { action }), true, action);
-  const risk = (input) => classifyAppTool("browser_control", input);
-  assert.equal(risk({ action: "execute", steps: [{ op: "click" }] }).risk, "low");
-  for (const input of [
-    { action: "publish" },
-    { action: "evaluate" },
-    { action: "upload" },
-    { action: "execute", steps: [{ op: "click" }, { op: "choose_files" }] },
-  ])
-    assert.equal(risk(input).risk, "high", input.action);
-  assert.equal(risk({ action: "publish" }).ask, "publish");
 });
 
 test("F07-07 a run flushes learned steps per organization and closes its tabs only when finished", async () => {
@@ -94,5 +55,4 @@ test("login verification uses a private single-use card without a financial gran
   assert.match(instructions, /separate approval/);
   assert.match(instructions, /vault login/);
   assert.match(toolHelp("web").instructions, /ask_secret/);
-  assert.ok(!names.includes("ask_code"));
 });

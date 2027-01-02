@@ -1,35 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MAX_SELECTOR_CHARS } from "../../integrations/browser-engine/src/dom-selectors.mjs";
 import { validateSteps } from "../../integrations/browser-engine/src/executor.mjs";
-import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
-import { browserTest, painted } from "./fixture.mjs";
+import { browserTest, isValueError, painted } from "./fixture.mjs";
 
 const screen = (f) => f.service.handle({ ...f.req, args: { action: "screen", tabId: f.target } });
-const isValueError = (error) => error instanceof ValueError;
 
 browserTest("one batch scrolls waits clicks once verifies and returns image", async (f) => {
   await f.page.setContent(`<style>#panel{height:120px;width:300px;overflow:auto;position:relative}#inside{height:1500px}</style>
           <div id="panel"><div id="inside">Editor loading</div></div><p id="result"></p>
-          <script>document.querySelector('#panel').onscroll=()=>{
-            if(window.scheduled)return;window.scheduled=true;
-            setTimeout(()=>{let b=document.createElement('button');b.textContent='Create test';b.style='position:absolute;top:650px';
+          <script>document.querySelector('#panel').onscroll=()=>{window.scrolled=true};
+          window.render=()=>{let b=document.createElement('button');b.textContent='Create test';b.style='position:absolute;top:650px';
               b.onclick=()=>{window.clicks=(window.clicks||0)+1;document.querySelector('#result').textContent='Saved'};
-              document.querySelector('#inside').append(b)},350);
-          };</script>`);
+              document.querySelector('#inside').append(b)};</script>`);
   await painted(f.page);
   const snap = await f.snapshot();
-  const result = await f.execute(snap, [
+  const batch = f.execute(snap, [
     {
       op: "find_click",
       query: "Create test",
       role: "button",
       container: "#panel",
       maxScrolls: 2,
-      timeoutMs: 3000,
+      timeoutMs: 20000,
     },
     { op: "assert", selector: "#result", text: "Saved" },
     { op: "screenshot" },
   ]);
+  await Promise.race([f.page.waitForFunction("window.scrolled === true"), batch]);
+  await f.page.evaluate("window.render()");
+  const result = await batch;
   assert.equal(await f.page.evaluate("window.clicks"), 1);
   assert.equal(result.results[0].scrolls, 1);
   assert.equal(result.results[1].status, "verified");
@@ -40,11 +40,11 @@ browserTest("one batch scrolls waits clicks once verifies and returns image", as
 });
 
 browserTest("dynamic menu and hidden loading condition in one batch", async (f) => {
-  await f.page.setContent(`<button id="open" onclick="setTimeout(()=>document.querySelector('#next').hidden=false,100)">Open</button>
+  await f.page.setContent(`<button id="open" onclick="setTimeout(()=>document.querySelector('#next').hidden=false)">Open</button>
           <button id="next" hidden onclick="document.querySelector('#loading').remove()">Continue</button><span id="loading">Loading</span>`);
   const result = await f.execute(await f.snapshot(), [
     { op: "click", selector: "#open" },
-    { op: "find_click", query: "Continue", timeoutMs: 2000 },
+    { op: "find_click", query: "Continue", timeoutMs: 20000 },
     { op: "wait", selector: "#loading", state: "hidden" },
     { op: "screenshot" },
   ]);
@@ -232,7 +232,8 @@ browserTest("image coordinates account for display scale", async (f) => {
   }
 });
 
-test("bounded queries coordinates and terminal screenshot", () => {
+test("steps with an unbounded query, selector or scroll, a bad coordinate or wait state, or a screenshot that is not last are refused", () => {
+  validateSteps([{ op: "click", selector: "x".repeat(MAX_SELECTOR_CHARS) }]);
   for (const steps of [
     [{ op: "find_click", query: "" }],
     [{ op: "find_click", query: "Test", maxScrolls: 9, container: "#panel" }],
@@ -240,6 +241,12 @@ test("bounded queries coordinates and terminal screenshot", () => {
     [{ op: "click_point", x: Number.NaN, y: 10 }],
     [{ op: "screenshot" }, { op: "text", selector: "body" }],
     [{ op: "wait", selector: "body", state: "anything" }],
+    [{ op: "click", selector: "x".repeat(MAX_SELECTOR_CHARS + 1) }],
+    [{ op: "scroll", selector: "#panel" }],
+    [{ op: "scroll", selector: "#panel", deltaY: 4001 }],
+    [{ op: "scroll", selector: "#panel", deltaY: true }],
+    [{ op: "scroll", selector: "#panel", deltaY: 1.5 }],
+    [{ op: "click", selector: "#panel", deltaY: 200 }],
   ]) {
     assert.throws(() => validateSteps(steps), isValueError, JSON.stringify(steps));
   }

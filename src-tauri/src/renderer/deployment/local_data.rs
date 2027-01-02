@@ -24,7 +24,6 @@ impl LocalData {
     }
     fn connection(&self) -> Result<rusqlite::Connection, String> {
         let db = database(&self.root)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS deployment_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL)").map_err(|e|e.to_string())?;
         Ok(db)
     }
     pub fn read(&self, key: &str) -> Result<Value, String> {
@@ -32,7 +31,7 @@ impl LocalData {
         let text: Option<String> = self
             .connection()?
             .query_row(
-                "SELECT value FROM deployment_cache WHERE key=?",
+                "SELECT value FROM deployment_records WHERE key=?",
                 [key],
                 |r| r.get(0),
             )
@@ -43,7 +42,7 @@ impl LocalData {
             .map(Option::unwrap_or_default)
     }
     pub fn write(&self, key: &str, value: Value) -> Result<(), String> {
-        self.connection()?.execute("INSERT INTO deployment_cache VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",rusqlite::params![key,value.to_string()]).map_err(|e|e.to_string())?;
+        self.connection()?.execute("INSERT INTO deployment_records(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",rusqlite::params![key,value.to_string()]).map_err(|e|e.to_string())?;
         Ok(())
     }
 }

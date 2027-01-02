@@ -25,8 +25,6 @@ export type BotMood =
   | "fail"
   | "sleep"
   | "paused";
-export const BOT_COLORS = SPIRIT_COLORS.map((c) => ({ id: c.id, label: c.label, value: c.body }));
-export const BOT_TAILS = SPIRIT_TAILS.map((t) => ({ id: t.id, label: t.label }));
 
 function hash(s: string): number {
   let h = 0x811c9dc5;
@@ -132,8 +130,8 @@ function ensureGlobals() {
   } catch {
     reduceMq = null;
   }
-  document.addEventListener("visibilitychange", syncTicker);
-  window.addEventListener("focus", syncTicker);
+  document.addEventListener("visibilitychange", refreshAll);
+  window.addEventListener("focus", refreshAll);
   window.addEventListener("blur", syncTicker);
   if (typeof IntersectionObserver !== "undefined") {
     io = new IntersectionObserver((entries) => {
@@ -186,8 +184,6 @@ type Props = {
   suggestion?: boolean;
   alerts?: number;
 };
-export const botAvatarStats = { draws: 0 };
-
 function stateOf(p: Props): SpiritState {
   switch (p.mood) {
     case "work":
@@ -313,7 +309,6 @@ class Avatar {
   drawAt(t: number) {
     const ctx = this.ctx;
     if (!ctx) return;
-    botAvatarStats.draws++;
     const dpr = Math.max(2, (typeof window !== "undefined" && window.devicePixelRatio) || 1);
     const n = Math.max(8, Math.round(this.p.size * dpr));
     if (this.cv.width !== n || this.cv.height !== n) {

@@ -99,6 +99,7 @@ fn http_header(key: &[u8]) -> Zeroizing<String> {
     header
 }
 pub(super) struct BoundProfile {
+    language: crate::language::Language,
     settings: Settings,
     profile: usize,
     local_author: bool,
@@ -125,7 +126,7 @@ impl BoundProfile {
         }
         let profile = &self.settings.git.profiles[self.profile];
         if let Some(login) = &profile.cli_login {
-            return super::gh_accounts::token(url, login).map(Some);
+            return super::gh_accounts::token(self.language, url, login).map(Some);
         }
         profile
             .account
@@ -200,6 +201,7 @@ pub(super) fn bound_profile(
         }
     }
     Ok(Some(BoundProfile {
+        language: crate::language::Language::read(&root.0),
         settings,
         profile,
         local_author,
@@ -291,9 +293,9 @@ pub(super) fn transfer_auth(
         }
         Some(helper) => match pinned_login(helper) {
             Some(login) => Ok(TransferAuth::Header(http_header(
-                &super::gh_accounts::token(url, login)?,
+                &super::gh_accounts::token(crate::language::Language::read(&root.0),url, login)?,
             ))),
-            None => Err("이 저장소는 자체 인증 방식을 써요. 프로젝트 터미널에서 실행하거나 대화에서 저장소별 GitHub 계정을 지정해 주세요.".into()),
+            None => Err(crate::language::Language::read(&root.0).text("Run this repository’s custom authentication in the project terminal or choose a GitHub account for the repository in chat.","이 저장소는 자체 인증 방식을 써요. 프로젝트 터미널에서 실행하거나 대화에서 저장소별 GitHub 계정을 지정해 주세요.").into()),
         },
     }
 }

@@ -1,5 +1,5 @@
 use super::Result;
-use crate::artifacts::{send_http, weather::request, HttpAction};
+use crate::artifacts::{send_http, services::weather, HttpAction};
 use serde_json::{json, Value};
 
 type Send<'a> = &'a mut dyn FnMut(&HttpAction) -> Result<Value>;
@@ -17,8 +17,8 @@ pub(super) fn forecast(args: &Value) -> Result<Value> {
 pub(super) fn places_with(args: &Value, send: Send) -> Result<Value> {
     let query = args["query"].as_str().unwrap_or("").trim();
     let language = args["language"].as_str().unwrap_or("ko");
-    let found = request("places", json!({"query":query,"language":language}), send)?;
-    let places: Vec<Value> = found["results"]
+    let found = weather("places", json!({"query":query,"language":language}), send)?;
+    let places: Vec<Value> = found["places"]
         .as_array()
         .into_iter()
         .flatten()
@@ -28,8 +28,8 @@ pub(super) fn places_with(args: &Value, send: Send) -> Result<Value> {
                 "name": p["name"], "country": p["country"],
                 "latitude": p["latitude"], "longitude": p["longitude"],
             });
-            if p["admin1"].is_string() {
-                place["admin1"] = p["admin1"].clone();
+            if p["admin"].is_string() {
+                place["admin1"] = p["admin"].clone();
             }
             place
         })
@@ -65,7 +65,7 @@ pub(super) fn forecast_with(
                 .into(),
         ),
     };
-    let forecast = request(
+    let forecast = weather(
         "forecast",
         json!({"latitude":latitude,"longitude":longitude}),
         send,
@@ -81,7 +81,7 @@ pub(super) fn forecast_with(
     }
     Ok(json!({
         "forecast": forecast,
-        "checkedAt": chrono::Utc::now().to_rfc3339(),
+        "checkedAt": crate::clock::moment().to_rfc3339(),
         "location": location,
     }))
 }

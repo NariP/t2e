@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { botApp, helpers, noErrors, screen, until } from "./bot-helpers.mjs";
+import { applyStyles } from "../support/ui.mjs";
+import { botApp, helpers, noErrors, refreshed, screen, until } from "./bot-helpers.mjs";
 
 test("bot proposals called from Today show creation cards that create or hide the bot, the roster groups bots per organization and keeps a dragged order", async (t) => {
   const app = await botApp(t);
@@ -102,6 +103,12 @@ test("bot proposals called from Today show creation cards that create or hide th
   assert.ok(!s.text().includes("Spare Helper"));
   const before = names("Personal");
   const moving = [...group("Personal").querySelectorAll(".bot-roster-row")][1];
+  await applyStyles(s.doc(), "desktop-ui/src/components/bot-roster.css");
+  assert.equal(
+    s.w().getComputedStyle(moving).touchAction,
+    "pan-y",
+    "a finger on a row that can be dragged still scrolls the list",
+  );
   const Pointer = s.w().PointerEvent ?? s.w().MouseEvent;
   const fire = (type, y) =>
     moving.dispatchEvent(
@@ -117,11 +124,12 @@ test("bot proposals called from Today show creation cards that create or hide th
   moving.releasePointerCapture ??= () => {};
   moving.hasPointerCapture ??= () => true;
   fire("pointerdown", 100);
-  await until(() => true, "pointer down");
-  fire("pointermove", 60);
-  await new Promise((r) => setTimeout(r, 20));
+  await until(() => {
+    fire("pointermove", 60);
+    return moving.hasAttribute("data-dragging");
+  }, "row picked up");
   fire("pointermove", 40);
-  await new Promise((r) => setTimeout(r, 20));
+  await until(() => moving.style.transform.includes("-60px"), "row follows the pointer");
   fire("pointerup", 40);
   const expected = [before[1], before[0]];
   await until(
@@ -132,7 +140,7 @@ test("bot proposals called from Today show creation cards that create or hide th
         .join() === expected.join(),
     "saved order",
   );
-  await new Promise((r) => setTimeout(r, 300));
+  await refreshed(app, app.view);
   assert.deepEqual(names("Personal"), expected);
   await app.restart();
   s.w().location.hash = "bots";

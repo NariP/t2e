@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 
 const extension = new URL("../../integrations/chrome-extension/", import.meta.url);
 const html = await readFile(new URL("popup.html", extension), "utf8");
 const css = await readFile(new URL("popup.css", extension), "utf8");
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-async function popup(t, initial) {
+async function popup(t, initial, language = "ko") {
+  const messagesByName = await readFile(
+    new URL(`_locales/${language}/messages.json`, extension),
+    "utf8",
+  ).then(JSON.parse);
   const { window } = new JSDOM(html);
   const doc = window.document;
   const style = doc.createElement("style");
@@ -20,6 +24,10 @@ async function popup(t, initial) {
   let status = initial;
   const tab = { id: 3, url: "https://example.invalid/path?private=1" };
   const chrome = {
+    i18n: {
+      getUILanguage: () => language,
+      getMessage: (key, value) => messagesByName[key].message.replace("$1", () => String(value[0])),
+    },
     storage: {
       local: {
         get: async () => ({ ...storage }),
@@ -60,7 +68,7 @@ async function popup(t, initial) {
   const entry = new URL(doc.querySelector('script[type="module"]').getAttribute("src"), extension);
   entry.searchParams.set("test", t.name);
   await import(entry.href);
-  await setImmediate();
+  await settled();
   function checkState(label, paired, paused = false) {
     assert.equal(el("status").textContent, label);
     for (const [id, visible] of Object.entries({
@@ -77,7 +85,7 @@ async function popup(t, initial) {
   async function pair(code) {
     el("pair").elements.namedItem("code").value = code;
     el("pair").requestSubmit();
-    await setImmediate();
+    await settled();
   }
   return { doc, el, messages, checkState, pair, chrome, tab };
 }
@@ -105,8 +113,24 @@ test("Korean T2E popup has a branded header, accessible controls and both color 
   }
   assert.ok(doc.querySelector('link[rel="stylesheet"][href="popup.css"]'));
   assert.equal(doc.defaultView.getComputedStyle(doc.body).width, "312px");
-  assert.match(css, /#fcfbfc/);
-  assert.match(css, /@media\s*\(prefers-color-scheme:\s*dark\)[\s\S]*#242024/);
+  const rules = [...doc.styleSheets].flatMap((sheet) => [...sheet.cssRules]);
+  const tokens = (rule) =>
+    Object.fromEntries(
+      [...rule.style]
+        .filter((name) => name.startsWith("--"))
+        .map((name) => [name, rule.style.getPropertyValue(name)]),
+    );
+  const light = tokens(rules.find((rule) => rule.selectorText === ":root"));
+  const dark = tokens(
+    rules.find((rule) => rule.media?.mediaText === "(prefers-color-scheme: dark)").cssRules[0],
+  );
+  assert.equal(
+    doc.defaultView.getComputedStyle(doc.documentElement).getPropertyValue("--background"),
+    light["--background"],
+  );
+  assert.deepEqual(Object.keys(dark).sort(), Object.keys(light).sort());
+  for (const name of ["--background", "--text", "--card", "--border"])
+    assert.notEqual(dark[name], light[name], name);
 });
 
 for (const [status, label, paired, paused] of [
@@ -150,11 +174,13 @@ test("an expired code leaves pairing available for a desktop-issued hex code", a
 
 test("sharing exposes only the site origin and permission prompts have Korean feedback", async (t) => {
   const { el, chrome, tab, messages } = await popup(t, "paired");
-  await el("shareTab").onclick();
+  el("shareTab").click();
+  await settled();
   assert.equal(messages.find((m) => m.action === "shareTab").origin, "https://example.invalid");
   assert.equal(el("error").textContent, "공유 완료: https://example.invalid");
   tab.url = "chrome://settings";
-  await el("shareTab").onclick();
+  el("shareTab").click();
+  await settled();
   assert.equal(el("error").textContent, "웹페이지(HTTP/HTTPS) 탭에서 열어 주세요.");
   assert.equal(messages.filter((m) => m.action === "shareTab").length, 1);
   chrome.permissions.request = async () => false;
@@ -166,4 +192,14 @@ test("an unavailable desktop app does not leave the popup checking indefinitely"
   const { el } = await popup(t, "offline");
   assert.equal(el("status").textContent, "확인 실패");
   assert.match(el("error").textContent, /티투이.*다시 시도/);
+});
+
+test("English popup follows Chrome's UI language", async (t) => {
+  const { doc, el, checkState } = await popup(t, "paired", "en");
+  assert.equal(doc.title, "Connect T2E");
+  checkState("Connected", true);
+  assert.equal(el("inspect").textContent, "Review this tab");
+  el("shareTab").click();
+  await settled();
+  assert.equal(el("error").textContent, "Shared: https://example.invalid");
 });

@@ -26,6 +26,21 @@ function executableMtime(executable: string): number | null {
   }
 }
 
+function printedStatus(executable: string, env: NodeJS.ProcessEnv): string {
+  try {
+    return execFileSync(executable, ["auth", "status", "--json"], {
+      cwd: process.env.HOME || undefined,
+      env,
+      timeout: 15000,
+      encoding: "utf8",
+    });
+  } catch (error) {
+    const printed = (error as { stdout?: unknown }).stdout;
+    if (typeof printed === "string" && printed.trim()) return printed;
+    throw error;
+  }
+}
+
 export function readClaudeAuth(
   claudePath: string | undefined,
   env: NodeJS.ProcessEnv,
@@ -51,14 +66,7 @@ export function readClaudeAuth(
       }
     } catch {}
   }
-  const auth = JSON.parse(
-    execFileSync(executable, ["auth", "status", "--json"], {
-      cwd: process.env.HOME || undefined,
-      env,
-      timeout: 15000,
-      encoding: "utf8",
-    }),
-  ) as ClaudeAuthStatus;
+  const auth = JSON.parse(printedStatus(executable, env)) as ClaudeAuthStatus;
   if (
     mtimeMs !== null &&
     auth.loggedIn &&

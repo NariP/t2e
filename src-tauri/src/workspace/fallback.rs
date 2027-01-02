@@ -1,4 +1,5 @@
 use super::{error, followups, Result, Turn};
+use crate::language::Language;
 use crate::{
     onboarding::{
         auth::{auth_adapter, Subscription},
@@ -10,10 +11,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS runner_switches(source TEXT PRIMARY KEY,target TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS runner_switch_attempts(root TEXT NOT NULL, runner TEXT NOT NULL, PRIMARY KEY(root, runner));
-CREATE TABLE IF NOT EXISTS runner_returns(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,origin TEXT NOT NULL,profile TEXT NOT NULL,settings TEXT NOT NULL,target TEXT NOT NULL,reset INTEGER,since INTEGER NOT NULL);";
-pub const CONTINUE_PROMPT: &str = "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요.";
+pub fn continue_prompt(language: Language) -> &'static str {
+    language.text(
+        "The previous run stopped at its usage limit, so a different runner continues. Don't repeat finished work. Check the chat and task history, then continue what is left.",
+        "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요.",
+    )
+}
 
 pub struct FallbackContext<'a> {
     pub profile_root: Option<&'a Path>,
@@ -31,7 +34,7 @@ pub trait FallbackStrategy: Send + Sync {
 
 pub struct LocalRunnerReadiness;
 
-pub(super) fn fixture_allowed(test: bool, isolated: bool, custom_root: bool) -> bool {
+fn fixture_allowed(test: bool, isolated: bool, custom_root: bool) -> bool {
     test || isolated || custom_root
 }
 
@@ -49,7 +52,7 @@ impl RunnerReadiness for LocalRunnerReadiness {
 }
 
 impl LocalRunnerReadiness {
-    pub(super) fn ready_with_probe(
+    fn ready_with_probe(
         profile_root: Option<&Path>,
         runner: RunnerId,
         allowed: bool,
@@ -120,14 +123,6 @@ impl<R: RunnerReadiness> FallbackStrategy for ActiveProfileCrossRunnerStrategy<R
     }
 }
 
-pub struct DisabledFallbackStrategy;
-
-impl FallbackStrategy for DisabledFallbackStrategy {
-    fn select_next(&self, _: &FallbackContext<'_>) -> Option<RunnerId> {
-        None
-    }
-}
-
 #[cfg(test)]
 pub(crate) struct TestDefaultReadiness;
 
@@ -149,7 +144,7 @@ impl RunnerReadiness for TestDefaultReadiness {
 
 pub fn root(db: &Connection, id: &str, key: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT root FROM runner_switches WHERE thread=? AND target=?",
+        "SELECT root FROM runner_switches WHERE thread_id=? AND target=?",
         params![id, key],
         |r| r.get(0),
     )
@@ -159,7 +154,7 @@ pub fn root(db: &Connection, id: &str, key: &str) -> Result<Option<String>> {
 
 pub fn target(db: &Connection, id: &str, key: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT target FROM runner_switches WHERE thread=? AND source=?",
+        "SELECT target FROM runner_switches WHERE thread_id=? AND source=?",
         params![id, key],
         |r| r.get(0),
     )
@@ -171,9 +166,14 @@ pub(super) struct Prepared {
     key: String,
     original: Options,
     next: Option<(Options, String)>,
+    prompt: &'static str,
 }
 impl Prepared {
-    pub(super) fn record(self, db: &Connection, turn: &Turn) -> Result<Option<String>> {
+    pub(super) fn record(
+        self,
+        db: &rusqlite::Transaction<'_>,
+        turn: &Turn,
+    ) -> Result<Option<String>> {
         db.execute(
             "INSERT OR IGNORE INTO runner_switch_attempts(root,runner) VALUES(?,?)",
             params![self.key, self.original.runner.name()],
@@ -185,7 +185,7 @@ impl Prepared {
         if self.original.runner != next.runner {
             remember_switch(db, turn, &self.key, &self.original, next.runner)?;
         }
-        enqueue(db, turn, &self.key, next)?;
+        enqueue(db, turn, &self.key, next, self.prompt)?;
         Ok(Some(notice))
     }
 }
@@ -197,7 +197,8 @@ pub fn plan_with_strategy(
     options: &Options,
     strategy: &dyn FallbackStrategy,
 ) -> Result<Option<String>> {
-    prepare_with_strategy(db, turn, original, options, strategy)?.record(db, turn)
+    let plan = prepare_with_strategy(db, turn, original, options, strategy)?;
+    crate::workspace::transitions::immediate(db, |tx| plan.record(tx, turn))
 }
 
 fn prepare_with_strategy(
@@ -212,6 +213,7 @@ fn prepare_with_strategy(
         key: root_key.clone(),
         original: options.clone(),
         next: None,
+        prompt: continue_prompt(Language::for_database(db)),
     };
     let mut tried = db
         .prepare("SELECT runner FROM runner_switch_attempts WHERE root=?")
@@ -278,21 +280,96 @@ fn prepare_with_strategy(
     Ok(plan)
 }
 
-fn enqueue(db: &Connection, turn: &Turn, root_key: &str, next: Options) -> Result<()> {
-    let row = followups::add(db, &turn.id, CONTINUE_PROMPT, next)?;
+fn enqueue(
+    db: &rusqlite::Transaction<'_>,
+    turn: &Turn,
+    root_key: &str,
+    next: Options,
+    prompt: &str,
+) -> Result<()> {
+    let row = followups::add(db, &turn.id, prompt, next)?;
     let id = row["id"].as_i64().ok_or("Missing fallback queue entry.")?;
-    followups::control(db, &turn.id, id, followups::Control::First, "", None)?;
+    followups::control_in_tx(db, &turn.id, id, followups::Control::First, "", None)?;
     let new: String = db
         .query_row("SELECT request FROM followups WHERE id=?", [id], |r| {
             r.get(0)
         })
         .map_err(error)?;
     db.execute(
-        "INSERT INTO runner_switches(source,target,thread,root) VALUES(?,?,?,?)",
+        "INSERT INTO runner_switches(source,target,thread_id,root) VALUES(?,?,?,?)",
         params![turn.request, new, turn.id, root_key],
     )
     .map_err(error)?;
     Ok(())
+}
+
+pub fn hand_up_prompt(language: Language) -> &'static str {
+    language.text(
+        "The light model handed this job over. A larger model takes it from here. Don't repeat finished work. Check the chat history and finish the user's request. Don't hand it over again.",
+        "가벼운 모델이 이 일을 넘겼어요. 지금부터는 더 큰 모델이 맡습니다. 이미 끝낸 작업은 반복하지 말고, 대화 기록을 확인해 사용자의 요청을 끝까지 해 주세요. 다시 넘기지 마세요.",
+    )
+}
+const LIGHT: &str = "light";
+
+fn hands_up(reply: &str) -> Option<String> {
+    let data = reply
+        .trim()
+        .strip_prefix("```t2e-escalate\n")?
+        .strip_suffix("```")?;
+    let value: serde_json::Value = serde_json::from_str(data.trim()).ok()?;
+    let reason = value["reason"].as_str()?.trim();
+    (!reason.is_empty() && value.as_object().is_some_and(|fields| fields.len() == 1))
+        .then(|| reason.chars().take(200).collect())
+}
+
+pub(super) fn hand_up(
+    path: &Path,
+    turn: &Turn,
+    original: &str,
+    options: &Options,
+    reply: &str,
+) -> Option<Prepared> {
+    if options.tier.as_deref() != Some(LIGHT) || options.custom_provider_id.is_some() {
+        return None;
+    }
+    let reason = hands_up(reply)?;
+    let language = Language::read(path);
+    let saved = crate::profile::ProfileRoot(path.to_owned())
+        .read("preferences")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let text = |group: &str| {
+        saved[group][options.runner.name()]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let next: Options = serde_json::from_value(serde_json::json!({
+        "runner": options.runner.name(),
+        "model": text("models").unwrap_or_default(),
+        "effort": text("efforts"),
+    }))
+    .ok()?;
+    let _ = turn;
+    let model = if next.model.is_empty() {
+        options.runner.adapter().label().to_owned()
+    } else {
+        format!("{} {}", options.runner.adapter().label(), next.model)
+    };
+    Some(Prepared {
+        key: original.to_owned(),
+        original: options.clone(),
+        next: Some((
+            next,
+            language.fill(
+                "Handing over to a larger model ({model}) to continue: {reason}",
+                "더 큰 모델({model})로 넘겨 이어서 해요: {reason}",
+                &[("model", &model), ("reason", &reason)],
+            ),
+        )),
+        prompt: hand_up_prompt(language),
+    })
 }
 
 pub(super) fn prepare(
@@ -349,17 +426,13 @@ pub fn continue_if_needed(
 fn alternate(path: &Path, options: &Options) -> Option<Options> {
     use crate::workspace::tiers;
     let tier = options.tier.as_deref()?;
-    let preferences = Options::tier_preferences(path);
-    let defaults: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../desktop-ui/src/lib/tier-defaults.json"
-    ))
-    .ok()?;
+    let preferences = options.tier_table(path);
     let runner = options.runner;
     let saved = &preferences["tiers"][tier][runner.name()];
     let cell = if saved.is_object() {
         saved
     } else {
-        &defaults[tier][runner.name()]
+        &runner.definition().tiers[tier]
     };
     let fallback = cell["fallback"].as_str()?;
     let primary = cell["model"].as_str()?;
@@ -399,10 +472,10 @@ fn remember_switch(
     options: &Options,
     target: RunnerId,
 ) -> Result<()> {
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let active = profile(db, options.runner)?;
     let until = reset(db, options.runner, &active, now)?;
-    db.execute("INSERT INTO runner_returns(thread,origin,profile,settings,target,reset,since) VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread) DO UPDATE SET target=excluded.target",params![turn.id,key,active,serde_json::to_string(options).map_err(error)?,target.name(),until,now]).map_err(error)?;
+    db.execute("INSERT INTO runner_returns(thread_id,origin,profile,settings,target,reset,since) VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET target=excluded.target",params![turn.id,key,active,serde_json::to_string(options).map_err(error)?,target.name(),until,now]).map_err(error)?;
     Ok(())
 }
 
@@ -418,7 +491,7 @@ pub(crate) fn for_turn(
         return Ok((options, true));
     }
     let clear = || {
-        db.execute("DELETE FROM runner_returns WHERE thread=?", [&turn.id])
+        db.execute("DELETE FROM runner_returns WHERE thread_id=?", [&turn.id])
             .map_err(error)
     };
     match saved_return(db, path, &turn.id, &options, now, readiness)? {
@@ -430,7 +503,7 @@ pub(crate) fn for_turn(
         SavedReturn::Waiting(next) => {
             if let Some(next) = next {
                 db.execute(
-                    "UPDATE runner_returns SET reset=? WHERE thread=?",
+                    "UPDATE runner_returns SET reset=? WHERE thread_id=?",
                     params![next, turn.id],
                 )
                 .map_err(error)?;
@@ -464,7 +537,7 @@ fn saved_return(
 ) -> Result<SavedReturn> {
     let pending = db
         .query_row(
-            "SELECT profile,settings,target,reset,since FROM runner_returns WHERE thread=?",
+            "SELECT profile,settings,target,reset,since FROM runner_returns WHERE thread_id=?",
             [thread],
             |r| {
                 Ok((
@@ -525,14 +598,14 @@ pub(super) fn lead_route(
     let readiness = TestDefaultReadiness;
     #[cfg(not(test))]
     let readiness = LocalRunnerReadiness;
-    let options = Options::builtin(runner);
+    let options = Options::builtin(runner).in_bot_preset(db, root, thread);
     let (options, source) = if manual {
         (
             options.apply_tier_for_current_runner(root, "lead"),
             "manual",
         )
     } else {
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::clock::moment().timestamp();
         match saved_return(db, root, thread, &options, now, &readiness)? {
             SavedReturn::Missing => (
                 bot_default(db, thread, options)?.with_tier(root, "lead"),
@@ -553,6 +626,26 @@ pub(super) fn lead_route(
     )
 }
 
+pub(crate) fn continuing(
+    db: &Connection,
+    turn: &Turn,
+    default: Options,
+    taken_over: &dyn Fn(RunnerId) -> Options,
+) -> Result<Options> {
+    let switched: Option<String> = db
+        .query_row(
+            "SELECT target FROM runner_returns WHERE thread_id=? AND json_extract(settings,'$.runner')=?",
+            params![turn.id, default.runner.name()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    match switched {
+        Some(target) => next_options(db, turn, taken_over(target.parse()?), false),
+        None => Ok(default),
+    }
+}
+
 pub(crate) fn next_options(
     db: &Connection,
     turn: &Turn,
@@ -562,12 +655,13 @@ pub(crate) fn next_options(
     let Some(root) = db.path().and_then(|s| Path::new(s).parent()) else {
         return Ok(options);
     };
+    let options = options.in_bot_preset(db, root, &turn.id);
     #[cfg(test)]
     let readiness = TestDefaultReadiness;
     #[cfg(not(test))]
     let readiness = LocalRunnerReadiness;
     let (options, preserve) = if manual {
-        db.execute("DELETE FROM runner_returns WHERE thread=?", [&turn.id])
+        db.execute("DELETE FROM runner_returns WHERE thread_id=?", [&turn.id])
             .map_err(error)?;
         (options, true)
     } else {
@@ -576,7 +670,7 @@ pub(crate) fn next_options(
             root,
             turn,
             options,
-            chrono::Utc::now().timestamp(),
+            crate::clock::moment().timestamp(),
             &readiness,
         )?
     };
@@ -612,3 +706,7 @@ pub async fn workspace_run<R: crate::workspace::TurnRuntime>(
     .map_err(error)??;
     crate::workspace::workspace_run(app, profile, request, options).await
 }
+
+#[cfg(test)]
+#[path = "fallback_tests.rs"]
+mod tests;

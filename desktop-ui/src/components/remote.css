@@ -19,11 +19,6 @@
   padding: 20px 0;
   border-block: 1px solid var(--border);
 }
-.remote-permission {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
 .pair-code {
   margin-top: 20px;
 }
@@ -55,7 +50,7 @@
 }
 .remote-login input,
 .remote-session-tools input,
-.remote-message input {
+.remote-transcript .work-message input {
   width: 100%;
   padding: 12px;
   border: 1px solid var(--border);
@@ -226,17 +221,6 @@
 .remote-settings .remote-pair h3 {
   margin-bottom: 8px;
 }
-.remote-scope {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
-.remote-scope legend {
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 12px;
-}
 .remote-organizations {
   display: flex;
   flex-wrap: wrap;
@@ -260,17 +244,12 @@
   color: var(--sidebar-accent-foreground);
   font-weight: 600;
 }
-.remote-organizations input,
-.remote-permission input {
+.remote-organizations input {
   width: 16px;
   height: 16px;
   margin: 0;
   flex-shrink: 0;
   accent-color: var(--primary);
-}
-.remote-settings .remote-permission {
-  gap: var(--icon-label-gap, 8px);
-  font-weight: 500;
 }
 .remote-pair-actions {
   display: flex;
@@ -378,25 +357,10 @@ body:has(.remote-app[data-page="work"]) {
   display: grid;
   gap: 16px;
 }
-.remote-transcript .virtual-message {
-  padding-bottom: 16px;
-}
-.remote-transcript .remote-message {
-  margin-bottom: 0;
-  min-width: 0;
-}
-.remote-transcript .remote-message.user {
-  width: fit-content;
-  max-width: 86%;
-  margin-inline-start: auto;
-  padding: 10px 14px;
-  border-radius: 16px;
-  background: var(--secondary);
-}
-.remote-message .markdown > :first-child {
+.remote-transcript .work-message .markdown > :first-child {
   margin-block-start: 0;
 }
-.remote-message .markdown > :last-child {
+.remote-transcript .work-message .markdown > :last-child {
   margin-block-end: 0;
 }
 .remote-transcript .markdown {
@@ -591,6 +555,20 @@ main.remote-app {
 .remote-drawer footer {
   padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 }
+.remote-drawer footer > :is(small, [data-inline="small"]) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.remote-drawer footer > .ui-menu-button {
+  flex: none;
+  width: auto;
+}
+.remote-app .capture-shortcuts [data-slot="button"]:not([data-icon-button]) {
+  padding-inline: 8px;
+}
 .remote-compose-dock {
   flex: none;
   min-width: 0;
@@ -599,6 +577,23 @@ main.remote-app {
 }
 .remote-compose-dock .today-composer {
   width: 100%;
+}
+.remote-compose-dock .today-composer > .today-composebar.compact-composebar {
+  flex-wrap: nowrap;
+  margin-inline: calc((var(--icon-phone-glyph) - var(--icon-phone-cell)) / 2) 0;
+}
+.remote-compose-dock .compact-composebar > .composer-model-group {
+  min-width: 0;
+  margin-right: 0;
+  gap: 0;
+}
+.remote-compose-dock .compact-composebar .composer-model-group > .composer-model-trigger {
+  padding-inline: 2px;
+  gap: 3px;
+}
+.remote-compose-dock .compact-composebar > [data-icon-primary],
+.remote-compose-dock .compact-composebar > .composer-send-actions {
+  margin-left: 2px;
 }
 .remote-app[data-keyboard-open="true"] .remote-compose-dock {
   padding-bottom: 12px;

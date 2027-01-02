@@ -1,8 +1,13 @@
-import { notifyFailure } from "@/components/ui/toast";
+import { appToast, notifyFailure } from "@/components/ui/toast";
 import { guide } from "@/features/onboarding/bridge";
 import { type Language, runnerChoices } from "@/features/onboarding/model";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { ignoreOptional, setDisplayLanguage } from "@/lib/error-text";
+import { ignoreOptional } from "@/lib/error-text";
+import { usePackSwitch } from "@/lib/language-packs";
+import { applyProfileLanguage } from "@/lib/profile-language";
+import { startingLanguage } from "@/lib/system-language";
+import { textFor } from "@/lib/translation";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   type ReactNode,
@@ -23,7 +28,7 @@ import "./connection-guide.css";
 
 const Guide = lazy(() => import("../../onboarding.mjs"));
 function defaultLanguage(): Language {
-  return navigator.language?.toLowerCase().startsWith("ko") ? "ko" : "en";
+  return startingLanguage(document.documentElement.dataset.displayLanguage, navigator.language);
 }
 
 async function finishIfConnected(language: Language) {
@@ -40,18 +45,23 @@ async function finishIfConnected(language: Language) {
 }
 
 const Title = createContext("T2E connection guide");
+const Finished = createContext(false);
 export function ConnectionGuideLabel() {
   return useContext(Title);
 }
+export function useGuideFinished() {
+  return useContext(Finished);
+}
 export function ConnectionGuide({ children }: { children?: ReactNode }) {
+  usePackSwitch();
   const [open, setOpen] = useState(false);
-  const [language, setLanguage] = useState<Language>(defaultLanguage);
+  const [guideFinished, setGuideFinished] = useState(false);
+  const language = useDisplayLanguage();
   const sync = () => signals.guideChange.send();
   useWindowEvent("storage", (event) => {
     if (event.key === null || event.key === "t2e.profile.onboarding") sync();
   });
   useWindowEvent("focus", sync);
-  signals.language.useOn(setLanguage);
   useEffect(() => {
     let revision = 0;
     let previousFinished: boolean | undefined;
@@ -60,13 +70,22 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       const current = revision;
       const state = await guide.load();
       if (current !== revision) return;
-      if (state.language) setDisplayLanguage(state.language);
-      setLanguage(state.language ?? defaultLanguage());
+      const startup =
+        isTauri() && (!location.hash || location.hash === "#today") && !state.guideFinished;
+      const isFirstRun = reason === "startup" && startup && !state.language && !state.languagePack;
+      await applyProfileLanguage(isFirstRun ? { language: defaultLanguage() } : state);
+      if (current !== revision) return;
       const finished = state?.guideFinished === true;
+      setGuideFinished(finished);
       if (reason === "manual") setOpen(true);
-      else if (reason === "startup")
-        setOpen(isTauri() && (!location.hash || location.hash === "#today") && !finished);
-      else if (finished && previousFinished === false) setOpen(false);
+      else if (reason === "startup") setOpen(startup);
+      else if (finished && previousFinished === false) {
+        setOpen(false);
+        const t = textFor(state.language ?? defaultLanguage());
+        appToast.success(t("Setup complete.", "연결 가이드를 마쳤어요."), {
+          id: "onboarding-complete",
+        });
+      }
       previousFinished = finished;
     }
     const show = () => {
@@ -97,30 +116,32 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       },
     );
   }
-  const ko = language === "ko";
-  const title = ko ? "티투이 연결 가이드" : "T2E connection guide";
+  const t = useText();
+  const title = t("T2E connection guide", "티투이 연결 가이드");
   return (
     <Title.Provider value={title}>
-      {children}
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent
-          className="connection-guide"
-          lang={language}
-          closeLabel={ko ? "닫기" : "Close"}
-          aria-describedby={undefined}
-        >
-          <DialogTitle>{title}</DialogTitle>
-          <Suspense fallback={<output>{ko ? "불러오는 중…" : "Loading…"}</output>}>
-            <Guide
-              embedded
-              language={language}
-              button={Button}
-              input={Input}
-              providerIcon={AgentMark}
-            />
-          </Suspense>
-        </DialogContent>
-      </Dialog>
+      <Finished.Provider value={guideFinished}>
+        {children}
+        <Dialog open={open} onOpenChange={onOpenChange}>
+          <DialogContent
+            className="connection-guide"
+            lang={language}
+            closeLabel={t("Close", "닫기")}
+            aria-describedby={undefined}
+          >
+            <DialogTitle>{title}</DialogTitle>
+            <Suspense fallback={<output>{t("Loading…", "불러오는 중…")}</output>}>
+              <Guide
+                embedded
+                language={language}
+                button={Button}
+                input={Input}
+                providerIcon={AgentMark}
+              />
+            </Suspense>
+          </DialogContent>
+        </Dialog>
+      </Finished.Provider>
     </Title.Provider>
   );
 }

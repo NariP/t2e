@@ -1,5 +1,7 @@
 use super::{field, model, number, parse, previews, Query, Result, Rpc};
+use crate::workspace::meeting;
 use crate::{
+    language::{english_words, words},
     today,
     workspace::{
         self,
@@ -64,7 +66,8 @@ fn decision(args: &Value) -> Result<String> {
 impl Rpc<'_> {
     pub(super) fn mutate(&mut self, mutation: Mutation) -> Result<Value> {
         if let Some(app) = &self.host.app {
-            workspace::workspace_mutate(app.clone(), app.state(), mutation)
+            serde_json::to_value(workspace::workspace_mutate(app.state(), mutation)?)
+                .map_err(crate::err)
         } else {
             model::mutate(self.db, mutation)
         }
@@ -105,7 +108,9 @@ impl Rpc<'_> {
             .unwrap_or_default();
         let mut text = args["prompt"].as_str().ok_or("Invalid request")?;
         if text.trim().is_empty() && !files.is_empty() {
-            text = "첨부 파일을 확인해 주세요.";
+            text = self
+                .language()
+                .text("Check the attached files.", "첨부 파일을 확인해 주세요.");
         }
         if text.trim().is_empty() || text.len() > 64000 {
             return Err("Invalid request".into());
@@ -150,6 +155,7 @@ impl Rpc<'_> {
                 provider: parse(args["provider"].clone())?,
                 manual_runner: args["manualRunner"] == true,
                 attachments: parse(json!(attachments))?,
+                skills: vec![],
             })?;
             (self.host.resume)(id.clone());
         } else {
@@ -186,7 +192,10 @@ impl Rpc<'_> {
         let instruction = args["instruction"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .unwrap_or("마지막 응답을 이어서 확인해 주세요.");
+            .unwrap_or(self.language().text(
+                "Review the last reply and continue.",
+                "마지막 응답을 이어서 확인해 주세요.",
+            ));
         let letter = parse(
             json!({"source":source,"target":target,"action":"forward","instruction":instruction,"request":Uuid::new_v4(),
             "options":{"runner":last["runner"].as_str().unwrap_or("claude"),"model":last["model"].as_str().unwrap_or_default(),"effort":last["effort"]}}),
@@ -198,6 +207,8 @@ impl Rpc<'_> {
     pub(super) fn action(&mut self, cmd: &str, args: &Value) -> Result<Value> {
         match cmd {
             "chat_routine_toggle" | "save_routine" => return self.update_routine(cmd, args),
+            "remove_routine" => return self.remove_routine(args),
+            "tier_presets" => return self.assign_tier_preset(args),
             "git_op" => return self.git(args),
             "mutate_app_record" => return self.change_record(args),
             "save_project_memory" | "delete_project_memory" => return self.memory(cmd, args),
@@ -207,6 +218,29 @@ impl Rpc<'_> {
             }
             "start_work" | "submit_followup" => return self.submit(args, cmd == "submit_followup"),
             "session_handoff" => return self.handoff(args),
+            "list_peers" => {
+                let project = args["projectId"]
+                    .as_str()
+                    .or_else(|| args["spaceId"].as_str())
+                    .filter(|s| !s.is_empty() && *s != "today");
+                let orgs = if let Some(id) = project {
+                    vec![self.space(id)?]
+                } else if let Some(org) = args["org"]
+                    .as_str()
+                    .filter(|o| !o.is_empty() && *o != "all")
+                {
+                    self.org(org)?;
+                    vec![org.to_owned()]
+                } else {
+                    self.device.orgs.clone()
+                };
+                return Ok(json!(meeting::visible(
+                    &self.root.0,
+                    &orgs,
+                    project,
+                    &*meeting::backend()
+                )?));
+            }
             "today_council" => return self.council(args),
             "import_external_session" => {
                 let id = field(args, "remoteId")?;
@@ -216,7 +250,7 @@ impl Rpc<'_> {
                 }
                 self.db
                     .query_row(
-                        "SELECT 1 FROM external_logs WHERE thread=? AND project=? AND runner=?",
+                        "SELECT 1 FROM external_logs WHERE thread_id=? AND project_id=? AND runner=?",
                         [id, project, field(args, "provider")?],
                         |_| Ok(()),
                     )
@@ -248,7 +282,9 @@ impl Rpc<'_> {
                 Ok(Value::Null)
             }
             "manage_session" => {
-                if let Some(archived) = args["archived"].as_bool() {
+                if args["settled"] == true {
+                    self.mutate(Mutation::SettleTask { id: id.into() })
+                } else if let Some(archived) = args["archived"].as_bool() {
                     self.mutate(Mutation::ArchiveThread {
                         id: id.into(),
                         archived,
@@ -304,7 +340,7 @@ impl Rpc<'_> {
     ) -> Result<bool> {
         let prompt = text.trim().to_ascii_lowercase();
         if let Some((label, number)) = prompt.split_once('#') {
-            if matches!(label.trim_end(), "제안 보기" | "open suggestion")
+            if words("open_suggestion").contains(&label.trim_end())
                 && !number.is_empty()
                 && number.bytes().all(|b| b.is_ascii_digit())
             {
@@ -325,10 +361,7 @@ impl Rpc<'_> {
         if args["customProviderId"]
             .as_str()
             .is_some_and(|s| !s.is_empty())
-            || !matches!(
-                prompt.as_str(),
-                "오늘 브리핑" | "데일리 브리핑" | "/briefing" | "daily briefing"
-            )
+            || (prompt != "/briefing" && !words("daily_briefing").contains(&prompt.as_str()))
         {
             return Ok(false);
         }
@@ -337,7 +370,7 @@ impl Rpc<'_> {
             thread: id.into(),
             organization: "all".into(),
             request: request.into(),
-            language: if prompt == "daily briefing" {
+            language: if english_words("daily_briefing").contains(&prompt.as_str()) {
                 "en"
             } else {
                 "ko"
@@ -364,6 +397,20 @@ impl Rpc<'_> {
             #[cfg(test)]
             if let Some(answer) = host.answer {
                 let hidden = today::dialogue::privacy(&path, &input.organization)?;
+                if input.kind == today::dialogue::Kind::Meeting {
+                    return meeting::start(
+                        &mut model::database(&path)?,
+                        &path,
+                        &input,
+                        &hidden,
+                        notify,
+                        meeting::Engine::new(
+                            std::sync::Arc::new(move |s, _| answer(s)),
+                            meeting::backend(),
+                        ),
+                        &options,
+                    );
+                }
                 return today::dialogue::respond_started(
                     &mut model::database(&path)?,
                     &input,
@@ -382,29 +429,42 @@ impl Rpc<'_> {
         rx.recv().map_err(|_| "Desktop unavailable")?
     }
     fn council(&mut self, args: &Value) -> Result<Value> {
-        self.space("today")?;
-        let org = field(args, "org")?;
-        if org != "all" {
-            self.org(org)?;
-        }
-        let text = field(args, "prompt")?;
-        let mut matched = None;
-        for candidate in &self.device.orgs {
-            if (org == "all" || org == candidate)
-                && today::dialogue::has_members(self.db, candidate, text, &self.hidden)?
-            {
-                if matched.is_some() {
-                    return Err("Choose one organization".into());
-                }
-                matched = Some(candidate.clone());
-            }
-        }
         let existing = args["sessionId"].as_str().filter(|s| !s.is_empty());
         let space = existing.map(|id| self.session(id)).transpose()?;
-        let Some(organization) = matched else {
-            return Ok(json!({"council":false}));
+        let target = args["spaceId"]
+            .as_str()
+            .or(space.as_deref())
+            .unwrap_or("today");
+        let org = self.space(target)?;
+        if space.as_deref().is_some_and(|s| s != target) {
+            return Err("Wrong space.".into());
+        }
+        let organization = if target == "today" {
+            let scope = args["org"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("all");
+            if scope != "all" {
+                self.org(scope)?;
+            }
+            scope.to_owned()
+        } else {
+            org
         };
-        let target = "today";
+        let text = field(args, "prompt")?;
+        if meeting::participants(
+            self.db,
+            &self.root.0,
+            target,
+            &organization,
+            text,
+            &self.hidden,
+            &*meeting::backend(),
+        )?
+        .is_empty()
+        {
+            return Ok(json!({"council":false}));
+        }
         let request = field(args, "clientMessageId")?;
         let thread = match existing {
             Some(id) if space.as_deref() == Some(target) => id.to_owned(),
@@ -416,7 +476,7 @@ impl Rpc<'_> {
             thread: thread.clone(),
             organization,
             request: request.into(),
-            language: "ko".into(),
+            language: self.language().code().into(),
             text: text.into(),
         };
         let options = parse(
@@ -424,5 +484,42 @@ impl Rpc<'_> {
         )?;
         self.dialogue(input, options)?;
         Ok(json!({"council":true,"sessionId":thread}))
+    }
+}
+
+#[test]
+fn meeting_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = model::database(dir.path()).unwrap();
+    let host = super::Host {
+        answer: Some(std::sync::Arc::new(|_| Ok("Reply".into()))),
+        resume: std::sync::Arc::new(|_| {}),
+        app: None,
+    };
+    let device = super::Device {
+        id: "phone".into(),
+        orgs: vec!["personal".into()],
+        writable: true,
+    };
+    let mut rpc = Rpc {
+        db: &mut db,
+        root: super::ProfileRoot(dir.path().into()),
+        device: &device,
+        host: &host,
+        previews: &Default::default(),
+        origin: "",
+        hidden: vec![],
+    };
+    assert_eq!(rpc.action("list_peers", &json!({})).unwrap(), json!([]));
+    rpc.db.execute_batch("INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('p','project','Project','personal'),('b','bot','Writer','personal'),('x','project','Private','other');").unwrap();
+    for space in ["p", "today", "x"] {
+        let result = rpc.council(
+            &json!({"spaceId":space,"org":"all","prompt":"@Writer plan","clientMessageId":space}),
+        );
+        if space == "x" {
+            assert!(result.is_err())
+        } else {
+            assert_eq!(result.unwrap()["council"], true)
+        }
     }
 }

@@ -4,7 +4,6 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const PREVIEW_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS chat_previews(id TEXT PRIMARY KEY,org TEXT NOT NULL,project TEXT,source TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,bytes INTEGER NOT NULL DEFAULT 0,content TEXT,url TEXT,expires INTEGER,created INTEGER NOT NULL DEFAULT(unixepoch()));";
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_INLINE_BYTES: usize = 256 * 1024;
 
@@ -113,7 +112,6 @@ pub(super) fn call_with(
     args: &Value,
     host: &dyn Host,
 ) -> Result<Value> {
-    ctx.db.execute_batch(PREVIEW_SCHEMA).map_err(error)?;
     let org = organization(ctx.root, scope, args)?;
     let raw = word(args, "action");
     let action = if raw.is_empty() { "list" } else { raw.as_str() };
@@ -222,7 +220,7 @@ fn load_preview(ctx: &Context, scope: &Scope, org: &str, id: &str) -> Result<Pre
     let project_filter = scope.project.then_some(scope.space.as_str());
     ctx.db
         .query_row(
-            "SELECT id,org,project,source,name,kind,bytes,content,url,expires,created FROM chat_previews WHERE id=?1 AND org=?2 AND (?3 IS NULL OR project=?3)",
+            "SELECT id,org,project_id AS project,source,name,kind,bytes,content,url,expires,created_at FROM chat_previews WHERE id=?1 AND org=?2 AND (?3 IS NULL OR project_id=?3)",
             params![id, org, project_filter],
             |r| {
                 Ok(PreviewRow {
@@ -249,7 +247,7 @@ fn list(ctx: &Context, scope: &Scope, org: &str) -> Result<Value> {
     let project_filter = scope.project.then_some(scope.space.as_str());
     let mut stmt = ctx
         .db
-        .prepare("SELECT id,org,project,source,name,kind,bytes,content,url,expires,created FROM chat_previews WHERE org=?1 AND (?2 IS NULL OR project=?2) ORDER BY created DESC,rowid DESC")
+        .prepare("SELECT id,org,project_id AS project,source,name,kind,bytes,content,url,expires,created_at FROM chat_previews WHERE org=?1 AND (?2 IS NULL OR project_id=?2) ORDER BY created_at DESC,rowid DESC")
         .map_err(error)?;
     let rows = stmt
         .query_map(params![org, project_filter], |r| {
@@ -325,7 +323,7 @@ fn create(ctx: &Context, scope: &Scope, org: &str, args: &Value) -> Result<Value
     };
     ctx.db
         .execute(
-            "INSERT INTO chat_previews(id,org,project,source,name,kind,bytes,content) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            "INSERT INTO chat_previews(id,org,project_id,source,name,kind,bytes,content) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![id, org, project, source, name, kind, bytes, content],
         )
         .map_err(error)?;
@@ -428,11 +426,21 @@ fn share(ctx: &Context, scope: &Scope, org: &str, args: &Value, host: &dyn Host)
             }
         }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let (name, source) = (&row.name, &row.source);
     request_approval(
         ctx,
         &call_key,
-        format!("미리보기 공유 · {}", row.name),
-        format!("조직: {org}\n대상: {}\n유효 시간: {minutes}분", row.source),
+        language.fill(
+            "Share preview · {name}",
+            "미리보기 공유 · {name}",
+            &[("name", &name)],
+        ),
+        language.fill(
+            "Organization: {org}\nTarget: {source}\nValid for: {minutes} min",
+            "조직: {org}\n대상: {source}\n유효 시간: {minutes}분",
+            &[("org", &org), ("source", &source), ("minutes", &minutes)],
+        ),
         "create",
     )
 }
@@ -465,11 +473,21 @@ fn remove(ctx: &Context, scope: &Scope, org: &str, args: &Value, host: &dyn Host
             .map_err(error)?;
         return Ok(json!({ "removed": row.id }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let (name, source) = (&row.name, &row.source);
     request_approval(
         ctx,
         &call_key,
-        format!("미리보기 삭제 · {}", row.name),
-        format!("조직: {org}\n대상: {}", row.source),
+        language.fill(
+            "Delete preview · {name}",
+            "미리보기 삭제 · {name}",
+            &[("name", &name)],
+        ),
+        language.fill(
+            "Organization: {org}\nTarget: {source}",
+            "조직: {org}\n대상: {source}",
+            &[("org", &org), ("source", &source)],
+        ),
         "delete",
     )
 }

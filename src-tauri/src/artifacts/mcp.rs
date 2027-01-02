@@ -7,7 +7,15 @@ use std::{
     time::{Duration, Instant},
 };
 use url::Url;
-const FIGMA: &str = "https://mcp.figma.com/mcp";
+const PRESETS: &str = include_str!("../../declarations/mcp-presets.json");
+
+#[derive(Deserialize)]
+struct Preset {
+    id: String,
+    url: Value,
+    runners: Vec<Runner>,
+}
+
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Runner {
@@ -18,13 +26,15 @@ pub enum Runner {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Operation {
     List,
-    FigmaStatus,
-    FigmaLogin,
+    PresetStatus { id: String },
+    PresetLogin { id: String },
     Login { name: String, url: String },
     Status { name: String, url: String },
 }
-#[derive(Serialize, Clone)]
-struct Server {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Server {
     name: String,
     url: Option<String>,
     status: String,
@@ -148,23 +158,42 @@ pub fn dispatch(
     path: &Path,
     runner: Runner,
     op: Operation,
+    cli: impl FnMut(Runner, &[&str]) -> Result<String>,
+) -> Result<Value> {
+    dispatch_with_presets(path, runner, &op, PRESETS, cli)
+}
+
+fn dispatch_with_presets(
+    path: &Path,
+    runner: Runner,
+    op: &Operation,
+    presets: &str,
     mut cli: impl FnMut(Runner, &[&str]) -> Result<String>,
 ) -> Result<Value> {
-    let mut rows = list(path, runner, &mut cli)?;
-    if matches!(op, Operation::List) {
-        return Ok(json!(rows));
-    }
-    let figma = matches!(op, Operation::FigmaLogin | Operation::FigmaStatus);
-    let (name, url) = match &op {
+    let preset_url;
+    let (name, url) = match op {
+        Operation::List => return Ok(json!(list(path, runner, &mut cli)?)),
         Operation::Login { name, url } | Operation::Status { name, url } => {
             (name.as_str(), url.as_str())
         }
-        _ => ("figma", FIGMA),
+        Operation::PresetLogin { id } | Operation::PresetStatus { id } => {
+            let preset = serde_json::from_str::<Vec<Preset>>(presets)
+                .map_err(|_| "Invalid MCP presets.")?
+                .into_iter()
+                .find(|p| p.id == *id && p.runners.contains(&runner))
+                .ok_or("The MCP preset is unavailable for this runner.")?;
+            if !valid_name(id) {
+                return Err("Invalid MCP preset name.".into());
+            }
+            preset_url = endpoint(&preset.url).ok_or("Invalid MCP preset endpoint.")?;
+            (id.as_str(), preset_url.as_str())
+        }
     };
+    let mut rows = list(path, runner, &mut cli)?;
     let mut found = rows.iter().find(|v| v.name == name);
-    if found.is_none() && matches!(op, Operation::FigmaLogin) {
+    if found.is_none() && matches!(op, Operation::PresetLogin { .. }) {
         let args = if runner == Runner::Codex {
-            vec!["mcp", "add", "figma", "--url", FIGMA]
+            vec!["mcp", "add", name, "--url", url]
         } else {
             vec![
                 "mcp",
@@ -173,8 +202,8 @@ pub fn dispatch(
                 "user",
                 "--transport",
                 "http",
-                "figma",
-                FIGMA,
+                name,
+                url,
             ]
         };
         cli(runner, &args)?;
@@ -182,15 +211,15 @@ pub fn dispatch(
         found = rows.iter().find(|v| v.name == name);
     }
     let Some(server) = found else {
-        if matches!(op, Operation::FigmaStatus) {
-            return Ok(json!([{"name":"figma","url":FIGMA,"status":"missing"}]));
+        if matches!(op, Operation::PresetStatus { .. }) {
+            return Ok(json!([{"name":name,"url":url,"status":"missing"}]));
         }
         return Err("The MCP server is missing from this runner.".into());
     };
     if server.url.as_deref() != Some(url) || server.status == "disabled" || !valid_name(name) {
         return Err("The registered MCP endpoint changed or does not support this login.".into());
     }
-    if matches!(op, Operation::Login { .. } | Operation::FigmaLogin)
+    if matches!(op, Operation::Login { .. } | Operation::PresetLogin { .. })
         && server.status != "authenticated"
     {
         cli(runner, &["mcp", "login", name])?;
@@ -217,8 +246,11 @@ pub fn dispatch(
             .into();
         }
     }
-    if figma {
-        rows.retain(|s| s.name == "figma");
+    if matches!(
+        op,
+        Operation::PresetLogin { .. } | Operation::PresetStatus { .. }
+    ) {
+        rows.retain(|s| s.name == name);
     }
     Ok(json!(rows))
 }
@@ -297,9 +329,9 @@ pub async fn mcp_connections(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     runner: Runner,
     operation: Operation,
-) -> Result<Value> {
+) -> Result<Vec<Server>> {
     let root_path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         let id = match runner {
             Runner::Codex => crate::onboarding::RunnerId::Codex,
             Runner::Claude => crate::onboarding::RunnerId::Claude,
@@ -311,7 +343,8 @@ pub async fn mcp_connections(
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 #[cfg(test)]
 #[path = "mcp/tests.rs"]

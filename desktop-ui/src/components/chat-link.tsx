@@ -57,7 +57,7 @@ export function ChatLink({
     pending.current = true;
     setChoice(null);
     setError("");
-    void call<{ notice?: string }>("browser_action", {
+    void call("browser_action", {
       action: "external",
       org,
       tab: crypto.randomUUID(),
@@ -71,7 +71,9 @@ export function ChatLink({
       .catch((e) => {
         const prompt = profilePrompt(e);
         if (prompt) setChoice(org);
-        setError(prompt ?? errorMessage(e, "링크를 열지 못했어요."));
+        setError(
+          prompt ?? errorMessage(e, { en: "Couldn't open the link.", ko: "링크를 열지 못했어요." }),
+        );
       })
       .finally(() => {
         pending.current = false;

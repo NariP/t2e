@@ -1,3 +1,17 @@
+export function freezeClock(now) {
+  return (window) => {
+    const Real = window.Date;
+    window.Date = class extends Real {
+      constructor(...args) {
+        super(...(args.length ? args : [now]));
+      }
+      static now() {
+        return now;
+      }
+    };
+  };
+}
+
 export function uiClock({ minimum = 500, intervals = false, dates = false } = {}) {
   let now = 0;
   let next = -1;
@@ -22,12 +36,13 @@ export function uiClock({ minimum = 500, intervals = false, dates = false } = {}
     };
     if (dates) {
       const Real = window.Date;
+      const started = Real.now();
       window.Date = class extends Real {
         constructor(...args) {
-          super(...(args.length ? args : [Real.now() + now]));
+          super(...(args.length ? args : [started + now]));
         }
         static now() {
-          return Real.now() + now;
+          return started + now;
         }
       };
     }

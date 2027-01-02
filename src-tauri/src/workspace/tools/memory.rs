@@ -10,17 +10,17 @@ const VISIBLE: &str = "
     AND s.id NOT IN (SELECT value FROM json_each(?3))
     AND s.connected=1 AND (s.org=m.org OR s.id='today' OR (m.org='' AND m.scope_kind='project'))
     AND (m.scope_kind!='personal' OR m.org='personal')
-    AND (m.scope_kind!='project' OR (s.kind='project' AND (?4 IS NULL OR m.space=?4)))
+    AND (m.scope_kind!='project' OR (s.kind='project' AND (?4 IS NULL OR m.space_id=?4)))
     AND NOT EXISTS (
         SELECT 1 FROM journal j WHERE m.source_ref LIKE 'journal:%'
         AND j.id=substr(m.source_ref,9) AND j.org!=coalesce(nullif(m.org,''),s.org)
     )
     AND NOT EXISTS (
-        SELECT 1 FROM messages msg JOIN threads t ON t.id=msg.thread
-        JOIN spaces owner ON owner.id=t.space
+        SELECT 1 FROM messages msg JOIN threads t ON t.id=msg.thread_id
+        JOIN spaces owner ON owner.id=t.space_id
         WHERE msg.id=CASE
             WHEN m.source_ref LIKE 'msg:#%' THEN substr(m.source_ref,6)
-            WHEN m.source_ref LIKE 'journal:%' THEN (SELECT source FROM journal WHERE id=substr(m.source_ref,9))
+            WHEN m.source_ref LIKE 'journal:%' THEN (SELECT source_message_id FROM journal WHERE id=substr(m.source_ref,9))
         END AND (msg.internal=1 OR owner.id IN (SELECT value FROM json_each(?3))
             OR owner.org IN (SELECT value FROM json_each(?2))
             OR (owner.id!='today' AND owner.org!=coalesce(nullif(m.org,''),s.org)))
@@ -28,13 +28,13 @@ const VISIBLE: &str = "
 
 const NOTICE_SCOPE: &str = "
     AND NOT EXISTS (
-        SELECT 1 FROM notices n JOIN inbox_sources feed ON feed.id=n.source
+        SELECT 1 FROM notices n JOIN inbox_sources feed ON feed.id=n.inbox_source_id
         WHERE m.source_ref LIKE 'notice:%' AND n.id=substr(m.source_ref,8)
         AND feed.org!=coalesce(nullif(m.org,''),s.org)
     )";
 
 struct Access<'a> {
-    visible: String,
+    inbox: bool,
     selected_org: Option<String>,
     orgs: String,
     hidden: String,
@@ -44,11 +44,11 @@ struct Access<'a> {
 
 impl<'a> Access<'a> {
     fn revision(&self, tx: &Transaction<'_>, id: i64, kind: Option<&str>) -> Result<i64> {
-        let visible = &self.visible;
+        let notice_scope = if self.inbox { NOTICE_SCOPE } else { "" };
         tx.query_row(
             &format!(
-                "SELECT m.revision FROM memories m JOIN spaces s ON s.id=m.space
-             WHERE {visible} AND m.id=?5 AND (?6 IS NULL OR m.scope_kind=?6)"
+                "SELECT m.revision FROM memories m JOIN spaces s ON s.id=m.space_id
+             WHERE {VISIBLE}{notice_scope} AND m.id=?5 AND (?6 IS NULL OR m.scope_kind=?6)"
             ),
             params![self.orgs, self.hidden, self.bots, self.space, id, kind],
             |r| r.get(0),
@@ -108,12 +108,7 @@ impl<'a> Access<'a> {
             return Err("Choose a visible workspace.".into());
         }
         let prefs = root.read("preferences").map_err(error)?.unwrap_or_default();
-        let privacy = &prefs["privacy"];
-        let hidden = if privacy["enabled"] == true && privacy["organizations"].is_array() {
-            privacy["organizations"].to_string()
-        } else {
-            "[]".to_owned()
-        };
+        let hidden = json!(crate::profile::hidden_ids(&prefs, "organizations")).to_string();
         let inbox: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='notices' AND type='table')",
@@ -121,13 +116,8 @@ impl<'a> Access<'a> {
                 |r| r.get(0),
             )
             .map_err(error)?;
-        let visible = if inbox {
-            format!("{VISIBLE}{NOTICE_SCOPE}")
-        } else {
-            VISIBLE.to_owned()
-        };
         Ok(Self {
-            visible,
+            inbox,
             selected_org: if today {
                 requested.map(str::to_owned)
             } else {
@@ -148,18 +138,53 @@ pub(crate) fn pinned_notes(db: &Connection, thread: &str) -> Result<Vec<(i64, St
         .and_then(|file| std::path::Path::new(file).parent())
         .ok_or("Missing profile directory")?;
     let access = Access::for_scope(db, path, &scope, &Value::Null)?;
+    let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
     let mut stmt = db
         .prepare(&format!(
-            "SELECT m.id,m.category,m.body FROM memories m JOIN spaces s ON s.id=m.space
-         WHERE m.space=?4 AND m.category!='run' AND m.archived=0 AND m.namespace!='do_not'
-         AND {} ORDER BY m.category='decision' DESC,m.id DESC LIMIT 40",
-            access.visible
+            "SELECT m.id,m.category,m.body FROM memories m JOIN spaces s ON s.id=m.space_id
+         WHERE m.space_id=?4 AND m.category!='run' AND m.archived=0 AND m.namespace!='do_not'
+         AND {VISIBLE}{notice_scope} ORDER BY m.category='decision' DESC,m.id DESC LIMIT 40"
         ))
         .map_err(error)?;
     let rows = stmt
         .query_map(
             params![access.orgs, access.hidden, access.bots, scope.space],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(error)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
+}
+
+pub(in crate::workspace) fn search_project(
+    db: &Connection,
+    thread: &str,
+    term: &str,
+) -> Result<Vec<String>> {
+    let scope = super::scope(db, thread)?;
+    let path = db
+        .path()
+        .and_then(|file| std::path::Path::new(file).parent())
+        .ok_or("Missing profile directory")?;
+    let access = Access::for_scope(db, path, &scope, &Value::Null)?;
+    let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT m.category,substr(m.body,1,1000)
+        FROM memories m JOIN spaces s ON s.id=m.space_id WHERE m.space_id=?4 AND {VISIBLE}{notice_scope}
+        AND m.archived=0 AND m.namespace!='do_not' AND instr(lower(m.body),lower(?5))>0
+        ORDER BY m.id DESC LIMIT 12"
+        ))
+        .map_err(error)?;
+    let rows = stmt
+        .query_map(
+            params![access.orgs, access.hidden, access.bots, scope.space, term],
+            |r| {
+                Ok(format!(
+                    "{} · {}",
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?
+                ))
+            },
         )
         .map_err(error)?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
@@ -198,23 +223,51 @@ impl Filters {
         )?;
         Ok(())
     }
+}
 
-    fn search(&self) -> Result<String> {
-        if self.queries.len() > 3 {
-            return Err("Use up to three search phrases.".into());
-        }
+#[derive(Default)]
+pub(super) struct Search {
+    pub(super) terms: Vec<String>,
+    pub(super) patterns: Vec<Option<String>>,
+}
+
+impl Search {
+    pub(super) fn parse(args: &Value) -> Result<Self> {
+        let f = Filters::deserialize(args).map_err(error)?;
         let mut terms = Vec::new();
-        for term in self.query.iter().chain(&self.queries) {
+        for term in f.query.iter().chain(&f.queries) {
             let term = term.trim().to_lowercase();
             if !term.is_empty() && !terms.contains(&term) {
                 terms.push(term);
             }
         }
-        Ok(terms
-            .into_iter()
-            .map(|s| format!("\"{}\"", s.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" OR "))
+        if terms.len() > 3 {
+            return Err("Use up to three search phrases.".into());
+        }
+        let mut patterns = Vec::new();
+        if terms.iter().any(|term| term.chars().count() < 3) {
+            for term in &terms {
+                patterns.push(Some(format!(
+                    "%{}%",
+                    term.replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                )));
+            }
+            patterns.resize(3, None);
+        } else if !terms.is_empty() {
+            patterns.push(Some(
+                terms
+                    .iter()
+                    .map(|s| format!("\"{}\"", s.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" OR "),
+            ));
+        }
+        Ok(Self { terms, patterns })
+    }
+    pub(super) fn short(&self) -> bool {
+        self.patterns.len() == 3
     }
 }
 
@@ -222,33 +275,31 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     let f = Filters::deserialize(args).map_err(error)?;
     f.validate()?;
     let access = Access::new(ctx, scope, args)?;
-    let visible = &access.visible;
+    let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
     let query = if f.id.is_some() {
-        String::new()
+        Search::default()
     } else {
-        f.search()?
-    };
-    let (join, order) = if query.is_empty() {
-        ("", "m.id DESC")
-    } else {
-        (
-            "JOIN memories_fts ON memories_fts.rowid=m.id AND memories_fts MATCH ?9",
-            "memories_fts.rank,m.id DESC",
-        )
+        Search::parse(args)?
     };
     let candidates = if f.id.is_some() {
         "m.id=?5 AND "
-    } else if !query.is_empty() {
+    } else if !query.terms.is_empty() {
         ""
     } else if access.space.is_some() && f.scope_kind.as_deref() == Some("project") {
-        "m.space=?4 AND "
+        "m.space_id=?4 AND "
     } else {
         "m.org IN (SELECT value FROM json_each(?1) UNION ALL SELECT '') AND "
     };
-    let from = format!("FROM memories m JOIN spaces s ON s.id=m.space {join}
-        WHERE {candidates}{visible} AND (?6 IS NULL OR m.scope_kind=?6)
+    const FROM_MEMORIES: &str = "FROM memories m JOIN spaces s ON s.id=m.space_id";
+    const SEARCH: &str = "JOIN memories_fts ON memories_fts.rowid=m.id AND memories_fts MATCH ?9";
+    const SHORT: &str = r"JOIN memories_fts ON memories_fts.rowid=m.id AND (memories_fts.body LIKE ?9 ESCAPE '\' OR memories_fts.excerpt LIKE ?9 ESCAPE '\' OR memories_fts.body LIKE ?10 ESCAPE '\' OR memories_fts.excerpt LIKE ?10 ESCAPE '\' OR memories_fts.body LIKE ?11 ESCAPE '\' OR memories_fts.excerpt LIKE ?11 ESCAPE '\')";
+    const FILTERS: &str = "AND (?6 IS NULL OR m.scope_kind=?6)
         AND (CASE WHEN ?7 IS NULL THEN (?5 IS NOT NULL OR m.namespace!='do_not') ELSE m.namespace=?7 END)
-        AND (?8 OR m.archived=0)");
+        AND (?8 OR m.archived=0)";
+    const LIST_COLUMNS: &str = "m.id,m.scope_kind,m.namespace,m.certainty,m.category,m.source_ref,
+        substr(coalesce(nullif(m.excerpt,''),m.body),1,120),m.archived,m.revision";
+    let search_filter = format!("WHERE {VISIBLE}{notice_scope} {FILTERS}");
+    let filter = format!("WHERE {candidates}{VISIBLE}{notice_scope} {FILTERS}");
     let archived = f.include_archived.unwrap_or(false);
     let mut bindings = params![
         access.orgs,
@@ -261,30 +312,37 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
         archived
     ]
     .to_vec();
-    if !query.is_empty() {
-        bindings.push(&query);
-    }
+    bindings.extend(query.patterns.iter().map(|p| p as &dyn rusqlite::ToSql));
     let offset = number(args, "offset", 0, i64::MAX);
     let limit = number(args, "limit", 12, 40).max(1);
     let tx = Transaction::new_unchecked(ctx.db, TransactionBehavior::Deferred).map_err(error)?;
     let total: i64 = if f.id.is_none() {
-        tx.query_row(
-            &format!("SELECT count(*) {from}"),
-            bindings.as_slice(),
-            |r| r.get(0),
-        )
-        .map_err(error)?
+        let count = if query.short() {
+            format!("SELECT count(*) {FROM_MEMORIES} {SHORT} {search_filter}")
+        } else if query.terms.is_empty() {
+            format!("SELECT count(*) {FROM_MEMORIES} {filter}")
+        } else {
+            format!("SELECT count(*) {FROM_MEMORIES} {SEARCH} {filter}")
+        };
+        tx.query_row(&count, bindings.as_slice(), |r| r.get(0))
+            .map_err(error)?
     } else {
         1
     };
-    let detail = if f.id.is_some() { ",m.body" } else { "" };
-    let paging = if f.id.is_some() {
-        String::new()
+    let sql = if f.id.is_some() {
+        format!("SELECT {LIST_COLUMNS},m.body {FROM_MEMORIES} {filter}")
+    } else if query.short() {
+        bindings.extend(params![limit, offset]);
+        format!("SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {SHORT} {search_filter} ORDER BY m.id DESC LIMIT ?12 OFFSET ?13")
+    } else if query.terms.is_empty() {
+        bindings.extend(params![limit, offset]);
+        format!(
+            "SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {filter} ORDER BY m.id DESC LIMIT ?9 OFFSET ?10"
+        )
     } else {
-        format!(" ORDER BY {order} LIMIT {limit} OFFSET {offset}")
+        bindings.extend(params![limit, offset]);
+        format!("SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {SEARCH} {filter} ORDER BY memories_fts.rank,m.id DESC LIMIT ?10 OFFSET ?11")
     };
-    let sql = format!("SELECT m.id,m.scope_kind,m.namespace,m.certainty,m.category,m.source_ref,
-        substr(coalesce(nullif(m.excerpt,''),m.body),1,120),m.archived,m.revision{detail} {from}{paging}");
     let mut rows = tx.prepare(&sql).map_err(error)?
         .query_map(bindings.as_slice(), |r| {
             let category: String = r.get(4)?;
@@ -408,15 +466,15 @@ impl Save {
         if kind == "personal" && org != "personal" {
             return Err("Personal memory requires the personal organization.".into());
         }
-        let visible = &access.visible;
+        let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
         let namespace = self.fields.namespace.as_deref().unwrap_or("fact");
         let category = self.kind.as_deref().unwrap_or("note");
         let certainty = self.certainty.as_deref().unwrap_or("fact");
         let source = self.source_ref.as_deref().unwrap_or("");
         let archived = self.archived.unwrap_or(false);
         let existing = tx.query_row(&format!(
-            "SELECT m.id,m.revision FROM memories m JOIN spaces s ON s.id=m.space
-             WHERE {visible} AND m.space=?5 AND coalesce(nullif(m.org,''),s.org)=?6 AND m.scope_kind=?7
+            "SELECT m.id,m.revision FROM memories m JOIN spaces s ON s.id=m.space_id
+             WHERE {VISIBLE}{notice_scope} AND m.space_id=?5 AND coalesce(nullif(m.org,''),s.org)=?6 AND m.scope_kind=?7
              AND m.category=?8 AND m.body=?9 AND m.namespace=?10 AND m.certainty=?11
              AND m.source_ref=?12 AND m.archived=?13"),
             params![access.orgs,access.hidden,access.bots,access.space,scope.space,org,kind,category,body,namespace,certainty,source,archived],
@@ -424,7 +482,7 @@ impl Save {
         if let Some(found) = existing {
             Ok(found)
         } else {
-            tx.execute("INSERT INTO memories(space,org,scope_kind,category,body,namespace,certainty,source_ref,excerpt,archived)
+            tx.execute("INSERT INTO memories(space_id,org,scope_kind,category,body,namespace,certainty,source_ref,excerpt,archived)
                 VALUES(?,?,?,?,?,?,?,?,?,?)",params![scope.space,org,kind,category,body,namespace,certainty,source,excerpt,archived]).map_err(error)?;
             Ok((tx.last_insert_rowid(), 1))
         }
@@ -483,14 +541,14 @@ pub(super) fn memory_delete(ctx: &Context, scope: &Scope, args: &Value) -> Resul
         .as_i64()
         .ok_or("Specify the numeric memory id to delete.")?;
     let access = Access::new(ctx, scope, args)?;
-    let visible = &access.visible;
+    let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
     let deleted = ctx
         .db
         .execute(
             &format!(
                 "DELETE FROM memories WHERE id IN (
-         SELECT m.id FROM memories m JOIN spaces s ON s.id=m.space
-         WHERE {visible} AND m.id=?5 AND m.scope_kind='project')"
+         SELECT m.id FROM memories m JOIN spaces s ON s.id=m.space_id
+         WHERE {VISIBLE}{notice_scope} AND m.id=?5 AND m.scope_kind='project')"
             ),
             params![access.orgs, access.hidden, access.bots, access.space, id],
         )
@@ -519,8 +577,8 @@ mod tests {
                 "INSERT INTO spaces(id,kind,name,org) VALUES
                  ('alpha','project','Alpha','work'),('beta','project','Beta','work'),
                  ('other','project','Other','other'),('bot','bot','Bot','work');
-                 INSERT INTO threads(id,space,title) SELECT id,id,name FROM spaces;
-                 INSERT INTO messages(id,thread,role,body) VALUES
+                 INSERT INTO threads(id,space_id,title) SELECT id,id,name FROM spaces;
+                 INSERT INTO messages(id,thread_id,role,body) VALUES
                  (11,'alpha','user','Request'),(12,'other','user','Unrelated'),(13,'bot','user','Private');",
             ).unwrap();
             Self { db, root }
@@ -556,6 +614,26 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_entry_in_the_hidden_lists_does_not_hide_every_memory() {
+        let w = Workspace::new();
+        w.save("alpha", json!({"content":"visible note"}));
+        for lists in [
+            json!({"enabled":true,"organizations":["other",null,7],"bots":["bot"]}),
+            json!({"enabled":true,"organizations":["other"],"bots":["bot",null,7]}),
+        ] {
+            crate::profile::ProfileRoot(w.root.path().to_owned())
+                .write("preferences", &json!({ "privacy": lists }))
+                .unwrap();
+            let found = w.list("alpha", json!({}));
+            assert_eq!(
+                found["memories"].as_array().map(Vec::len),
+                Some(1),
+                "{lists}: {found}"
+            );
+        }
+    }
+
+    #[test]
     fn parity_memory_accepts_twelve_thousand_unicode_characters() {
         let w = Workspace::new();
         let text = "한".repeat(12000);
@@ -572,7 +650,41 @@ mod tests {
     }
 
     #[test]
-    fn ranked_search_merges_phrases_and_only_loads_content_by_id() {
+    fn short_search_before_inbox_setup() {
+        let w = Workspace::new();
+        w.db.execute_batch("DROP TABLE IF EXISTS notices").unwrap();
+        w.save("alpha", json!({"content":"short"}));
+        assert_eq!(w.list("alpha", json!({"query":"sh"}))["total"], 1);
+    }
+
+    #[test]
+    fn substring_memory() {
+        let w = Workspace::new();
+        for body in [
+            "환불을 요청함",
+            "환불했어요",
+            "부분환불 처리",
+            "myhobby refunds %_",
+        ] {
+            w.save("alpha", json!({"content":body}));
+        }
+        let unrelated = w.save("alpha", json!({"content":"전혀 다른 메모"}));
+        w.db.execute("UPDATE memories SET excerpt='' WHERE id=?", [unrelated])
+            .unwrap();
+        for (q, n) in [
+            ("환불", 3),
+            ("환불을", 1),
+            ("부분환불", 1),
+            ("hobby", 1),
+            ("refund", 1),
+            ("%", 1),
+            ("_", 1),
+        ] {
+            assert_eq!(w.list("alpha", json!({"query":q}))["total"], n, "{q}");
+        }
+    }
+    #[test]
+    fn mixed_search_merges_phrases_and_only_loads_content_by_id() {
         let w = Workspace::new();
         let id = w.save("alpha", json!({"kind":"decision","content":"결제 취소 refund","sourceRef":"msg:#11","excerpt":"환불","certainty":"inferred"}));
         w.save("alpha", json!({"content":"refund only"}));
@@ -584,6 +696,12 @@ mod tests {
         assert_eq!(first["total"], 2, "{first}");
         assert_eq!(first["nextOffset"], 1);
         let row = &first["memories"][0];
+        assert_eq!(row["id"], id + 1);
+        let second = w.list(
+            "alpha",
+            json!({"queries":["결제 취소","refund","환불"],"offset":1}),
+        );
+        let row = &second["memories"][0];
         assert_eq!(row["id"], id);
         assert_eq!(row["scopeKind"], "project");
         assert_eq!(row["category"], "decision");
@@ -685,6 +803,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(w.list("today", json!({"query":"shared"}))["total"], 1);
+        assert_eq!(w.list("today", json!({"query":"sh"}))["total"], 1);
         assert_eq!(w.list("alpha", json!({}))["total"], 1);
         for id in [bot, other, linked] {
             assert!(w.list("today", json!({"id":id}))["error"].is_string());
@@ -712,6 +831,7 @@ mod tests {
         );
         assert_eq!(changed["revision"], 2, "{changed}");
         assert_eq!(w.list("alpha", json!({"query":"old"}))["total"], 0);
+        assert_eq!(w.list("alpha", json!({"query":"ne"}))["total"], 1);
         let stale = w.call(
             "alpha",
             "memory_save",
@@ -729,6 +849,7 @@ mod tests {
             "memory_save",
             json!({"id":id,"revision":2,"archived":true}),
         );
+        assert_eq!(w.list("alpha", json!({"query":"ne"}))["total"], 0);
         assert_eq!(archived["revision"], 3);
         assert_eq!(w.list("alpha", json!({}))["total"], 0);
         assert!(w.list("alpha", json!({"id":id}))["error"].is_string());
@@ -859,7 +980,7 @@ mod tests {
     fn today_respects_the_configured_org_list_and_project_legacy_rows_are_searchable() {
         let w = Workspace::new();
         w.db.execute(
-            "INSERT INTO memories(space,category,body) VALUES('alpha','run','legacy record')",
+            "INSERT INTO memories(space_id,category,body) VALUES('alpha','run','legacy record')",
             [],
         )
         .unwrap();
@@ -895,10 +1016,9 @@ mod tests {
     #[test]
     fn notice_links_follow_the_source_organization() {
         let w = Workspace::new();
-        crate::inbox::model::setup(&w.db).unwrap();
         w.db.execute_batch(
             "INSERT INTO inbox_sources(id,org,name,config) VALUES('feed','work','Feed','{}');
-             INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important)
+             INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important)
              VALUES(5,'feed','event','','','','','',0,0);"
         ).unwrap();
         let id = w.save(
@@ -912,6 +1032,7 @@ mod tests {
             json!({"sourceRef":"notice:5","content":"wrong"})
         )["error"]
             .is_string());
+        assert_eq!(w.list("alpha", json!({"query":"no"}))["total"], 1);
         w.db.execute("UPDATE inbox_sources SET org='other' WHERE id='feed'", [])
             .unwrap();
         assert_eq!(w.list("alpha", json!({"query":"notice"}))["total"], 0);

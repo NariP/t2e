@@ -1,16 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setDisplayLanguage } from "../src/lib/error-text.ts";
 import { quoteText, withQuote } from "../src/lib/reply-quote.ts";
 
 test("a reply quotes the selected text, or the first paragraph when nothing is selected", () => {
-  const message = "첫 문단이에요.\n둘째 줄.\n\n다음 문단.";
-  assert.equal(quoteText(message, ""), "첫 문단이에요.\n둘째 줄.");
-  assert.equal(quoteText(message, "  다음 문단.  "), "다음 문단.");
+  const message = "First paragraph.\nSecond line.\n\nNext paragraph.";
+  assert.equal(quoteText(message, ""), "First paragraph.\nSecond line.");
+  assert.equal(quoteText(message, "  Next paragraph.  "), "Next paragraph.");
 });
-test("the quote goes in front of the request as a blockquote", () => {
-  assert.equal(
-    withQuote("이대로 해 줘", { messageId: "m1", author: "티투이", text: "1안\n2안" }),
-    "> 티투이의 메시지에 답글:\n> 1안\n> 2안\n\n이대로 해 줘",
-  );
-  assert.equal(withQuote("그냥 보내기", undefined), "그냥 보내기");
+test("the quote goes in front of the request as a blockquote headed in the display language", (ctx) => {
+  ctx.after(() => setDisplayLanguage("ko"));
+  const quote = { messageId: "m1", author: "T2E", text: "Option 1\nOption 2" };
+  const cases = [
+    { language: "en", head: "> Reply to T2E’s message:" },
+    { language: "ko", head: "> T2E의 메시지에 답글:" },
+  ] as const;
+  for (const { language, head } of cases) {
+    setDisplayLanguage(language);
+    assert.equal(
+      withQuote("Do it this way", quote),
+      `${head}\n> Option 1\n> Option 2\n\nDo it this way`,
+    );
+  }
+  assert.equal(withQuote("Send as it is", undefined), "Send as it is");
 });

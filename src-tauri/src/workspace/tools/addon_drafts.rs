@@ -4,11 +4,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS addon_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,base TEXT,base_revision INTEGER,base_name TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()))";
 const KINDS: [&str; 3] = ["addon", "workflow", "script"];
 
 fn context(org: &str, project: Option<&str>) -> Value {
-    json!({"organization": org, "project": project})
+    json!({"org": org, "projectId": project})
 }
 
 fn editable(root: &Path, context: &Value) -> Result<Vec<Value>> {
@@ -76,11 +75,10 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         None => None,
     };
     bundle.validate()?;
-    ctx.db.execute_batch(SCHEMA).map_err(error)?;
     let id = uuid::Uuid::new_v4().to_string();
     ctx.db
         .execute(
-            "INSERT INTO addon_drafts(id,thread,org,project,bundle,base,base_revision,base_name) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO addon_drafts(id,thread_id,org,project_id,bundle,base,base_revision,base_name) VALUES(?,?,?,?,?,?,?,?)",
             params![
                 id,
                 ctx.thread,
@@ -130,10 +128,9 @@ type DraftRow = (
 );
 
 fn load(db: &Connection, id: &str) -> Result<Draft> {
-    db.execute_batch(SCHEMA).map_err(error)?;
     let row: Option<DraftRow> = db
         .query_row(
-            "SELECT org,project,bundle,base,base_revision,base_name,state,artifact FROM addon_drafts WHERE id=?",
+            "SELECT org,project_id AS project,bundle,base,base_revision,base_name,state,artifact FROM addon_drafts WHERE id=?",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )
@@ -189,8 +186,8 @@ pub fn review(root: &Path, id: &str) -> Result<Value> {
 pub fn decide(root: &Path, id: &str, decision: &str, context: &Value) -> Result<Value> {
     let db = crate::workspace::model::database(root)?;
     let draft = load(&db, id)?;
-    if context["organization"] != draft.org.as_str()
-        || context["project"].as_str() != draft.project.as_deref()
+    if !serde_json::from_value::<crate::artifacts::ArtifactContext>(context.clone())
+        .is_ok_and(|scope| scope.matches_scope(&draft.org, draft.project.as_deref()))
     {
         return Err("Save this draft in the conversation's own organization.".into());
     }
@@ -212,12 +209,20 @@ pub fn decide(root: &Path, id: &str, decision: &str, context: &Value) -> Result<
     let here = self::context(&draft.org, draft.project.as_deref());
     let artifact = match &draft.base {
         Some((artifact, revision, _)) => {
-            let now = current(root, &draft, artifact)
-                .ok_or("원본을 이 대화에서 더 이상 찾을 수 없어요.")?;
+            let language = crate::language::Language::read(root);
+            let now = current(root, &draft, artifact).ok_or_else(|| {
+                language.text(
+                    "The original can no longer be found in this chat.",
+                    "원본을 이 대화에서 더 이상 찾을 수 없어요.",
+                )
+            })?;
             if now["revision"].as_i64() != Some(*revision) {
-                return Err(
-                    "그사이 원본이 바뀌었어요. 최신 원본으로 초안을 다시 만들어 주세요.".into(),
-                );
+                return Err(language
+                    .text(
+                        "The original changed in the meantime. Make the draft again from the latest original.",
+                        "그사이 원본이 바뀌었어요. 최신 원본으로 초안을 다시 만들어 주세요.",
+                    )
+                    .into());
             }
             crate::artifacts::handle(
                 root,
@@ -241,15 +246,44 @@ pub fn decide(root: &Path, id: &str, decision: &str, context: &Value) -> Result<
     view(root, id, &load(&db, id)?)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AddonBase {
+    artifact_id: String,
+    revision: i64,
+    name: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AddonDraftReply {
+    id: String,
+    bundle: Bundle,
+    kind: String,
+    state: String,
+    context: crate::artifacts::ArtifactContext,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    base: Option<AddonBase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    previous: Option<Bundle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    artifact_id: Option<String>,
+}
+
 #[tauri::command]
 pub async fn addon_draft_review(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     id: String,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<AddonDraftReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || review(&path, &id))
+    let value = tauri::async_runtime::spawn_blocking(move || review(&path, &id))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(error)
 }
 
 #[tauri::command]
@@ -258,11 +292,13 @@ pub async fn addon_draft_decide(
     id: String,
     decision: String,
     context: Value,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<AddonDraftReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || decide(&path, &id, &decision, &context))
-        .await
-        .map_err(|e| e.to_string())?
+    let value =
+        tauri::async_runtime::spawn_blocking(move || decide(&path, &id, &decision, &context))
+            .await
+            .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(error)
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { ArrowLeft, ArrowRight, RotateCw, Volume2, VolumeX } from "lucide-react";
 import { Button } from "./ui/button";
 
@@ -10,13 +11,14 @@ export function BrowserPageButtons({
   sound: boolean;
   act: (action: string, more?: { on: boolean }) => void;
 }) {
-  const soundLabel = sound ? "소리 끄기" : "소리 켜기";
+  const t = useText();
+  const soundLabel = sound ? t("Mute", "소리 끄기") : t("Unmute", "소리 켜기");
   return (
     <>
       <Button
         variant="ghost"
         size="icon-sm"
-        aria-label="뒤로"
+        aria-label={t("Back", "뒤로")}
         disabled={disabled}
         onClick={() => act("back")}
       >
@@ -25,7 +27,7 @@ export function BrowserPageButtons({
       <Button
         variant="ghost"
         size="icon-sm"
-        aria-label="앞으로"
+        aria-label={t("Forward", "앞으로")}
         disabled={disabled}
         onClick={() => act("forward")}
       >
@@ -34,7 +36,7 @@ export function BrowserPageButtons({
       <Button
         variant="ghost"
         size="icon-sm"
-        aria-label="새로고침"
+        aria-label={t("Refresh", "새로고침")}
         disabled={disabled}
         onClick={() => act("reload")}
       >

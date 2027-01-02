@@ -1,0 +1,124 @@
+{
+  "id": "google-calendar",
+  "legacyProvider": "googleCalendar",
+  "inboxService": "calendar",
+  "names": {
+    "en": "Google Calendar",
+    "ko": "Google Calendar"
+  },
+  "origins": [
+    "https://www.googleapis.com"
+  ],
+  "auth": {
+    "kind": "oauth2Loopback",
+    "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+    "tokenUrl": "https://oauth2.googleapis.com/token",
+    "clientIdSuffix": ".apps.googleusercontent.com",
+    "pkce": "S256",
+    "scopeSets": {
+      "calendarEdit": "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events",
+      "calendarRead": "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly"
+    },
+    "allowedOrigins": [
+      "https://www.googleapis.com"
+    ],
+    "allowedPathPrefixes": [
+      "/calendar/v3/"
+    ],
+    "allowedMethods": {
+      "calendarEdit": [
+        "GET",
+        "POST",
+        "PATCH",
+        "DELETE"
+      ],
+      "calendarRead": [
+        "GET"
+      ]
+    },
+    "legacyCapsuleKind": "t2e.google-oauth.v1",
+    "permissionLabel": {
+      "en": "Calendar permissions",
+      "ko": "캘린더 권한"
+    },
+    "permissions": [
+      {
+        "value": "calendarEdit",
+        "label": {
+          "en": "Read and edit events",
+          "ko": "일정 보기와 편집"
+        }
+      },
+      {
+        "value": "calendarRead",
+        "label": {
+          "en": "Read events",
+          "ko": "일정 보기"
+        }
+      }
+    ],
+    "authorizeParams": {
+      "access_type": "offline",
+      "prompt": "consent"
+    }
+  },
+  "ask": [],
+  "actions": [
+    {
+      "id": "today",
+      "title": "Today's calendar",
+      "operation": "read",
+      "path": "/calendar/v3/users/me/calendarList"
+    },
+    {
+      "id": "list",
+      "title": "List events",
+      "operation": "read",
+      "path": "/calendar/v3/calendars"
+    },
+    {
+      "id": "get",
+      "title": "Get event",
+      "operation": "read",
+      "path": "/calendar/v3/calendars"
+    },
+    {
+      "id": "create",
+      "title": "Create event",
+      "operation": "create",
+      "path": "/calendar/v3/calendars"
+    },
+    {
+      "id": "update",
+      "title": "Update event",
+      "operation": "update",
+      "path": "/calendar/v3/calendars"
+    },
+    {
+      "id": "delete",
+      "title": "Delete event",
+      "operation": "delete",
+      "path": "/calendar/v3/calendars"
+    }
+  ],
+  "does": {
+    "schedule": {
+      "eventsPath": "events",
+      "cursor": "pageToken",
+      "nextCursor": "nextPageToken",
+      "excludedStatus": "cancelled",
+      "excludedResponse": "declined",
+      "listQuery": {
+        "maxResults": "250"
+      },
+      "eventQuery": {
+        "singleEvents": "true",
+        "orderBy": "startTime",
+        "maxResults": "2500"
+      },
+      "sourceId": "calendarId",
+      "sourceName": "calendarName"
+    },
+    "rows": "/events"
+  }
+}

@@ -36,35 +36,39 @@ fn runner_tools(
         let action = item["action"]
             .as_str()
             .ok_or("Fixture tool action required")?;
-        let result = t2e::workspace::tools::call(
-            &t2e::workspace::tools::Context {
-                db: &db,
-                root,
-                thread,
-                options,
-                notify: &|effect| {
-                    if let t2e::workspace::tools::Effect::Start {
-                        thread,
-                        request,
-                        text,
+        let ctx = t2e::workspace::tools::Context {
+            db: &db,
+            root,
+            thread,
+            options,
+            notify: &|effect| {
+                if let t2e::workspace::tools::Effect::Start {
+                    thread,
+                    request,
+                    text,
+                    options,
+                } = effect
+                {
+                    started.borrow_mut().push((
+                        model::Turn {
+                            id: thread.to_owned(),
+                            request: request.to_owned(),
+                            text: text.to_owned(),
+                        },
                         options,
-                    } = effect
-                    {
-                        started.borrow_mut().push((
-                            model::Turn {
-                                id: thread.to_owned(),
-                                request: request.to_owned(),
-                                text: text.to_owned(),
-                            },
-                            options,
-                        ));
-                    }
-                },
-                read_only: false,
+                    ));
+                }
             },
-            action,
-            &item["args"],
-        );
+            read_only: false,
+        };
+        let result = if action == "polish_text" {
+            t2e::workspace::tools::polish_text_with(&ctx, &item["args"], |run, chosen| {
+                polish_double(root, run, chosen)
+            })
+            .unwrap_or_else(|error| json!({"error": error}))
+        } else {
+            t2e::workspace::tools::call(&ctx, action, &item["args"])
+        };
         if result["panel"].is_string() {
             let id = uuid::Uuid::new_v4().to_string();
             let detail = json!({
@@ -74,8 +78,8 @@ fn runner_tools(
                 "result": result,
             });
             db.execute(
-                "INSERT INTO run_activities(thread,request,text,detail,at)
-                 VALUES(?1,coalesce((SELECT request FROM thread_run_settings WHERE thread=?1),?2),?3,?4,unixepoch())",
+                "INSERT INTO run_activities(thread_id,request,text,detail,at)
+                 VALUES(?1,coalesce((SELECT request FROM thread_run_settings WHERE thread_id=?1),?2),?3,?4,unixepoch())",
                 rusqlite::params![
                     thread,
                     id,
@@ -113,11 +117,39 @@ fn runner_tools(
         .map_err(|e| e.to_string())?;
         results.push(result);
         for (turn, options) in started.borrow_mut().drain(..) {
-            conversation_fixture::delegated(root, turn, options)?;
+            conversation_fixture::delegated(root, turn, *options)?;
         }
     }
     Ok((results, shown))
 }
+fn polish_double(
+    root: &std::path::Path,
+    run: model::RunContext,
+    chosen: t2e::workspace::Options,
+) -> Result<(String, String), String> {
+    let chosen = serde_json::to_value(&chosen).map_err(|e| e.to_string())?;
+    let call = json!({"prompt":run.prompt,"runner":chosen["runner"],"model":chosen["model"],"effort":chosen["effort"],"tools":run.agent.is_some()});
+    let mut ledger = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("fixture-polish-calls.jsonl"))
+        .map_err(|e| e.to_string())?;
+    writeln!(ledger, "{call}").map_err(|e| e.to_string())?;
+    Ok((
+        "수요일 오후에 글을 살펴봅니다.".into(),
+        format!("{}-0815", chosen["model"].as_str().unwrap_or_default()),
+    ))
+}
+fn fixture_decision(
+    db: &rusqlite::Connection,
+    update: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<usize, String>,
+) -> Result<(), String> {
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())?;
+    update(&tx)?;
+    tx.commit().map_err(|error| error.to_string())
+}
+
 fn hold_for_approval(
     root: &std::path::Path,
     db: &rusqlite::Connection,
@@ -139,11 +171,22 @@ fn hold_for_approval(
     if let Some(op) = request["operation"].as_str() {
         stored["operation"] = json!(op);
     }
-    db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval',?,?,?)",
-        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, prompt.trim(), json!(["approve","deny"]).to_string(), stored.to_string()],
-    )
-    .map_err(|e| e.to_string())?;
+    fixture_decision(db, |tx| {
+        t2e::workspace::model::decisions::open(
+            tx,
+            t2e::workspace::model::decisions::Opening::Card,
+            rusqlite::params![
+                id,
+                thread,
+                format!("fixture-tool:{id}"),
+                id,
+                "approval",
+                prompt.trim(),
+                json!(["approve", "deny"]).to_string(),
+                stored.to_string()
+            ],
+        )
+    })?;
     let file = root.join("fixture-tool-approvals.json");
     let mut held: Value = std::fs::read(&file)
         .ok()
@@ -171,11 +214,22 @@ fn hold_for_question(
         .map(|c| &c["label"])
         .collect();
     let stored = serde_json::to_value(options).map_err(|e| e.to_string())?;
-    db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,?,?)",
-        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, request["question"].as_str().unwrap_or(""), json!(labels).to_string(), stored.to_string()],
-    )
-    .map_err(|e| e.to_string())?;
+    fixture_decision(db, |tx| {
+        t2e::workspace::model::decisions::open(
+            tx,
+            t2e::workspace::model::decisions::Opening::Card,
+            rusqlite::params![
+                id,
+                thread,
+                format!("fixture-tool:{id}"),
+                id,
+                "question",
+                request["question"].as_str().unwrap_or(""),
+                json!(labels).to_string(),
+                stored.to_string()
+            ],
+        )
+    })?;
     let file = root.join("fixture-tool-approvals.json");
     let mut held: Value = std::fs::read(&file)
         .ok()
@@ -244,22 +298,24 @@ fn answer_held(
     } else {
         "denied"
     };
-    db.execute(
-        "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending'",
-        rusqlite::params![state, answer, id],
-    )
-    .map_err(|e| e.to_string())?;
+    fixture_decision(db, |tx| {
+        t2e::workspace::model::decisions::settle(
+            tx,
+            t2e::workspace::model::decisions::Settlement::AnswerLive,
+            rusqlite::params![state, answer, id],
+        )
+    })?;
     let shown = release_approval(root, mutation)?;
     if !shown.trim().is_empty() {
         let thread: String = db
             .query_row(
-                "SELECT thread FROM thread_decisions WHERE id=?",
+                "SELECT thread_id AS thread FROM thread_decisions WHERE id=?",
                 [id],
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant',?)",
             rusqlite::params![thread, shown.trim()],
         )
         .map_err(|e| e.to_string())?;
@@ -439,7 +495,7 @@ fn connector_double(
                 json!({"results":[{"id":"notion-comment","discussion_id":"5a515894-92ed-47d8-9328-0366cebee5a3","rich_text":[{"plain_text":"Page review"}]}],"has_more":false})
             })
         }
-        Some(host @ ("api.minimax.io" | "api.mureka.ai" | "generativelanguage.googleapis.com")) => {
+        Some(host @ ("api.minimax.io" | "api.mureka.ai")) => {
             return creative_double(root, action, host, account.as_deref())
         }
         Some("api.figma.com") => {
@@ -516,9 +572,6 @@ fn creative_double(
         ("api.minimax.io", "GET", "/v2/query/video_generation/v1") => {
             json!({"task":{"status":"success","content":{"url":"https://fixture.example/clip.mp4"}}})
         }
-        ("generativelanguage.googleapis.com", "POST", _) => {
-            json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"internal fixture part"},{"text":"수요일 오후에 글을 살펴봅니다."}]}}],"usageMetadata":{"totalTokenCount":53}})
-        }
         _ => return Err("Unexpected generation request".into()),
     })
 }
@@ -568,17 +621,17 @@ fn quit_mid_run(root: &Path, db: &rusqlite::Connection, args: &Value) -> Result<
     };
     let at = chrono::Utc::now().timestamp() - args["minutesAgo"].as_i64().unwrap_or(1) * 60;
     db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Render the report',?)",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,'Render the report',?)",
         rusqlite::params![request, thread, state],
     )
     .map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?1,?2,?3) ON CONFLICT(thread) DO UPDATE SET request=?2,settings=?3",
+        "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?1,?2,?3) ON CONFLICT(thread_id) DO UPDATE SET request=?2,settings=?3",
         rusqlite::params![thread, request, json!({"runner":"codex","model":"","effort":null}).to_string()],
     )
     .map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,'Bash','render',?)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,?,'Bash','render',?)",
         rusqlite::params![thread, request, at],
     )
     .map_err(|e| e.to_string())?;
@@ -697,8 +750,6 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::p2_commands::custom_provider_profile_delete,
             t2e::p2_commands::custom_provider_check_capabilities,
             t2e::p2_commands::workspace_build_lock_status,
-            t2e::p2_commands::jobs_interrupted_work_list,
-            t2e::p2_commands::jobs_interrupted_work_ack,
             t2e::p2_commands::skill_improvement_score_candidates,
             t2e::p2_commands::skill_improvement_observe,
             t2e::p2_commands::skill_improvement_proposals,
@@ -751,6 +802,16 @@ fn forward(
     }
 }
 fn main() -> Result<(), String> {
+    let mut fixed_clock = std::env::var("T2E_FIXTURE_CLOCK")
+        .ok()
+        .map(|at| {
+            at.parse::<i64>()
+                .map_err(|_| "T2E_FIXTURE_CLOCK must be whole seconds since 1970.".to_owned())
+        })
+        .transpose()?;
+    if let Some(at) = fixed_clock {
+        t2e::clock::hold_at(at);
+    }
     if let Some(r) = t2e::organizations::background::headless() {
         return r;
     }
@@ -790,7 +851,6 @@ fn main() -> Result<(), String> {
     let mut mcp = mcp_fixture::Mcp::default();
     let mut env_preview = None;
     let mut transfer = None;
-    let pet = t2e::desktop_pet::Pet::default();
     let mut pet_open = root
         .read("desktop-pet")
         .map_err(|e| e.to_string())?
@@ -805,6 +865,18 @@ fn main() -> Result<(), String> {
             let args = &request.args;
             let component = args["request"].clone();
             match request.command.as_str() {
+                "fixture_clock" => {
+                    if fixed_clock.is_none() {
+                        return Err(
+                            "Start the fixture host with T2E_FIXTURE_CLOCK to move its clock."
+                                .into(),
+                        );
+                    }
+                    let at = args["at"].as_i64().ok_or("Clock time required")?;
+                    t2e::clock::hold_at(at);
+                    fixed_clock = Some(at);
+                    Ok(json!({ "at": at }))
+                }
                 "usage_balances" => t2e::today::balance::run(
                     &root,
                     args["organization"]
@@ -861,7 +933,7 @@ fn main() -> Result<(), String> {
                     &root.0.join("fixture-package"),
                 )?)
                 .map_err(|e| e.to_string()),
-                "fixture_thread_activity" => db.execute("UPDATE thread_activity SET updated=?1 WHERE thread=?2",[args["updated"].as_str().ok_or("Specify fixture time")?,args["id"].as_str().ok_or("Specify thread")?]).map(|n|json!(n)).map_err(|e|e.to_string()),
+                "fixture_thread_activity" => db.execute("UPDATE thread_activity SET updated_at=unixepoch(?1) WHERE thread_id=?2",[args["updated"].as_str().ok_or("Specify fixture time")?,args["id"].as_str().ok_or("Specify thread")?]).map(|n|json!(n)).map_err(|e|e.to_string()),
                 "fixture_archive_tick" => t2e::workspace::model::delegation::archive_due(&db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|n|json!(n)),
                 "fixture_report_tick" => t2e::today::report_tick(&mut db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|next|json!(next)),
                 "fixture_flow_autonomy"=> {
@@ -874,10 +946,7 @@ fn main() -> Result<(), String> {
                         if turn.text.starts_with("Ask first"){Ok(format!("```t2e-decision\n{}\n```",json!({"kind":"question","prompt":"Which tone?","choices":["Formal","Casual"]})))}else if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && std::fs::read(root.0.join("flow-attempted")).map_or(0,|b|b.len())<2{let seen=std::fs::read(root.0.join("flow-attempted")).map_or(0,|b|b.len());std::fs::write(root.0.join("flow-attempted"),vec![b'1';seen+1]).unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
                     })
                 }),
-                "artifact_market" =>t2e::artifacts::market::handle_with_recommended(serde_json::from_value(component).map_err(|e|e.to_string())?,|url|{
-                    let market=match url.host_str(){Some("market-a.example.invalid")=>"a",Some("market-b.example.invalid")=>"b",_=>return Err("Unknown fixture marketplace".into())};
-                    serde_json::from_slice(&std::fs::read(root.0.join(format!("fixture-catalog-{market}.json"))).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
-                },||match std::fs::read(root.0.join("fixture-recommended.json")){
+                "artifact_market" =>t2e::artifacts::market::handle_with_recommended(serde_json::from_value(component).map_err(|e|e.to_string())?,||match std::fs::read(root.0.join("fixture-recommended.json")){
                     Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(json!({"schemaVersion":1,"name":"Recommended packages","packages":[]})),Err(e)=>Err(e.to_string())
                 },|repo,commit,path|{
                     if repo=="https://private.example.invalid/sketchbook.git"&&root.0.join("fixture-private-permission").is_file(){return Ok(t2e::artifacts::InstallPreview{origin:format!("git:{repo}"),commit:Some(commit.to_owned()),bundle:t2e::artifacts::at_commit_at(&root.0.join("fixture-private-repository"),commit,path)?});}
@@ -888,7 +957,7 @@ fn main() -> Result<(), String> {
                 "mcp_connections" => mcp.invoke(&root.0,args),
                 "mcp_login" => {
                     mcp.sign_in(args["server"].as_str().ok_or("Server required")?)?;
-                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &[]).map(Value::String)
+                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &[], t2e::language::Language::read(&root.0)).map(Value::String)
                 }
                 "google_import_client" => Ok(json!(true)),
                 "google_receipts" => Ok(json!([])),
@@ -898,10 +967,11 @@ fn main() -> Result<(), String> {
                         Some("calendarRead" | "calendarEdit") => "google-calendar",
                         _ => return Err("Invalid Google permission".into()),
                     };
-                    Ok(json!({
-                        "id":uuid::Uuid::new_v4(),"organization":args["organization"],
+                    let receipt: t2e::artifacts::google::Receipt = serde_json::from_value(json!({
+                        "id":uuid::Uuid::new_v4(),"org":args["organization"],
                         "label":args["label"],"connector":args["connector"],"service":service
-                    }))
+                    })).map_err(|e|e.to_string())?;
+                    serde_json::to_value(receipt).map_err(|e|e.to_string())
                 }
                 "google_cancel" => Ok(Value::Null),
                 "telegram_account"=>telegram.handle(&root.0,args["organization"].as_str().ok_or("Missing org")?,serde_json::from_value(args["connector"].clone()).map_err(|e|e.to_string())?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|op,_,_|Ok(match op{
@@ -922,16 +992,23 @@ fn main() -> Result<(), String> {
                     if args["provider"] != "shell" || !args["sessionId"].is_null() || args["permission"] != "ask" || args["remoteControl"] == true {
                         return Err("Unexpected fixture terminal request".into());
                     }
-                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &serde_json::from_value::<Vec<t2e::organizations::terminal_keys::Selection>>(if args["envSecrets"].is_null() { json!([]) } else { args["envSecrets"].clone() }).map_err(|e| e.to_string())?).map(Value::String)
+                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &serde_json::from_value::<Vec<t2e::organizations::terminal_keys::Selection>>(if args["envSecrets"].is_null() { json!([]) } else { args["envSecrets"].clone() }).map_err(|e| e.to_string())?, t2e::language::Language::read(&root.0)).map(Value::String)
                 }
-                "terminal_list" => terminals.list(args["projectId"].as_str().ok_or("Project required")?),
-                "terminal_read" => terminals.read(args["id"].as_str().ok_or("Terminal required")?, args["since"].as_u64().ok_or("Offset required")?),
-                "terminal_write" => terminals.write(args["id"].as_str().ok_or("Terminal required")?, args["text"].as_str().ok_or("Text required")?).map(|_| Value::Null),
-                "terminal_resize" => terminals.resize(args["id"].as_str().ok_or("Terminal required")?, args["cols"].as_u64().ok_or("Columns required")? as u16, args["rows"].as_u64().ok_or("Rows required")? as u16).map(|_| Value::Null),
-                "terminal_close" => terminals.close(args["id"].as_str().ok_or("Terminal required")?).map(|_| Value::Null),
+                "terminal_list" => {
+                    let project = args["projectId"].as_str().ok_or("Project required")?;
+                    serde_json::to_value(terminals.list_in(project, t2e::language::Language::read(&root.0))?).map_err(|error| error.to_string())
+                }
+                "terminal_read" => {
+                    let id = args["id"].as_str().ok_or("Terminal required")?;
+                    let since = args["since"].as_u64().ok_or("Offset required")?;
+                    serde_json::to_value(terminals.read_in(id, since, t2e::language::Language::read(&root.0))?).map_err(|error| error.to_string())
+                }
+                "terminal_write" => terminals.write_in(args["id"].as_str().ok_or("Terminal required")?, args["text"].as_str().ok_or("Text required")?, t2e::language::Language::read(&root.0)).map(|_| Value::Null),
+                "terminal_resize" => terminals.resize(args["id"].as_str().ok_or("Terminal required")?, args["cols"].as_u64().ok_or("Columns required")? as u16, args["rows"].as_u64().ok_or("Rows required")? as u16, t2e::language::Language::read(&root.0)).map(|_| Value::Null),
+                "terminal_close" => terminals.close_in(args["id"].as_str().ok_or("Terminal required")?, t2e::language::Language::read(&root.0)).map(|_| Value::Null),
                 "dev_servers" => t2e::workspace::dev_servers::manage(
                     &root.0,
-                    &std::env::current_dir().map_err(|e| e.to_string())?.join(".out/agent-bridge/dev-servers.mjs"),
+                    &std::env::current_dir().map_err(|e| e.to_string())?.join(".out/agent-bridge/dev-servers.mjs").canonicalize().map_err(|e| e.to_string())?,
                     args["thread"].as_str().ok_or("Thread required")?,
                     args["action"].as_str().ok_or("Action required")?,
                     args["id"].as_str(),
@@ -978,6 +1055,7 @@ fn main() -> Result<(), String> {
                         let mut cmd=std::process::Command::new(binary);
                         cmd.arg("rpc").env_clear().env("T2E_WORKER_ROOT",root.0.join("server"));
                         cmd.env("T2E_WORKER_DOCKER",std::env::var_os("T2E_WORKER_DOCKER").unwrap_or_else(||root.0.join("no-docker").into()));
+                        if let Some(at)=fixed_clock{cmd.env("T2E_WORKER_CLOCK",at.to_string());}
                         let mut proc=cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e|e.to_string())?;
                         serde_json::to_writer(proc.stdin.take().ok_or("Missing fixture RPC stdin")?,&input).map_err(|e|e.to_string())?;
                         let out=proc.wait_with_output().map_err(|e|e.to_string())?;
@@ -1011,45 +1089,29 @@ fn main() -> Result<(), String> {
                 }
                 "pet_status" => {
                     t2e::desktop_pet::require(&root)?;
-                    let mut data = t2e::desktop_pet::snapshot(&root, &pet)?;
+                    let mut data = t2e::desktop_pet::snapshot(&root)?;
                     data["enabled"] = json!(pet_open);
-                    data["language"] = json!("en");
                     Ok(data)
                 }
                 "pet_open" => {
                     t2e::desktop_pet::require(&root)?;
                     t2e::desktop_pet::target(
                         &root,
-                        &pet,
                         args["thread"].as_str().ok_or("Missing conversation")?,
                     )
                 }
                 "pet_drag" => Ok(Value::Null),
                 "change_events_active" => Ok(json!(t2e::changes::is_active())),
-                "pet_track" => {
-                    pet.track(
-                        args["thread"].as_str().ok_or("Missing conversation")?,
-                        args["active"].as_bool().ok_or("Invalid state")?,
-                    )?;
-                    Ok(Value::Null)
-                }
-                "collector_status" => {
-                    t2e::inbox::model::setup(&db)?;
-                    t2e::inbox::collector::status(
-                        &db,
-                        args["organization"]
-                            .as_str()
-                            .ok_or("Organization missing")?,
-                    )
-                }
-                "collector_set" => t2e::inbox::collector::set_enabled(
+                "collector_status" => serde_json::to_value(t2e::inbox::collector::status(
+                    &db,
+                    args["organization"].as_str().ok_or("Organization missing")?,
+                )?).map_err(|error| error.to_string()),
+                "collector_set" => serde_json::to_value(t2e::inbox::collector::set_enabled(
                     &root,
-                    args["organization"]
-                        .as_str()
-                        .ok_or("Organization missing")?,
+                    args["organization"].as_str().ok_or("Organization missing")?,
                     args["enabled"].as_bool().ok_or("Enabled required")?,
                     |_| Ok(()),
-                ),
+                )?).map_err(|error| error.to_string()),
                 "inbox_action" => t2e::inbox::act(
                     &root,
                     serde_json::from_value(component).map_err(|e| e.to_string())?,
@@ -1086,7 +1148,6 @@ fn main() -> Result<(), String> {
                     args["summary"]==true,
                     args["known"].as_str(),
                 ),
-                "journal_fixture_tick"=>t2e::workspace::model::reminders::tick(&mut db,args["now"].as_i64().ok_or("Missing fixture time")?).map(|next|json!(next)),
                 "workspace_mutate" => {
                     let first = match component["kind"].as_str() {
                         Some("queueControl") => component["op"] == "first",
@@ -1209,12 +1270,26 @@ fn main() -> Result<(), String> {
                     model::fallback::continue_if_needed(&mut db,&turn,result,|db,next,options|model::turn_with_options(db,next,&options,|ctx|{conversation_fixture::record(&root.0,&next.id,&next.text,&ctx,&options);if root.0.join("fixture-alternate-limited").is_file(){return Err(t2e::workspace::USAGE_LIMIT.into())}Ok("Alternate runner finished".into())}))?;
                     Ok(Value::Null)
                 }
+                "language_pack_status" => {
+                    let settings = root.read("onboarding").map_err(|e| e.to_string())?.unwrap_or_default();
+                    Ok(json!({"connected":false,"total":0,"packs":[],"active":settings["language"].as_str().unwrap_or("en"),"job":null,"error":null}))
+                }
+                "choose_language" => {
+                    let code = args["code"].as_str().ok_or("Missing language")?;
+                    if !matches!(code, "en" | "ko") {
+                        return Err("Unsupported fixture language".into());
+                    }
+                    let mut state = root.read("onboarding").map_err(|e| e.to_string())?.unwrap_or(json!({}));
+                    state["language"] = json!(code);
+                    root.write("onboarding",&state).map_err(|e|e.to_string())?;
+                    Ok(Value::Null)
+                }
                 "read_profile_section" => Ok(root
                     .read(args["section"].as_str().ok_or("Section required")?)
                     .map_err(|e| e.to_string())?
                     .unwrap_or(Value::Null)),
                 "write_profile_section" => {
-                    root.write(
+                    root.save(
                         args["section"].as_str().ok_or("Section required")?,
                         &args["value"],
                     )

@@ -1,3 +1,4 @@
+use crate::language::Language;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{
@@ -19,7 +20,12 @@ pub fn manage(
     id: Option<&str>,
 ) -> Result<Value, String> {
     if !matches!(action, "list" | "stop" | "remove") {
-        return Err("개발 서버를 다시 선택해 주세요.".into());
+        return Err(Language::read(root)
+            .text(
+                "Choose the development server again.",
+                "개발 서버를 다시 선택해 주세요.",
+            )
+            .into());
     }
     request(root, helper, thread, action, id, "", "")
 }
@@ -62,7 +68,7 @@ fn chat_with(
     let db = super::model::database(root)?;
     let project: String = db
         .query_row(
-            "SELECT s.path FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",
+            "SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",
             [thread],
             |r| r.get(0),
         )
@@ -82,16 +88,20 @@ fn request(
     cwd: &str,
 ) -> Result<Value, String> {
     if thread.len() != 32 || !thread.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("대화를 다시 선택해 주세요.".into());
+        return Err(Language::read(root)
+            .text("Choose the chat again.", "대화를 다시 선택해 주세요.")
+            .into());
     }
-    let request = json!({
+    let mut request = json!({
         "action": action,
         "root": root.join("dev-servers"),
         "sessionId": thread,
         "id": id.unwrap_or_default(),
         "command": command,
         "cwd": cwd,
+        "language": crate::language::Language::read(root).code(),
     });
+    crate::language::packs::attach_server_pack(root, &mut request);
     let node = crate::onboarding::find_program("node", &[])?;
     let out = Command::new(node)
         .arg(helper)
@@ -102,12 +112,24 @@ fn request(
     if !out.status.success() {
         let reason = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if reason.is_empty() {
-            "개발 서버 상태를 확인하지 못했어요.".into()
+            Language::read(root)
+                .text(
+                    "The development server status couldn't be checked.",
+                    "개발 서버 상태를 확인하지 못했어요.",
+                )
+                .into()
         } else {
             reason
         });
     }
-    serde_json::from_slice(&out.stdout).map_err(|_| "개발 서버 응답을 읽지 못했어요.".into())
+    serde_json::from_slice(&out.stdout).map_err(|_| {
+        Language::read(root)
+            .text(
+                "The development server reply couldn't be read.",
+                "개발 서버 응답을 읽지 못했어요.",
+            )
+            .into()
+    })
 }
 
 #[tauri::command(async)]

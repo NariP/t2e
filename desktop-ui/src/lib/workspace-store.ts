@@ -1,12 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { create } from "zustand";
-import { useStoreWithEqualityFn } from "zustand/traditional";
-import { useHide, visibleWorkspace } from "./hide-mode";
 import { onChangeEventsReady, onHostEvent } from "./host-events";
 import { createPollStore } from "./poll-store";
 import { signals } from "./signals";
 import { type Workspace, call, nativeWorkspace, remoteWorkspace } from "./workspace";
-import { type SyncResponse, createWorkspaceSync } from "./workspace-sync";
+import { createWorkspaceSync } from "./workspace-sync";
 const useRunFailures = create<Record<string, string>>(() => ({}));
 export function useRunError(thread?: string) {
   const reason = useRunFailures((state) => (thread ? state[thread] : undefined));
@@ -20,7 +18,7 @@ export function useRunError(thread?: string) {
 }
 const empty: Workspace = { projects: [], sessions: [] };
 const interests = new Map<string, number>();
-const client = createWorkspaceSync((request) => call<SyncResponse>("workspace_sync", { request }));
+const client = createWorkspaceSync((request) => call("workspace_sync", { request }));
 async function read() {
   if (!nativeWorkspace)
     return import.meta.env.MODE === "preview"
@@ -78,31 +76,3 @@ window.addEventListener("focus", () => {
 signals.workspaceChange.on(() => {
   if (nativeWorkspace) void workspaceStore.refresh();
 });
-const pausedKeys = new WeakMap<Workspace["sessions"], string>();
-function pausedKey(data: Workspace) {
-  let key = pausedKeys.get(data.sessions);
-  if (key === undefined) {
-    key = `${data.projects.map((p) => `${p.id}\u0001${p.name}`).join("\u0002")}\u0003${data.sessions
-      .map(
-        (s) =>
-          `${s.id}\u0001${s.title}\u0001${s.provider}\u0001${s.activities.filter((a) => a.detail.includes("t2e-tool")).length}`,
-      )
-      .join("\u0002")}`;
-    pausedKeys.set(data.sessions, key);
-  }
-  return key;
-}
-export function useWorkspaceSnapshot(paused = false) {
-  const hide = useHide();
-  const snapshot = useStoreWithEqualityFn(
-    workspaceStore,
-    (state) => state,
-    (last, next) =>
-      last === next ||
-      (paused && last.error === next.error && pausedKey(last.data) === pausedKey(next.data)),
-  );
-  return useMemo(
-    () => ({ ...snapshot, data: visibleWorkspace(snapshot.data, hide) }),
-    [snapshot, hide],
-  );
-}

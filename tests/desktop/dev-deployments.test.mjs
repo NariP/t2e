@@ -74,7 +74,7 @@ async function dashboard(app) {
   const view = await app.restart();
   const ui = dom(view);
   ui.w.location.hash = "deployments";
-  await ui.shows("배포 상황판");
+  await ui.shows("배포 대시보드");
   return { view, ui };
 }
 const gcloud = (rest, out) => ({ cli: "gcloud", args: rest, out });
@@ -773,19 +773,6 @@ const refreshVercel = (app) =>
     refresh: true,
   });
 
-test("F13-08 Vercel API inventory reads the local API base and never reaches the internet", async (t) => {
-  const api = await vercelMockServer(t);
-  const app = await vercelApiApp(t, { T2E_VERCEL_API_BASE: api.baseUrl });
-  const inventory = await refreshVercel(app);
-  assert.equal(inventory.error, null);
-  assert.deepEqual(
-    api.requests.map((r) => [r.method, r.pathname, r.search, r.authorization]),
-    [["GET", "/v6/deployments", "?limit=30&teamId=team_fixture", "Bearer synthetic-vercel-token"]],
-  );
-  assert.deepEqual(outsideAttempts(), []);
-  assert.equal((await httpCalls(app)).length, 0);
-});
-
 test("F13-08 without a local API base Vercel API reads reach only the transport double", async (t) => {
   const app = await vercelApiApp(t);
   const inventory = await refreshVercel(app);
@@ -811,9 +798,17 @@ test("F13-08 without a local API base Vercel API reads reach only the transport 
   assert.deepEqual(outsideAttempts(), []);
 });
 
-test("F13-08 Vercel release lists deployments from a local loopback API and promotes only after explicit confirmation", async (t) => {
+test("F13-08 Vercel reads its inventory and deployments from a local loopback API without reaching the internet and promotes only after explicit confirmation", async (t) => {
   const api = await vercelMockServer(t);
   const app = await vercelApiApp(t, { T2E_VERCEL_API_BASE: api.baseUrl });
+  const inventory = await refreshVercel(app);
+  assert.equal(inventory.error, null);
+  assert.deepEqual(
+    api.requests.map((r) => [r.method, r.pathname, r.search, r.authorization]),
+    [["GET", "/v6/deployments", "?limit=30&teamId=team_fixture", "Bearer synthetic-vercel-token"]],
+  );
+  assert.deepEqual(outsideAttempts(), []);
+  assert.equal((await httpCalls(app)).length, 0);
   const { ui } = await dashboard(app);
   const card = await until(
     () => ui.all(".deployment-account").find((el) => el.textContent.includes("Vercel API Release")),

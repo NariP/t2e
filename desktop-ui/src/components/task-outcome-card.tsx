@@ -1,30 +1,32 @@
+import { type Text, useText } from "@/features/organizations/language";
+import { evidenceLabels } from "@/lib/early-answer";
 import { withKeys } from "@/lib/keys";
 import type { Session } from "@/lib/workspace";
 import { memo, useState } from "react";
 
 type Outcome = NonNullable<Session["settingsHistory"][number]["outcome"]>;
 
-const STATUS_LABELS: Record<string, string> = {
-  completed: "완료 보고",
-  partial: "먼저 답",
-  incomplete: "미완료 보고",
-  needs_input: "입력 필요",
-};
+const statusLabels = (t: Text): Record<string, string> => ({
+  completed: t("Reported done", "완료 보고"),
+  partial: t("Early answer", "먼저 답"),
+  incomplete: t("Reported unfinished", "미완료 보고"),
+  needs_input: t("Needs input", "입력 필요"),
+});
 
-const EVIDENCE_LABELS: Record<string, string> = {
-  direct: "직접 확인",
-  inferred: "추정",
-};
-
-function formatBasis(outcome: Outcome): string | null {
+function formatBasis(t: Text, outcome: Outcome): string | null {
   if (!outcome.basis) return null;
-  const label = EVIDENCE_LABELS[outcome.evidenceKind ?? ""] ?? "근거";
+  const labels: Record<string, string> = evidenceLabels(t);
+  const label = labels[outcome.evidenceKind ?? ""] ?? t("Basis", "근거");
   return `${label} · ${outcome.basis}`;
 }
 
-function formatCounts(counts: Outcome["counts"]): string | null {
+function formatCounts(t: Text, counts: Outcome["counts"]): string | null {
   if (!counts) return null;
-  const base = `전체 ${counts.found}건 · 포함 ${counts.included}건 · 제외 ${counts.excluded}건`;
+  const base = t(
+    "Found {found} · Included {included} · Excluded {excluded}",
+    "전체 {found}건 · 포함 {included}건 · 제외 {excluded}건",
+    { found: counts.found, included: counts.included, excluded: counts.excluded },
+  );
   return counts.excludedReason ? `${base} (${counts.excludedReason})` : base;
 }
 
@@ -32,11 +34,12 @@ export const TaskOutcomeCard = memo(function TaskOutcomeCard({
   outcome,
   defaultOpen,
 }: { outcome: Outcome; defaultOpen: boolean }) {
+  const t = useText();
   const [open, setOpen] = useState(defaultOpen);
-  const titlePrefix = STATUS_LABELS[outcome.status] ?? "작업 결과";
+  const titlePrefix = statusLabels(t)[outcome.status] ?? t("Task result", "작업 결과");
   const headline = outcome.summary || outcome.answer || "";
-  const basisLine = formatBasis(outcome);
-  const countsLine = formatCounts(outcome.counts);
+  const basisLine = formatBasis(t, outcome);
+  const countsLine = formatCounts(t, outcome.counts);
   const hasAnswerDetail = Boolean(outcome.answer && outcome.answer !== outcome.summary);
 
   return (
@@ -49,8 +52,16 @@ export const TaskOutcomeCard = memo(function TaskOutcomeCard({
       {open && (
         <div className="grid gap-1.5 pt-1 text-xs">
           {hasAnswerDetail && <p>{outcome.answer}</p>}
-          {basisLine && <p className="text-muted-foreground">근거: {basisLine}</p>}
-          {countsLine && <p className="text-muted-foreground">집계: {countsLine}</p>}
+          {basisLine && (
+            <p className="text-muted-foreground">
+              {t("Basis: {basis}", "근거: {basis}", { basis: basisLine })}
+            </p>
+          )}
+          {countsLine && (
+            <p className="text-muted-foreground">
+              {t("Counts: {counts}", "집계: {counts}", { counts: countsLine })}
+            </p>
+          )}
           {!!outcome.evidence?.length && (
             <ul className="m-0 list-disc pl-4">
               {withKeys(outcome.evidence, (item) => item).map(({ key, item }) => (
@@ -60,7 +71,7 @@ export const TaskOutcomeCard = memo(function TaskOutcomeCard({
           )}
           {!!outcome.caveats?.length && (
             <div>
-              <strong className="text-xs">확인 한계</strong>
+              <strong className="text-xs">{t("Limits of the check", "확인 한계")}</strong>
               <ul className="m-0 list-disc pl-4 text-muted-foreground">
                 {withKeys(outcome.caveats, (item) => item).map(({ key, item }) => (
                   <li key={key}>{item}</li>
@@ -70,7 +81,7 @@ export const TaskOutcomeCard = memo(function TaskOutcomeCard({
           )}
           {!!outcome.remaining?.length && (
             <div>
-              <strong className="text-xs">남은 일</strong>
+              <strong className="text-xs">{t("Remaining work", "남은 일")}</strong>
               <ul className="m-0 list-disc pl-4 text-muted-foreground">
                 {withKeys(outcome.remaining, (item) => item).map(({ key, item }) => (
                   <li key={key}>{item}</li>

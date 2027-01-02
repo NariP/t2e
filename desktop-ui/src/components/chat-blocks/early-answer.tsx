@@ -1,4 +1,5 @@
-import type { EarlyAnswer } from "@/lib/early-answer";
+import { useText } from "@/features/organizations/language";
+import { type EarlyAnswer, evidenceBadge, planLabel } from "@/lib/early-answer";
 import type { ReactNode } from "react";
 import "./early-answer.css";
 
@@ -29,18 +30,22 @@ function renderInlineCodeChips(text: string): ReactNode[] {
 }
 
 export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
-  const isDirect = data.confidence === "직접 확인";
+  const t = useText();
+  const badge = evidenceBadge(t, data);
   const hasCaveats = Boolean(data.caveats?.length);
-  const hasFoot = Boolean(data.confidence || data.basis || hasCaveats);
+  const hasFoot = Boolean(badge || data.basis || hasCaveats);
   const leadClass =
     data.items.length > 0
       ? "m-0 text-[13.5px] font-semibold leading-snug text-foreground"
       : "m-0 text-[13.5px] leading-relaxed text-foreground";
   return (
-    <section className="early-answer-card my-1 overflow-hidden bg-card" aria-label="먼저 답">
+    <section
+      className="early-answer-card my-1 overflow-hidden bg-card"
+      aria-label={t("Early answer", "먼저 답")}
+    >
       <div className="early-answer-head flex flex-col items-start gap-1 px-3.5 py-2.5">
         <span className="early-answer-badge inline-flex h-[22px] shrink-0 items-center rounded-md px-2 text-[11.5px] font-bold">
-          먼저 답
+          {t("Early answer", "먼저 답")}
         </span>
         {data.task ? (
           <span className="text-[13px] font-semibold leading-snug text-foreground">
@@ -77,7 +82,7 @@ export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
         {data.plan ? (
           <div className="early-answer-plan flex flex-col gap-0.5 rounded-lg px-3 py-2.5">
             <strong className="early-answer-plan-title text-xs">
-              {data.planLabel ?? "수정 계획 (이어서 진행)"}
+              {planLabel(t, data) ?? t("Fix plan (continuing)", "수정 계획 (이어서 진행)")}
             </strong>
             <p className="m-0 text-[13px] leading-relaxed text-foreground">
               {renderInlineCodeChips(data.plan)}
@@ -87,18 +92,23 @@ export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
       </div>
       {hasFoot ? (
         <div className="early-answer-foot flex flex-wrap items-center gap-1.5 px-3.5 py-2 text-xs text-muted-foreground">
-          {data.confidence ? (
+          {badge ? (
             <span
               className={`early-answer-kind inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                isDirect ? "is-direct" : "is-inferred"
+                badge.isDirect ? "is-direct" : "is-inferred"
               }`}
             >
-              {data.confidence}
+              {badge.label}
             </span>
           ) : null}
           {data.basis ? <span className="leading-snug">{data.basis}</span> : null}
           {hasCaveats ? (
-            <span className="leading-snug">· 확인 한계: {data.caveats?.join("; ")}</span>
+            <span className="leading-snug">
+              ·{" "}
+              {t("Limits: {caveats}", "확인 한계: {caveats}", {
+                caveats: data.caveats?.join("; ") ?? "",
+              })}
+            </span>
           ) : null}
         </div>
       ) : null}

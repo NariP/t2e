@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { noticeTimeline, readNoticeAnchors } from "./notice-timeline.ts";
+import { handedNoticeIds, noticeTimeline, readNoticeAnchors } from "./notice-timeline.ts";
 const message = (id) => ({ id, role: "assistant", text: id });
 const notice = (id, service = "gmail", timestamp = "2026-11-18T08:00:00Z") => ({
   id,
@@ -75,4 +75,30 @@ test("chat batches are oldest first internally; late collection still appears at
     readNoticeAnchors({ "platform:gmail": "a", bad: { after: "a", batch: Number.NaN } }),
     {},
   );
+});
+test("an alert message shows the cards of the notices it covers just above it", () => {
+  const lookup = new Map([
+    ["7", notice("7", "slack")],
+    ["9", notice("9", "gmail")],
+  ]);
+  const alert = { ...message("alert"), notices: ["7", "9", "gone"] };
+  const rows = noticeTimeline([message("a"), alert, message("b")], [], {}, lookup).rows;
+  assert.deepEqual(order(rows), ["a", "7", "9", "alert", "b"]);
+  assert.deepEqual(
+    rows.filter((r) => "group" in r).map((r) => r.key),
+    ["alert:alert:slack", "alert:alert:gmail"],
+  );
+  assert.deepEqual(order(noticeTimeline([alert], [], {}).rows), ["alert"]);
+});
+test("a hand-off stored in the old Korean form shows the cards of the notices it names", () => {
+  const lookup = new Map([["5", notice("5", "slack")]]);
+  const handed = {
+    id: "handed",
+    role: "user",
+    internal: true,
+    text: "[맡긴 알림] slack 새 알림이 왔어요.\n알림 ID: 5\n제목: Hi",
+  };
+  const rows = noticeTimeline([message("a"), handed], [], {}, lookup).rows;
+  assert.deepEqual(order(rows), ["a", "5"]);
+  assert.equal(handedNoticeIds({ ...handed, text: "알림 ID: 5" }).length, 0);
 });

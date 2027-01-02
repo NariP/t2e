@@ -7,6 +7,8 @@ pub mod folders;
 mod managed;
 mod transfer;
 
+pub(crate) const CREATE_PROJECT_PURPOSE: &str = "createProject";
+
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start or manage projects.".into());
@@ -41,7 +43,7 @@ fn validate_model(model: &str) -> Result<()> {
 fn thread_busy(db: &rusqlite::Connection, thread: &str) -> Result<bool> {
     let running: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread=? AND state='submitted') OR EXISTS(SELECT 1 FROM followups WHERE thread=? AND state IN ('running','sending'))",
+            "SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=? AND state='submitted') OR EXISTS(SELECT 1 FROM followups WHERE thread_id=? AND state IN ('running','sending'))",
             params![thread, thread],
             |r| r.get(0),
         )
@@ -49,17 +51,11 @@ fn thread_busy(db: &rusqlite::Connection, thread: &str) -> Result<bool> {
     if running {
         return Ok(true);
     }
-    let has_jobs: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_jobs')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
+    let has_jobs: bool = crate::workspace::model::table_exists(db, "run_jobs")?;
     if has_jobs {
         return db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread=? AND json_extract(record,'$.state')='running')",
+                "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread_id=? AND state='running')",
                 [thread],
                 |r| r.get(0),
             )
@@ -71,7 +67,7 @@ fn thread_busy(db: &rusqlite::Connection, thread: &str) -> Result<bool> {
 fn project_busy(db: &rusqlite::Connection, project: &str) -> Result<bool> {
     let running: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM deliveries d JOIN threads t ON t.id=d.thread WHERE t.space=? AND d.state='submitted') OR EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread WHERE t.space=? AND f.state IN ('running','sending'))",
+            "SELECT EXISTS(SELECT 1 FROM deliveries d JOIN threads t ON t.id=d.thread_id WHERE t.space_id=? AND d.state='submitted') OR EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread_id WHERE t.space_id=? AND f.state IN ('running','sending'))",
             params![project, project],
             |r| r.get(0),
         )
@@ -79,17 +75,11 @@ fn project_busy(db: &rusqlite::Connection, project: &str) -> Result<bool> {
     if running {
         return Ok(true);
     }
-    let has_jobs: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_jobs')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
+    let has_jobs: bool = crate::workspace::model::table_exists(db, "run_jobs")?;
     if has_jobs {
         return db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_jobs j JOIN threads t ON t.id=j.thread WHERE t.space=? AND json_extract(j.record,'$.state')='running')",
+                "SELECT EXISTS(SELECT 1 FROM run_jobs j JOIN threads t ON t.id=j.thread_id WHERE t.space_id=? AND j.state='running')",
                 [project],
                 |r| r.get(0),
             )
@@ -159,7 +149,7 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         let open: bool = ctx
             .db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=? AND archived=0)",
+                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space_id=? AND archived=0)",
                 params![sid, project_id],
                 |r| r.get(0),
             )
@@ -195,7 +185,7 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         thread: &thread_id,
         request: &request,
         text: prompt,
-        options,
+        options: Box::new(options),
     });
     Ok(json!({
         "projectId": project_id,
@@ -279,18 +269,26 @@ fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     })
     .to_string();
     let display_name = custom_name.as_deref().unwrap_or(default_name);
+    let language = crate::language::Language::read(ctx.root);
     if let Some(card) = approval(
         ctx,
         args,
         &call_key,
-        format!("프로젝트 연결 · {display_name}"),
-        format!("조직: {org}\n폴더: {canonical}"),
+        language.fill(
+            "Connect project · {display_name}",
+            "프로젝트 연결 · {display_name}",
+            &[("display_name", &display_name)],
+        ),
+        language.fill(
+            "Organization: {org}\nFolder: {canonical}",
+            "조직: {org}\n폴더: {canonical}",
+            &[("org", &org), ("canonical", &canonical)],
+        ),
         "create",
     )? {
         return Ok(card);
     }
-    let connected =
-        crate::workspace::model::imported_folders::connect(ctx.db, &org, canonical, None)?;
+    let connected = crate::workspace::model::project_folders::connect(ctx.db, &org, canonical)?;
     let id = connected["id"]
         .as_str()
         .ok_or("Failed to connect project.")?
@@ -354,12 +352,21 @@ fn disconnect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         "org": project_org,
     })
     .to_string();
+    let language = crate::language::Language::read(ctx.root);
     if let Some(card) = approval(
         ctx,
         args,
         &call_key,
-        format!("프로젝트 연결 해제 · {name}"),
-        format!("조직: {project_org}\n폴더: {path}"),
+        language.fill(
+            "Disconnect project · {name}",
+            "프로젝트 연결 해제 · {name}",
+            &[("name", &name)],
+        ),
+        language.fill(
+            "Organization: {project_org}\nFolder: {path}",
+            "조직: {project_org}\n폴더: {path}",
+            &[("project_org", &project_org), ("path", &path)],
+        ),
         "delete",
     )? {
         return Ok(card);

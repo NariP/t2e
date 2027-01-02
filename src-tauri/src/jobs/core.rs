@@ -10,29 +10,22 @@ use serde_json::{json, Value};
 use std::{
     path::Path,
     sync::{Condvar, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 pub type Result<T> = std::result::Result<T, String>;
-use crate::err;
+use crate::{err, workspace::migrations::Reader};
 pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
+    crate::clock::now()
 }
 static CHANGED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
-pub(super) fn init(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS run_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,record TEXT NOT NULL,started INTEGER NOT NULL DEFAULT 0,short_count INTEGER NOT NULL DEFAULT 0,short_seconds INTEGER NOT NULL DEFAULT 0,subject TEXT,deadline INTEGER,result TEXT);
-        CREATE TABLE IF NOT EXISTS run_origins(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,state TEXT NOT NULL,at INTEGER NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS run_first_state AFTER INSERT ON run_jobs BEGIN
-        INSERT INTO run_origins(job,state,at) VALUES(NEW.id,json_extract(NEW.record,'$.state'),json_extract(NEW.record,'$.nextAt'));END;
-        CREATE INDEX IF NOT EXISTS run_jobs_state ON run_jobs(json_extract(record,'$.state'),started);
-        CREATE INDEX IF NOT EXISTS run_jobs_wait ON run_jobs(subject) WHERE subject IS NOT NULL;
-        CREATE TABLE IF NOT EXISTS run_policy(id INTEGER PRIMARY KEY CHECK(id=1),stall INTEGER NOT NULL);
-        INSERT OR IGNORE INTO run_policy VALUES(1,30);
-        CREATE TABLE IF NOT EXISTS interrupted_notices_ack(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,acked_at INTEGER NOT NULL);").map_err(err)?;
-    super::resume::init(db)
+pub(super) struct Pace<'a> {
+    pub(super) queue_recheck: Duration,
+    pub(super) pause: &'a dyn Fn(Duration),
 }
+const REAL_PACE: Pace<'static> = Pace {
+    queue_recheck: Duration::from_secs(5),
+    pause: &std::thread::sleep,
+};
 struct Selected<'a> {
     db: &'a Connection,
     id: &'a str,
@@ -60,7 +53,7 @@ impl Store for Selected<'_> {
             )
         } else {
             self.db.execute(
-                "INSERT OR IGNORE INTO run_jobs(id,thread,record) VALUES(?,?,?)",
+                "INSERT OR IGNORE INTO run_jobs(id,thread_id,record) VALUES(?,?,?)",
                 params![j.id, j.scope, raw],
             )
         }
@@ -72,10 +65,10 @@ impl Store for Selected<'_> {
     }
 }
 fn load(db: &Connection, id: &str) -> Result<Job> {
-    Selected { db, id }
-        .list()?
-        .pop()
-        .ok_or("Job is unavailable".into())
+    desktop_run(db, id)?.ok_or("Job is unavailable".into())
+}
+pub(crate) fn desktop_run(db: &Connection, id: &str) -> Result<Option<Job>> {
+    Ok(Selected { db, id }.list()?.pop())
 }
 pub(super) fn enroll(
     db: &mut Connection,
@@ -124,7 +117,7 @@ pub(super) fn keep_request(
     options: &crate::workspace::Options,
 ) -> Result<()> {
     db.execute(
-        "UPDATE run_jobs SET record=json_set(record,'$.payload.text',?,'$.payload.options',json(?)) WHERE id=? AND json_extract(record,'$.state')='queued'",
+        "UPDATE run_jobs SET record=json_set(record,'$.payload.text',?,'$.payload.options',json(?)) WHERE id=? AND state='queued'",
         params![
             turn.text,
             serde_json::to_string(options).map_err(err)?,
@@ -144,8 +137,12 @@ fn live(id: &str) -> bool {
 }
 static WAITING: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usize>>> =
     std::sync::LazyLock::new(Mutex::default);
+static WAITING_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn awaiting(id: &str) -> bool {
     WAITING.lock().is_ok_and(|ids| ids.contains_key(id))
+}
+pub fn waiting_generation() -> u64 {
+    WAITING_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn wake_waiting_runs() {
     CHANGED.1.notify_all();
@@ -162,6 +159,7 @@ pub fn awaiting_user(id: &str, waiting: bool) {
             ids.remove(id);
         }
     }
+    WAITING_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     CHANGED.1.notify_all();
 }
 pub(super) struct Running(String);
@@ -184,7 +182,9 @@ impl Drop for Running {
     }
 }
 fn active(db: &Connection, time: i64) -> Result<Vec<(String, Active)>> {
-    let mut st=db.prepare("SELECT record,started FROM run_jobs WHERE json_extract(record,'$.state')='running' ORDER BY started,id").map_err(err)?;
+    let mut st = db
+        .prepare("SELECT record,started FROM run_jobs WHERE state='running' ORDER BY started,id")
+        .map_err(err)?;
     let rows = st
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
         .map_err(err)?
@@ -224,7 +224,7 @@ pub struct LeftQueued {
 }
 pub fn left_queued(db: &Connection) -> Result<Vec<LeftQueued>> {
     let mut stmt = db
-        .prepare("SELECT id,thread,json_extract(record,'$.nextAt'),json_extract(record,'$.payload.text'),json_extract(record,'$.payload.options') FROM run_jobs WHERE json_extract(record,'$.state')='queued' ORDER BY rowid")
+        .prepare("SELECT id,thread_id AS thread,next_at,json_extract(record,'$.payload.text'),json_extract(record,'$.payload.options') FROM run_jobs WHERE state='queued' ORDER BY rowid")
         .map_err(err)?;
     let rows = stmt
         .query_map([], |r| {
@@ -242,11 +242,8 @@ pub fn left_queued(db: &Connection) -> Result<Vec<LeftQueued>> {
     Ok(rows)
 }
 pub fn forget_queued(db: &Connection, id: &str) -> Result<()> {
-    db.execute(
-        "DELETE FROM run_jobs WHERE id=? AND json_extract(record,'$.state')='queued'",
-        [id],
-    )
-    .map_err(err)?;
+    db.execute("DELETE FROM run_jobs WHERE id=? AND state='queued'", [id])
+        .map_err(err)?;
     Ok(())
 }
 pub fn close_left_running(db: &Connection) -> Result<()> {
@@ -257,7 +254,7 @@ pub fn close_left_queued(db: &Connection) -> Result<()> {
 }
 fn close_left(db: &Connection, state: &str) -> Result<()> {
     let mut stmt = db
-        .prepare("SELECT id FROM run_jobs WHERE json_extract(record,'$.state')=?")
+        .prepare("SELECT id FROM run_jobs WHERE state=?")
         .map_err(err)?;
     let ids = stmt
         .query_map([state], |r| r.get::<_, String>(0))
@@ -277,15 +274,58 @@ fn close_left(db: &Connection, state: &str) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<Job>> {
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
+const FEATURE_HOLDER: &str = "q.id,w.title,f.branch,j.id,EXISTS(SELECT 1 FROM thread_decisions d WHERE d.thread_id=w.id AND d.root=j.id AND d.state='pending') FROM threads q JOIN project_features f ON f.id=q.feature_id JOIN threads w ON w.feature_id=q.feature_id JOIN run_jobs j ON j.thread_id=w.id WHERE q.writes_feature=1 AND w.writes_feature=1 AND w.id<>q.id AND j.state='running'";
+fn feature_wait(row: &rusqlite::Row) -> rusqlite::Result<(String, Value)> {
+    let job: String = row.get(3)?;
+    let pending: bool = row.get(4)?;
+    Ok((
+        row.get(0)?,
+        json!({"title":row.get::<_,String>(1)?,"branch":row.get::<_,String>(2)?,"awaitingApproval":pending||awaiting(&job)}),
+    ))
+}
+pub(crate) fn waiting_for_feature(db: &Connection, thread: &str) -> Result<Option<Value>> {
+    db.query_row(
+        &format!("SELECT {FEATURE_HOLDER} AND q.id=?1 LIMIT 1"),
+        [thread],
+        feature_wait,
+    )
+    .optional()
+    .map(|found| found.map(|(_, wait)| wait))
+    .map_err(err)
+}
+pub(crate) fn feature_waits(db: &Connection) -> Result<std::collections::HashMap<String, Value>> {
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT {FEATURE_HOLDER} AND EXISTS(SELECT 1 FROM run_jobs own WHERE own.thread_id=q.id AND own.state='queued')"
+        ))
         .map_err(err)?;
+    let rows = stmt.query_map([], feature_wait).map_err(err)?;
+    let mut waits = std::collections::HashMap::new();
+    for row in rows {
+        let (thread, wait) = row.map_err(err)?;
+        waits.entry(thread).or_insert(wait);
+    }
+    Ok(waits)
+}
+pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<Job>> {
+    let tx = match db.transaction_with_behavior(TransactionBehavior::Immediate) {
+        Ok(tx) => tx,
+        Err(busy) if crate::workspace::model::write_locked(&busy) => return Ok(None),
+        Err(other) => return Err(err(other)),
+    };
     let job = load(&tx, id)?;
     if job.state != State::Queued {
         return Err("Job is no longer queued".into());
     }
     let occupied: Vec<_> = active(&tx, time)?.into_iter().map(|(_, a)| a).collect();
+    let thread: String = tx
+        .query_row("SELECT thread_id FROM run_jobs WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    if waiting_for_feature(&tx, &thread)?.is_some() {
+        return Ok(None);
+    }
     let allowed = Policy::default().permits(
         &occupied,
         serde_json::from_value(job.payload["runner"].clone()).map_err(err)?,
@@ -314,7 +354,7 @@ pub fn with_slot(
     delegated: bool,
     execute: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    execute_bound(root, turn, runner, None, delegated, execute)
+    execute_bound(root, turn, runner, None, delegated, &REAL_PACE, execute)
 }
 pub fn with_options(
     root: &Path,
@@ -329,15 +369,17 @@ pub fn with_options(
         options.runner,
         Some(options),
         delegated,
+        &REAL_PACE,
         execute,
     )
 }
-fn execute_bound(
+pub(super) fn execute_bound(
     root: &Path,
     turn: &Turn,
     runner: RunnerId,
     options: Option<&crate::workspace::Options>,
     delegated: bool,
+    pace: &Pace<'_>,
     execute: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let _maintenance = crate::storage::maintenance::execution(root, &turn.id)?;
@@ -349,12 +391,28 @@ fn execute_bound(
         _ => return Err("Request already has a recorded execution. Check its status.".into()),
     }
     if let Some(options) = options.filter(|_| delegated) {
-        keep_request(&db, turn, options)?;
+        if let Err(reason) = keep_request(&db, turn, options) {
+            close_job_that_never_started(&mut db, &turn.request);
+            return Err(reason);
+        }
     }
-    let _stop = crate::workspace::cancel::Run::begin(&turn.id)?;
+    let _stop =
+        match crate::workspace::cancel::Run::begin(&turn.id, crate::language::Language::read(root))
+        {
+            Ok(stop) => stop,
+            Err(reason) => {
+                close_job_that_never_started(&mut db, &turn.request);
+                return Err(reason);
+            }
+        };
     let claimed = loop {
-        if let Some(job) = admit(&mut db, &turn.request, now())? {
-            break job;
+        match admit(&mut db, &turn.request, now()) {
+            Ok(Some(job)) => break job,
+            Ok(None) => (),
+            Err(reason) => {
+                close_job_that_never_started(&mut db, &turn.request);
+                return Err(reason);
+            }
         }
         if let Err(stopped) = crate::workspace::cancel::check() {
             cancel(&mut db, &turn.request)?;
@@ -364,7 +422,7 @@ fn execute_bound(
         drop(
             CHANGED
                 .1
-                .wait_timeout(guard, Duration::from_secs(5))
+                .wait_timeout(guard, pace.queue_recheck)
                 .map_err(err)?,
         );
     };
@@ -374,10 +432,18 @@ fn execute_bound(
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(err)?;
-            let registered=set_wait(&tx,&claimed,&target,minutes,now()).and_then(|_|{
-                if let Some(options)=options{super::resume::remember(&tx,&claimed.id,options)?;super::resume::bind_root(&tx,&claimed.id,&turn.id,None)?;}
-                tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",params![turn.id,turn.text]).map_err(err)?;
-                tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'system','Waiting for the selected result')",[&turn.id]).map_err(err)?;
+            let registered = set_wait(&tx, &claimed, &target, minutes, now()).and_then(|_| {
+                if let Some(options) = options {
+                    super::resume::remember(&tx, &claimed.id, options)?;
+                    super::resume::bind_root(&tx, &claimed.id, &turn.id, None)?;
+                }
+                crate::workspace::messages::append_user(&tx, &turn.id, &turn.text).map_err(err)?;
+                crate::workspace::messages::append_system(
+                    &tx,
+                    &turn.id,
+                    "Waiting for the selected result",
+                )
+                .map_err(err)?;
                 tx.commit().map_err(err)
             });
             if registered.is_ok() {
@@ -390,15 +456,15 @@ fn execute_bound(
             Ok(Some(seconds)) => (|| {
                 for value in seconds {
                     short_wait(&mut db, &claimed.id, value)?;
-                    std::thread::sleep(Duration::from_secs(value as u64));
+                    (pace.pause)(Duration::from_secs(value as u64));
                 }
-                let tx = crate::workspace::model::completion_transaction(&db, "대기 완료 기록을")?;
-                tx.execute(
-                    "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
-                    params![turn.id, turn.text],
-                )
-                .map_err(err)?;
-                tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'system','Short wait completed')",[&turn.id]).map_err(err)?;
+                let tx = crate::workspace::model::completion_transaction(
+                    &db,
+                    crate::workspace::model::Saving::FinishedWait,
+                )?;
+                crate::workspace::messages::append_user(&tx, &turn.id, &turn.text).map_err(err)?;
+                crate::workspace::messages::append_system(&tx, &turn.id, "Short wait completed")
+                    .map_err(err)?;
                 tx.commit().map_err(err)
             })(),
             Ok(None) => execute(),
@@ -406,13 +472,16 @@ fn execute_bound(
         },
         Err(error) => Err(error),
     };
-    let tx = crate::workspace::model::completion_transaction(&db, "작업 완료 상태를")?;
+    let tx = crate::workspace::model::completion_transaction(
+        &db,
+        crate::workspace::model::Saving::TaskDone,
+    )?;
     if result.is_err() && interruption::finish(&tx, &turn.id, &turn.request)? {
         tx.commit().map_err(err)?;
         CHANGED.1.notify_all();
-        return Err(interruption::REASON.into());
+        return Err(interruption::reason(crate::language::Language::read(root)).into());
     }
-    let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
+    let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread_id=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
     let state = if pending {
         State::Waiting
     } else if result.is_ok() {
@@ -437,17 +506,55 @@ fn execute_bound(
     )?;
     if !pending {
         let summary = if result.is_ok() {
-            tx.query_row("SELECT substr(body,1,4096) FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",[&turn.id],|r|r.get(0)).optional().map_err(err)?.unwrap_or_else(||"Conversation completed".to_owned())
+            tx.query_row("SELECT substr(body,1,4096) FROM messages WHERE thread_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",[&turn.id],|r|r.get(0)).optional().map_err(err)?.unwrap_or_else(||"Conversation completed".to_owned())
         } else {
             "Conversation run failed".to_owned()
         };
         let original =
             crate::workspace::model::decisions::root_request(&tx, &turn.id, &turn.request)?;
-        settle_watchers(&tx, &turn.id, &original, state, &summary)?;
+        settle_watchers(&tx, &turn.id, &original, state.clone(), &summary)?;
+        release_answered(&tx, Some(&turn.id), state)?;
     }
     tx.commit().map_err(err)?;
     CHANGED.1.notify_all();
     result
+}
+pub(super) fn release_answered(db: &Connection, thread: Option<&str>, state: State) -> Result<()> {
+    let mut parked = db
+        .prepare(
+            "SELECT j.id FROM run_jobs j
+             WHERE (?1 IS NULL OR j.thread_id=?1)
+               AND json_extract(j.record,'$.state')='waiting'
+               AND json_extract(j.record,'$.result.decision')=1
+               AND NOT EXISTS(SELECT 1 FROM thread_decisions d
+                   WHERE d.thread_id=j.thread_id AND d.source=j.id AND d.state='pending')
+               AND NOT EXISTS(SELECT 1 FROM thread_decisions d JOIN followups f
+                   ON f.thread_id=d.thread_id AND f.request=d.resume
+                   WHERE d.thread_id=j.thread_id AND d.source=j.id)",
+        )
+        .map_err(err)?;
+    let ids = parked
+        .query_map([thread], |row| row.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    for id in ids {
+        let store = Selected { db, id: &id };
+        if let Some(job) = store.list()?.pop() {
+            let complete = state == State::Succeeded;
+            kit::finish(
+                &store,
+                &job,
+                state.clone(),
+                json!({"completed":complete}),
+                0,
+            )?;
+        }
+    }
+    Ok(())
+}
+pub fn close_left_parked(db: &Connection) -> Result<()> {
+    release_answered(db, None, State::Succeeded)
 }
 fn settle_watchers(
     db: &Connection,
@@ -514,104 +621,6 @@ pub(crate) fn decision_denied(db: &Connection, thread: &str, original: &str) -> 
             State::Cancelled,
             "Permission denied by user.",
         )?;
-    }
-    Ok(())
-}
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct InterruptedWork {
-    pub job_id: String,
-    pub kind: String,
-    pub prompt: String,
-    pub reason: String,
-}
-pub fn interrupted_work_for_thread(db: &Connection, thread: &str) -> Result<Vec<InterruptedWork>> {
-    let has_jobs: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_jobs')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if !has_jobs {
-        return Ok(Vec::new());
-    }
-    let has_ack: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='interrupted_notices_ack')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    let has_tasks: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tasks')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    let ack_filter = if has_ack {
-        "AND id NOT IN (SELECT job FROM interrupted_notices_ack)"
-    } else {
-        ""
-    };
-    let prompt_expr = if has_tasks {
-        "coalesce((SELECT substr(t.prompt,1,120) FROM tasks t WHERE t.request=run_jobs.id LIMIT 1),coalesce(json_extract(record,'$.payload.text'),''))"
-    } else {
-        "coalesce(json_extract(record,'$.payload.text'),'')"
-    };
-    let sql = format!(
-        "SELECT id,coalesce(json_extract(record,'$.kind'),'run'),{prompt_expr},coalesce(json_extract(record,'$.result.reason'),'app_restarted') FROM run_jobs WHERE thread=?1 AND json_extract(record,'$.state')='uncertain' AND json_extract(record,'$.result.reason')='app_restarted' {ack_filter} ORDER BY rowid DESC LIMIT 5"
-    );
-    let mut st = db.prepare(&sql).map_err(err)?;
-    let rows = st
-        .query_map([thread], |r| {
-            Ok(InterruptedWork {
-                job_id: r.get(0)?,
-                kind: r.get(1)?,
-                prompt: r.get(2)?,
-                reason: r.get(3)?,
-            })
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    Ok(rows)
-}
-pub fn format_interrupted_notice(items: &[InterruptedWork]) -> Option<String> {
-    if items.is_empty() {
-        return None;
-    }
-    let list = items
-        .iter()
-        .map(|item| {
-            let summary = item.prompt.trim();
-            if summary.is_empty() {
-                format!("[{}] ({}, {})", item.job_id, item.reason, item.kind)
-            } else {
-                format!(
-                    "[{}] ({}, {}: {})",
-                    item.job_id, item.reason, item.kind, summary
-                )
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    Some(format!(
-        "Interrupted prior jobs on restart (verify state before continuing): {list}"
-    ))
-}
-pub fn acknowledge_interrupted_work(db: &Connection, items: &[InterruptedWork]) -> Result<()> {
-    if items.is_empty() {
-        return Ok(());
-    }
-    let at = now();
-    for item in items {
-        db.execute(
-            "INSERT OR IGNORE INTO interrupted_notices_ack(job,acked_at) VALUES(?,?)",
-            params![item.job_id, at],
-        )
-        .map_err(err)?;
     }
     Ok(())
 }
@@ -704,47 +713,23 @@ pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(err)?;
-    let exists = |table: &str| {
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
-            [table],
-            |r| r.get::<_, bool>(0),
-        )
-        .map_err(err)
-    };
-    if exists("wait_resumes")? && !exists("async_results")? {
+    let Reader::Current(db) = crate::workspace::migrations::reader(&path)? else {
         return Ok(Some(0));
-    }
-    let waits = if exists("run_jobs")? {
-        db.query_row(
-            "SELECT MIN(json_extract(record,'$.nextAt')) FROM run_jobs WHERE subject IS NOT NULL",
+    };
+    let waits = db
+        .query_row(
+            "SELECT MIN(next_at) FROM run_jobs WHERE subject IS NOT NULL",
             [],
             |r| r.get::<_, Option<i64>>(0),
         )
-        .map_err(err)?
-    } else {
-        None
-    };
-    let scratch = if exists("runner_scratch")? {
-        db.query_row("SELECT min(due) FROM runner_scratch", [], |r| {
+        .map_err(err)?;
+    let scratch = db
+        .query_row("SELECT min(due) FROM runner_scratch", [], |r| {
             r.get::<_, Option<i64>>(0)
         })
-        .map_err(err)?
-    } else {
-        None
-    };
-    let archive = if exists("tasks")? {
-        crate::workspace::model::delegation::next_archive_at(&db)?
-    } else {
-        None
-    };
-    let check = if exists("run_jobs")? && exists("deliveries")? {
-        interruption::due(&db)?
-    } else {
-        None
-    };
+        .map_err(err)?;
+    let archive = crate::workspace::model::delegation::next_archive_at(&db)?;
+    let check = interruption::due(&db)?;
     Ok(waits
         .into_iter()
         .chain(check)
@@ -759,14 +744,14 @@ pub(super) fn short_wait(db: &mut Connection, id: &str, seconds: i64) -> Result<
     if !(1..=120).contains(&seconds) {
         return Err("Short waits must be between 1 and 120 seconds".into());
     }
-    let changed=db.execute("UPDATE run_jobs SET short_count=short_count+1,short_seconds=short_seconds+?1 WHERE id=?2 AND json_extract(record,'$.state')='running' AND short_count<3 AND short_seconds+?1<=120",params![seconds,id]).map_err(err)?;
+    let changed=db.execute("UPDATE run_jobs SET short_count=short_count+1,short_seconds=short_seconds+?1 WHERE id=?2 AND state='running' AND short_count<3 AND short_seconds+?1<=120",params![seconds,id]).map_err(err)?;
     if changed != 1 {
         return Err("Short-wait budget exhausted or job is not running".into());
     }
     Ok(())
 }
 fn org(db: &Connection, thread: &str) -> Result<String> {
-    db.query_row("SELECT s.org FROM spaces s JOIN threads t ON s.id=t.space WHERE t.id=? AND s.connected=1 AND t.archived=0",[thread],|r|r.get(0)).optional().map_err(err)?.ok_or("Conversation unavailable".into())
+    db.query_row("SELECT s.org FROM spaces s JOIN threads t ON s.id=t.space_id WHERE t.id=? AND s.connected=1 AND t.archived=0",[thread],|r|r.get(0)).optional().map_err(err)?.ok_or("Conversation unavailable".into())
 }
 pub(super) fn register_watch(
     db: &mut Connection,
@@ -856,16 +841,25 @@ pub(super) fn park_until(
     CHANGED.1.notify_all();
     Ok(())
 }
-pub(crate) fn cancel_waits(tx: &Connection, thread: &str) -> Result<bool> {
+pub(crate) fn cancel_waits(tx: &rusqlite::Transaction<'_>, thread: &str) -> Result<bool> {
     let root = super::resume::parked_root(tx, thread)?;
     let cancelled = drop_waits(tx, thread)?;
     super::resume::abandon(tx, thread, root)?;
     Ok(cancelled)
 }
+fn clear_wait_result(db: &Connection, id: &str) -> Result<()> {
+    db.execute(
+        "UPDATE run_jobs SET subject=NULL,result=NULL WHERE id=?",
+        [id],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
 fn drop_waits(tx: &Connection, thread: &str) -> Result<bool> {
-    let removed=tx.execute("DELETE FROM followups WHERE thread=? AND state IN ('ready','held') AND id IN (SELECT followup FROM wait_resumes WHERE followup IS NOT NULL)",[thread]).map_err(err)?;
+    let removed=tx.execute("DELETE FROM followups WHERE thread_id=? AND state IN ('ready','held') AND id IN (SELECT followup_id FROM wait_resumes WHERE followup_id IS NOT NULL)",[thread]).map_err(err)?;
     let mut earlier = tx
-        .prepare("SELECT j.id FROM run_jobs j WHERE j.thread=? AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting'")
+        .prepare("SELECT j.id FROM run_jobs j WHERE j.thread_id=? AND j.subject IS NOT NULL AND j.state='waiting'")
         .map_err(err)?;
     let replaced = earlier
         .query_map([thread], |r| r.get::<_, String>(0))
@@ -883,12 +877,8 @@ fn drop_waits(tx: &Connection, thread: &str) -> Result<bool> {
             json!({"cancelled":true}),
             0,
         )?;
-        tx.execute(
-            "UPDATE run_jobs SET subject=NULL,result=NULL WHERE id=?",
-            [&old],
-        )
-        .map_err(err)?;
-        tx.execute("DELETE FROM wait_resumes WHERE job=?", [old])
+        clear_wait_result(tx, &old)?;
+        tx.execute("DELETE FROM wait_resumes WHERE job_id=?", [old])
             .map_err(err)?;
     }
     Ok(cancelled)
@@ -983,7 +973,7 @@ fn validate_single_wait(
         WaitFor::SwarmBoard { id } => {
             let board_row: Option<(String, String)> = tx
                 .query_row(
-                    "SELECT org_id, state FROM swarm_boards WHERE id=?1",
+                    "SELECT org AS org_id, state FROM swarm_boards WHERE id=?1",
                     [id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -1010,9 +1000,9 @@ fn validate_single_wait(
             _ => (None, None),
         };
         tx.execute(
-            "DELETE FROM bot_receipts WHERE parent IN
-            (SELECT id FROM threads WHERE space=(SELECT space FROM threads WHERE id=?1))
-            AND (child=?2 OR request=?3)",
+            "DELETE FROM bot_receipts WHERE parent_thread_id IN
+            (SELECT id FROM threads WHERE space_id=(SELECT space_id AS space FROM threads WHERE id=?1))
+            AND (child_thread_id=?2 OR request=?3)",
             params![job.scope, child, request],
         )
         .map_err(err)?;
@@ -1089,7 +1079,7 @@ fn set_wait_deadline(
                 "done"
             };
             tx.execute(
-                "UPDATE wait_group_items SET state=?,outcome=? WHERE job=? AND idx=?",
+                "UPDATE wait_group_items SET state=?,outcome=? WHERE job_id=? AND idx=?",
                 params![item_state, summary, job.id, idx],
             )
             .map_err(err)?;
@@ -1098,7 +1088,7 @@ fn set_wait_deadline(
         return Ok(());
     }
     let (due, completed) = validate_single_wait(tx, job, target, deadline, time)?;
-    tx.execute("DELETE FROM wait_group_items WHERE job=?", [&job.id])
+    tx.execute("DELETE FROM wait_group_items WHERE job_id=?", [&job.id])
         .map_err(err)?;
     kit::finish(
         &Selected {
@@ -1127,7 +1117,7 @@ fn set_wait_deadline(
 pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result<()> {
     let row: Option<(String, i64)> = db
         .query_row(
-            "SELECT subject,deadline FROM run_jobs WHERE id=? AND subject IS NOT NULL AND result IS NULL AND json_extract(record,'$.state')='waiting'",
+            "SELECT subject,deadline FROM run_jobs WHERE id=? AND subject IS NOT NULL AND result IS NULL AND state='waiting'",
             [job_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1143,7 +1133,9 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
         return Ok(());
     };
     let mut st = db
-        .prepare("SELECT state,coalesce(outcome,'') FROM wait_group_items WHERE job=? ORDER BY idx")
+        .prepare(
+            "SELECT state,coalesce(outcome,'') FROM wait_group_items WHERE job_id=? ORDER BY idx",
+        )
         .map_err(err)?;
     let items = st
         .query_map([job_id], |r| {
@@ -1192,7 +1184,7 @@ pub(super) fn signal_tx(db: &Connection, target: &WaitFor, result: &str, time: i
         return Ok(());
     }
     let mut st = db
-        .prepare("SELECT DISTINCT i.job FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE i.target=?1 AND i.state='pending' AND j.result IS NULL AND j.deadline>?2")
+        .prepare("SELECT DISTINCT i.job_id AS job FROM wait_group_items i JOIN run_jobs j ON j.id=i.job_id WHERE i.target=?1 AND i.state='pending' AND j.result IS NULL AND j.deadline>?2")
         .map_err(err)?;
     let group_jobs = st
         .query_map(params![encoded, time], |r| r.get::<_, String>(0))
@@ -1209,7 +1201,7 @@ pub(super) fn signal_tx(db: &Connection, target: &WaitFor, result: &str, time: i
         "done"
     };
     db.execute(
-        "UPDATE wait_group_items SET state=?,outcome=? WHERE target=? AND state='pending' AND job IN (SELECT id FROM run_jobs WHERE result IS NULL AND deadline>?)",
+        "UPDATE wait_group_items SET state=?,outcome=? WHERE target=? AND state='pending' AND job_id IN (SELECT id FROM run_jobs WHERE result IS NULL AND deadline>?)",
         params![item_state, truncated, encoded, time],
     )
     .map_err(err)?;
@@ -1228,7 +1220,7 @@ pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     let delivered = super::resume::collect(&tx, time)?;
-    let mut st=tx.prepare("SELECT id,subject,result FROM run_jobs WHERE subject IS NOT NULL AND json_extract(record,'$.nextAt')<=? AND json_extract(record,'$.state')='waiting'").map_err(err)?;
+    let mut st=tx.prepare("SELECT id,subject,result FROM run_jobs WHERE subject IS NOT NULL AND next_at<=? AND state='waiting'").map_err(err)?;
     let ready = st
         .query_map([time], |r| {
             Ok((
@@ -1259,17 +1251,13 @@ pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
         };
         kit::finish(&record, &job, State::Succeeded, json!({"wake":content}), 0)?;
         tx.execute(
-            "INSERT INTO messages(thread,role,body,internal,request) VALUES(?1,'system',?2,EXISTS(SELECT 1 FROM wait_resumes WHERE job=?3),?3)",
+            "INSERT INTO messages(thread_id,role,body,internal,request) VALUES(?1,'system',?2,EXISTS(SELECT 1 FROM wait_resumes WHERE job_id=?3),?3)",
             params![job.scope, content, id],
         )
         .map_err(err)?;
         super::resume::queue(&tx, &id, &job.scope, &content)?;
         kit::acknowledge(&record, &load(&tx, &id)?)?;
-        tx.execute(
-            "UPDATE run_jobs SET subject=NULL,result=NULL WHERE id=?",
-            [id],
-        )
-        .map_err(err)?;
+        clear_wait_result(&tx, &id)?;
     }
     tx.commit().map_err(err)?;
     Ok(count)
@@ -1293,7 +1281,7 @@ pub(super) fn list(db: &Connection) -> Result<Value> {
             (id, lane)
         })
         .collect();
-    let mut st=db.prepare("SELECT j.id,t.title,j.record,j.started,j.thread,s.org,s.id,(SELECT at FROM run_origins o WHERE o.job=j.id),max(j.started,coalesce((SELECT max(a.at) FROM run_activities a WHERE a.request=j.id),0)) FROM run_jobs j JOIN threads t ON t.id=j.thread JOIN spaces s ON t.space=s.id ORDER BY j.rowid DESC LIMIT 200").map_err(err)?;
+    let mut st=db.prepare("SELECT j.id,t.title,j.record,j.started,j.thread_id,s.org,s.id,(SELECT at FROM run_origins o WHERE o.job_id=j.id),max(j.started,coalesce((SELECT max(a.at) FROM run_activities a WHERE a.request=j.id),0)) FROM run_jobs j JOIN threads t ON t.id=j.thread_id JOIN spaces s ON t.space_id=s.id ORDER BY j.rowid DESC LIMIT 200").map_err(err)?;
     let rows = st
         .query_map([], |r| {
             Ok((
@@ -1319,6 +1307,14 @@ pub(super) fn list(db: &Connection) -> Result<Value> {
     }
     Ok(json!({"jobs":data,"stallMinutes":stall}))
 }
+pub(super) fn close_job_that_never_started(db: &mut Connection, id: &str) {
+    for _ in 0..3 {
+        if cancel(db, id).is_ok() {
+            CHANGED.1.notify_all();
+            return;
+        }
+    }
+}
 pub(super) fn cancel(db: &mut Connection, id: &str) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1328,7 +1324,7 @@ pub(super) fn cancel(db: &mut Connection, id: &str) -> Result<()> {
         return Err("Only a pending job may be cancelled".into());
     }
     let root: Option<String> = tx
-        .query_row("SELECT root FROM wait_roots WHERE job=?", [id], |r| {
+        .query_row("SELECT root FROM wait_roots WHERE job_id=?", [id], |r| {
             r.get(0)
         })
         .optional()
@@ -1340,11 +1336,7 @@ pub(super) fn cancel(db: &mut Connection, id: &str) -> Result<()> {
         json!({"cancelled":true}),
         0,
     )?;
-    tx.execute(
-        "UPDATE run_jobs SET subject=NULL,result=NULL WHERE id=?",
-        [id],
-    )
-    .map_err(err)?;
+    clear_wait_result(&tx, id)?;
     super::resume::abandon(&tx, &job.scope, root)?;
     tx.commit().map_err(err)?;
     CHANGED.1.notify_all();
@@ -1387,7 +1379,7 @@ fn performance_contract_forty_status_changes_keep_only_initial_and_latest_state(
     }
     let first: (String, i64) = db
         .query_row(
-            "SELECT state,at FROM run_origins WHERE job=?",
+            "SELECT state,at FROM run_origins WHERE job_id=?",
             [&turn.request],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1405,97 +1397,5 @@ fn performance_contract_forty_status_changes_keep_only_initial_and_latest_state(
 }
 
 #[cfg(test)]
-#[test]
-fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> {
-    use super::resume;
-    use crate::workspace::model::followups;
-    use RunnerId::Codex;
-
-    fn finish(db: &Connection, job: &Job) -> Result<()> {
-        kit::finish(
-            &Selected { db, id: &job.id },
-            job,
-            State::Succeeded,
-            Value::Null,
-            0,
-        )
-    }
-
-    let mut db = Connection::open_in_memory().map_err(err)?;
-    db.execute_batch(
-        "PRAGMA foreign_keys=ON;
-         CREATE TABLE spaces(id TEXT PRIMARY KEY,org TEXT,connected INTEGER);
-         CREATE TABLE threads(id TEXT PRIMARY KEY,space TEXT,archived INTEGER);
-         CREATE TABLE messages(thread TEXT,role TEXT,body TEXT,internal INTEGER NOT NULL DEFAULT 0,request TEXT);
-         CREATE TABLE deliveries(thread TEXT,state TEXT);
-         CREATE TABLE thread_decisions(thread TEXT,state TEXT);
-         CREATE TABLE conversation_mail(target TEXT,state TEXT);
-         INSERT INTO spaces VALUES('project','team',1);
-         INSERT INTO threads VALUES('owner','project',0),('peer','project',0),('next','project',0);",
-    ).map_err(err)?;
-    db.execute_batch(followups::SCHEMA).map_err(err)?;
-    init(&db)?;
-    let options =
-        serde_json::from_value(json!({"runner":Codex,"model":"","effort":null})).map_err(err)?;
-    let target = WaitFor::Conversation { id: "peer".into() };
-    let waiting = |db: &Connection| -> Result<i64> {
-        db.query_row(
-            "SELECT count(*) FROM run_jobs WHERE json_extract(record,'$.state')='waiting'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(err)
-    };
-    for id in ["owner", "peer", "next"] {
-        let turn = Turn {
-            id: id.into(),
-            request: format!("job-{id}"),
-            text: "test".into(),
-        };
-        enroll(&mut db, &turn, Codex, true, 10)?;
-    }
-    let owner = admit(&mut db, "job-owner", 10)?.unwrap();
-    let peer = admit(&mut db, "job-peer", 10)?.unwrap();
-    assert!(admit(&mut db, "job-next", 10)?.is_none());
-    assert_eq!((active(&db, 10)?.len(), waiting(&db)?), (2, 0));
-
-    wait_for(&mut db, &owner.id, &target, None, 11)?;
-    resume::remember(&db, &owner.id, &options)?;
-    assert_eq!((active(&db, 11)?.len(), waiting(&db)?), (1, 1));
-    let next = admit(&mut db, "job-next", 11)?.unwrap();
-    assert_eq!(active(&db, 11)?.len(), 2);
-    finish(&db, &next)?;
-    db.execute("INSERT INTO deliveries VALUES('peer','submitted')", [])
-        .map_err(err)?;
-    finish(&db, &peer)?;
-    assert!(active(&db, 12)?.is_empty());
-    assert_eq!(wake(&mut db, 12)?, 0);
-
-    db.execute("UPDATE deliveries SET state='done' WHERE thread='peer'", [])
-        .map_err(err)?;
-    assert_eq!(wake(&mut db, 13)?, 1);
-    assert_eq!((active(&db, 13)?.len(), waiting(&db)?), (0, 0));
-    assert_eq!(resume::dispatchable(&mut db, 13)?, ["owner"]);
-    assert!(resume::dispatchable(&mut db, 13)?.is_empty());
-    let mut resumed = 0;
-    followups::drain(
-        &mut db,
-        "owner",
-        |db, turn, opts| {
-            resumed += 1;
-            assert_eq!(opts.runner, Codex);
-            assert!(turn.text.contains("Conversation succeeded"));
-            enroll(db, turn, opts.runner, false, 14)?;
-            let job = admit(db, &turn.request, 14)?.unwrap();
-            assert_eq!(active(db, 14)?.len(), 1);
-            finish(db, &job)
-        },
-        || {},
-    )?;
-    assert_eq!(resumed, 1);
-    signal(&mut db, &target, "duplicate", 15)?;
-    assert_eq!(wake(&mut db, 15)?, 0);
-    assert!(resume::dispatchable(&mut db, 200)?.is_empty());
-    assert_eq!((active(&db, 15)?.len(), waiting(&db)?), (0, 0));
-    Ok(())
-}
+#[path = "capacity_tests.rs"]
+mod capacity_tests;

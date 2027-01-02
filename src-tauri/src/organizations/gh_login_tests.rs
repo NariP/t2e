@@ -34,7 +34,7 @@ esac
 "#;
     fs::write(&path, script.replace("LOGIN_ACTION", login)).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-    find_gh(root.as_os_str()).unwrap()
+    find_gh(Language::Korean, root.as_os_str()).unwrap()
 }
 
 fn assert_removed(root: &Path) {
@@ -50,7 +50,7 @@ fn isolated_login_streams_only_public_metadata_and_stores_the_secret() {
     fs::create_dir_all(&global).unwrap();
     fs::write(global.join("hosts.yml"), "untouched").unwrap();
     let program = fake(root, "exit 0");
-    let session = register("team-success", "github.com").unwrap();
+    let session = register(Language::Korean, "team-success", "github.com").unwrap();
     let mut events = vec![];
     let mut opened = vec![];
     execute(
@@ -121,7 +121,7 @@ fn isolated_login_streams_only_public_metadata_and_stores_the_secret() {
 fn cancel_kills_waiting_login_and_removes_temporary_configuration() {
     let tmp = tempfile::tempdir().unwrap();
     let program = fake(tmp.path(), "sleep 45");
-    let session = register("team-cancel", "github.com").unwrap();
+    let session = register(Language::Korean, "team-cancel", "github.com").unwrap();
     let id = session.id.clone();
     let (tx, rx) = mpsc::channel();
     std::thread::scope(|scope| {
@@ -135,10 +135,10 @@ fn cancel_kills_waiting_login_and_removes_temporary_configuration() {
                 |_, _| {},
             )
         });
-        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let next = || rx.recv_timeout(crate::test_support::PATIENCE).unwrap();
         assert_eq!(next()["state"], "starting");
         assert_eq!(next()["state"], "waiting_browser");
-        gh_login_cancel(id).unwrap();
+        cancel(Language::Korean, id).unwrap();
         assert_eq!(next()["state"], "cancelled");
     });
     assert_removed(tmp.path());
@@ -146,9 +146,9 @@ fn cancel_kills_waiting_login_and_removes_temporary_configuration() {
 }
 
 #[test]
-fn missing_gh_and_untrusted_hosts_fail_before_opening_a_browser() {
+fn missing_gh_and_untrusted_hosts_fail_in_the_display_language_before_opening_a_browser() {
     let tmp = tempfile::tempdir().unwrap();
-    assert!(find_gh(tmp.path().as_os_str())
+    assert!(find_gh(Language::Korean, tmp.path().as_os_str())
         .unwrap_err()
         .contains("brew install gh"));
     for host in [
@@ -158,7 +158,13 @@ fn missing_gh_and_untrusted_hosts_fail_before_opening_a_browser() {
         "-other",
         "127.0.0.1",
     ] {
-        assert!(register("invalid", host).is_err());
+        assert!(register(Language::Korean, "invalid", host).is_err());
+    }
+    for (language, expected) in [
+        (Language::English, "Check the host name."),
+        (Language::Korean, "GitHub 호스트 이름을 확인해 주세요."),
+    ] {
+        assert_eq!(register(language, "test", "bad").err().unwrap(), expected);
     }
 }
 
@@ -166,7 +172,7 @@ fn missing_gh_and_untrusted_hosts_fail_before_opening_a_browser() {
 fn failed_gh_discards_diagnostics_and_removes_temporary_configuration() {
     let tmp = tempfile::tempdir().unwrap();
     let program = fake(tmp.path(), "echo synthetic-token >&2; exit 1");
-    let session = register("team-fail", "github.com").unwrap();
+    let session = register(Language::Korean, "team-fail", "github.com").unwrap();
     let mut events = vec![];
     execute(
         &session,
@@ -218,7 +224,7 @@ fn a_token_echoed_in_account_metadata_is_never_published() {
         .unwrap()
         .replace("Octo Cat", "synthetic-token");
     fs::write(&program, script).unwrap();
-    let session = register("metadata", "github.com").unwrap();
+    let session = register(Language::Korean, "metadata", "github.com").unwrap();
     let mut events = vec![];
     execute(
         &session,
@@ -240,19 +246,49 @@ fn a_token_echoed_in_account_metadata_is_never_published() {
 fn device_login_expires_without_exposing_diagnostics() {
     let tmp = tempfile::tempdir().unwrap();
     let program = fake(tmp.path(), "sleep 10");
-    let session = register("team-expiry", "github.com").unwrap();
+    let session = register(Language::Korean, "team-expiry", "github.com").unwrap();
     let dir = tempfile::tempdir().unwrap();
+    static CODE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    fn time_passes_once_the_code_is_shown() -> Instant {
+        let now = Instant::now();
+        if CODE_SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
+            now + Duration::from_secs(3600)
+        } else {
+            now
+        }
+    }
     let cli = Cli {
         session: &session,
         dir: dir.path(),
         program: &program,
-        deadline: Instant::now() + Duration::from_millis(600),
+        deadline: Instant::now() + Duration::from_secs(600),
+        now: time_passes_once_the_code_is_shown,
     };
     let mut displayed = false;
     let failure = cli
-        .login(|_, code| displayed = code == "ABCD-1234")
+        .login(|_, code| {
+            displayed = code == "ABCD-1234";
+            CODE_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
         .unwrap_err();
     assert!(displayed);
     assert!(failure.contains("만료"));
     sessions().lock().unwrap().remove(&session.id);
+}
+
+#[test]
+fn an_unknown_organization_is_refused_in_the_display_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ProfileRoot(dir.path().to_path_buf());
+    assert!(known_organization(&root, "personal").is_ok());
+    assert_eq!(
+        known_organization(&root, "elsewhere").unwrap_err(),
+        "Check the organization."
+    );
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(
+        known_organization(&root, "elsewhere").unwrap_err(),
+        "조직을 확인해 주세요."
+    );
 }

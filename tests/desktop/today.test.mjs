@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
-import { desktopCode, openApp } from "./app.mjs";
-import { mountDesktop } from "./dom-fixture.mjs";
-import { cleanup, makeWorkspaceHost } from "./fixture-host.mjs";
+import { openApp } from "./app.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const organizations = {
   organizations: [
@@ -19,26 +19,6 @@ const organizations = {
   defaults: [],
 };
 
-async function project(app, name, org) {
-  const path = join(app.root, name);
-  await mkdir(path);
-  return (
-    await app.backend.invoke("workspace_mutate", {
-      request: { kind: "connectProject", path, org },
-    })
-  ).id;
-}
-
-async function send(view, text) {
-  const h = ui(view);
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
-    "Today composer",
-  );
-  h.type(composer, text);
-  await view.click("요청 보내기");
-}
-
 async function settle(view, read, name) {
   for (let i = 0; ; i++)
     try {
@@ -48,16 +28,17 @@ async function settle(view, read, name) {
     }
 }
 
+const STARTED = Date.UTC(2026, 0, 5) / 1000;
+const LEASED_UNTIL = Date.UTC(2100, 0, 1) / 1000;
 function seedRun(app, thread, finished = false) {
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   try {
     if (finished) {
-      db.prepare("DELETE FROM deliveries WHERE thread=?").run(thread);
-      db.prepare("DELETE FROM run_jobs WHERE thread=?").run(thread);
+      db.prepare("DELETE FROM deliveries WHERE thread_id=?").run(thread);
+      db.prepare("DELETE FROM run_jobs WHERE thread_id=?").run(thread);
       return;
     }
     const id = `fixture-run-${thread}`;
-    const now = Math.floor(Date.now() / 1000);
     const job = {
       id,
       scope: thread,
@@ -67,23 +48,24 @@ function seedRun(app, thread, finished = false) {
       state: "running",
       dependencies: [],
       revision: 1,
-      nextAt: now,
-      leaseUntil: now + 3600,
+      nextAt: STARTED,
+      leaseUntil: LEASED_UNTIL,
       result: null,
       notificationId: `run:${id}`,
       notified: false,
     };
-    db.prepare("INSERT INTO run_jobs(id,thread,record,started) VALUES(?,?,?,?)").run(
+    db.prepare("INSERT INTO run_jobs(id,thread_id,record,started) VALUES(?,?,?,?)").run(
       id,
       thread,
       JSON.stringify(job),
-      now,
+      STARTED,
     );
-    db.prepare("INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,?,'submitted')").run(
-      `fixture-run-${thread}`,
-      thread,
-      "Build the release",
-    );
+    db.prepare(
+      "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,?,'submitted')",
+    ).run(`fixture-run-${thread}`, thread, "Build the release");
+    db.prepare(
+      "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,?,?,?,?)",
+    ).run(thread, id, "mcp__t2e__task_result", '{"status":"completed"}', STARTED);
   } finally {
     db.close();
   }
@@ -95,9 +77,9 @@ test("Today greets with confirmation and running counts across every organizatio
     sections: { organizations: { ...organizations, current: null } },
     visible: true,
   });
-  const first = await project(app, "first-repo", "personal");
-  const second = await project(app, "second-repo", "work");
-  const mutate = (request) => app.backend.invoke("workspace_mutate", { request });
+  const first = await helpers(app).project("first-repo", "personal");
+  const second = await helpers(app).project("second-repo", "work");
+  const { act: mutate } = helpers(app);
   const { id: waiting } = await mutate({
     kind: "newThread",
     space: first,
@@ -114,15 +96,10 @@ test("Today greets with confirmation and running counts across every organizatio
   });
   const view = await app.restart();
   const greeting = await view.find(() => view.doc.querySelector(".t2e-message"), "T2E greeting");
-  assert.ok(!view.doc.querySelector('[aria-label="오늘 기록 바로가기"]'));
-  assert.ok(
-    ![...view.doc.querySelectorAll("button")].some((b) => b.textContent.trim() === "알림함 보기"),
-  );
   const speaker = greeting.querySelector("strong");
   assert.equal(speaker?.textContent.trim(), "티이");
   assert.equal(speaker?.querySelector("img")?.getAttribute("src"), "/brand/t2e-face-64.webp");
   assert.equal(speaker?.nextElementSibling?.tagName, "P");
-  assert.ok(!view.doc.body.innerHTML.includes("momo-face"));
   const welcome = () => view.doc.querySelector(".today-welcome")?.textContent ?? "";
   await settle(view, () => welcome().includes("확인 필요 1 · 실행 중 0"), "started profile");
   seedRun(app, running);
@@ -146,6 +123,19 @@ test("Today greets with confirmation and running counts across every organizatio
   assert.match(cards()[0], /요청 확인하기/);
   assert.match(cards()[1], /Build release/);
   assert.match(cards()[1], /실행 중/);
+  await view.click("대화 이어가기");
+  await view.find(
+    () => view.doc.body.textContent.includes("작업 기록 1개"),
+    "the conversation's activity record",
+  );
+  await view.click("오늘");
+  await settle(
+    view,
+    () => cards()[1]?.includes("task_result"),
+    "the running card names its last activity",
+  );
+  assert.match(cards()[1], /티투이 도구 · task_result/);
+  assert.doesNotMatch(cards()[1], /mcp__/);
   seedRun(app, running, true);
   await view.click("프로젝트");
   await view.click("오늘");
@@ -154,14 +144,14 @@ test("Today greets with confirmation and running counts across every organizatio
     () => welcome().includes("확인 필요 1 · 실행 중 0"),
     "finished run leaves the running count",
   );
-  await send(view, "오늘 할 일을 정리해 줘");
+  await ui(view).today("오늘 할 일을 정리해 줘");
   await settle(
     view,
     () =>
       view.doc.querySelector(".today-conversation")?.textContent.includes("Local runner response"),
     "first Today reply",
   );
-  await send(view, "그리고 내일 일정도");
+  await ui(view).today("그리고 내일 일정도");
   await settle(
     view,
     () =>
@@ -180,7 +170,7 @@ test("Today greets with confirmation and running counts across every organizatio
     ).length,
     2,
   );
-  await send(view, "/new");
+  await ui(view).today("/new");
   await view.find(
     () => view.doc.body.textContent.includes("오늘은 한 대화로 이어져요."),
     "single Today conversation notice",
@@ -213,7 +203,7 @@ test("an @mention in Today calls only the named bots to a meeting and shows both
   await view.click("봇");
   await settle(view, () => view.doc.body.textContent.includes("Spare bot"), "bot roster");
   await view.click("오늘");
-  await send(view, "@Writer @{Review Lead} 제안서를 검토해 줘");
+  await ui(view).today("@Writer @{Review Lead} 제안서를 검토해 줘");
   const transcript = () => view.doc.querySelector(".today-conversation")?.textContent ?? "";
   await settle(
     view,
@@ -238,16 +228,13 @@ test("Today starts project work from its project entry and hands a request to a 
     sections: { organizations: { ...organizations, current: null } },
     visible: true,
   });
-  const site = await project(app, "site-repo", "personal");
+  const site = await helpers(app).project("site-repo", "personal");
   const requestId = randomUUID();
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "사이트 문구 수정을 site-repo에 맡겨 줘": [
-        { action: "bot_run", args: { projectId: site, prompt: "Update the site copy", requestId } },
-      ],
-    }),
-  );
+  await helpers(app).tools({
+    "사이트 문구 수정을 site-repo에 맡겨 줘": [
+      { action: "bot_run", args: { projectId: site, prompt: "Update the site copy", requestId } },
+    ],
+  });
   const view = await app.restart();
   const h = ui(view);
   await view.click("오늘");
@@ -271,7 +258,7 @@ test("Today starts project work from its project entry and hands a request to a 
   const started = (await index()).sessions.find((s) => s.title === "README 오타를 고쳐 줘");
   assert.equal(started.projectId, site);
   await view.click("오늘");
-  await send(view, "사이트 문구 수정을 site-repo에 맡겨 줘");
+  await ui(view).today("사이트 문구 수정을 site-repo에 맡겨 줘");
   await settle(
     view,
     () =>
@@ -296,19 +283,6 @@ test("Today starts project work from its project entry and hands a request to a 
 });
 
 test("saved request drafts are listed in My work, open from quick search and move to a project without being sent", async (t) => {
-  const host = await makeWorkspaceHost(t);
-  await host.invoke("write_profile_section", {
-    section: "onboarding",
-    value: { runner: "codex", language: "ko", guideFinished: true, chrome: {} },
-  });
-  await host.invoke("write_profile_section", {
-    section: "organizations",
-    value: { ...organizations, current: null },
-  });
-  await mkdir(join(host.root, "build-repo"));
-  await host.invoke("workspace_mutate", {
-    request: { kind: "connectProject", path: join(host.root, "build-repo"), org: "personal" },
-  });
   const saved = [
     {
       id: "saved-build",
@@ -327,9 +301,19 @@ test("saved request drafts are listed in My work, open from quick search and mov
       state: "done",
     },
   ];
-  const code = `localStorage.setItem("my-agent.tasks", ${JSON.stringify(JSON.stringify(saved))});\n${await desktopCode()}`;
-  const view = mountDesktop(code, host, { events: true, visible: true });
-  cleanup(t, () => view.close());
+  const app = await openApp(t, {
+    visible: true,
+    sections: {
+      onboarding: { runner: "codex", language: "ko", guideFinished: true, chrome: {} },
+      organizations: { ...organizations, current: null },
+    },
+    storage: { "my-agent.tasks": JSON.stringify(saved) },
+  });
+  await mkdir(join(app.root, "build-repo"));
+  await app.backend.invoke("workspace_mutate", {
+    request: { kind: "connectProject", path: join(app.root, "build-repo"), org: "personal" },
+  });
+  const view = await app.restart();
   const stored = () => JSON.parse(view.doc.defaultView.localStorage.getItem("my-agent.tasks"));
   await view.click("빠르게 찾기");
   await view.click("나의 작업");
@@ -404,7 +388,7 @@ test("saved request drafts are listed in My work, open from quick search and mov
     stored().map((row) => row.id),
     ["saved-build"],
   );
-  assert.equal(host.calls.filter((c) => c.command === "workspace_run").length, 0);
+  assert.equal(app.backend.calls.filter((c) => c.command === "workspace_run").length, 0);
 });
 
 test("Today queues Enter and followup controls while the current run's model settings are pending", async (t) => {
@@ -426,7 +410,7 @@ test("Today queues Enter and followup controls while the current run's model set
   const h = ui(view);
   await view.click("오늘");
   try {
-    await send(view, "Fixture long run: Today");
+    await ui(view).today("Fixture long run: Today");
     await view.find(() => loading, "pending chat settings");
     const box = () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)');
     const input = await view.find(box, "active composer");
@@ -458,7 +442,7 @@ test("Today completes a single merged task in the journal and open threads witho
   await app.view.button("오늘");
   const id = randomUUID();
   const title = "Check draft";
-  const date = new Intl.DateTimeFormat("en-CA").format(new Date());
+  const date = "2026-01-05";
   await app.backend.invoke("mutate_app_record", {
     key: "journal",
     id,
@@ -499,6 +483,7 @@ test("Today completes a single merged task in the journal and open threads witho
 test("Today opens with a closed drawer, shows the original and reads only the listed notices", async (t) => {
   const opened = [];
   const app = await openApp(t, {
+    clock: FIXED_NOW,
     language: "ko",
     visible: true,
     commands: { chrome_open_url: (args) => opened.push(args.url) },
@@ -522,10 +507,10 @@ test("Today opens with a closed drawer, shows the original and reads only the li
     db.prepare(
       "INSERT INTO inbox_sources(id,org,name,config) VALUES('fixture','personal','Fixture',?)",
     ).run(JSON.stringify(config));
-    db.exec(`INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
-      ('fixture','n1','Sender','Action needed','Question','room','t1',1,1,1,unixepoch(),'https://fixture.invalid/1'),
-      ('fixture','n3','Sender','More work','Reminder','room','t3',1,1,1,unixepoch(),'https://fixture.invalid/3'),
-      ('fixture','n2','Sender','Other item','Update','room','',0,0,1,unixepoch(),'')`);
+    db.exec(`INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
+      ('fixture','n1','Sender','Action needed','Question','room','t1',1,1,1,${FIXED_NOW},'https://fixture.invalid/1'),
+      ('fixture','n3','Sender','More work','Reminder','room','t3',1,1,1,${FIXED_NOW},'https://fixture.invalid/3'),
+      ('fixture','n2','Sender','Other item','Update','room','',0,0,1,${FIXED_NOW},'')`);
   } finally {
     db.close();
   }

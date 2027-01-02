@@ -1,5 +1,6 @@
 use super::{approval, error, organization, Context, Result, Scope};
 use crate::profile::ProfileRoot;
+use crate::renderer::deployment::commands::{channel, required_param};
 use serde_json::{json, Value};
 
 pub(super) type Prepare<'a> = &'a dyn Fn(&ProfileRoot, &str, &str, &str, &Value) -> Result<Value>;
@@ -10,20 +11,25 @@ pub(super) fn call(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> 
     call_with(ctx, scope, action, args, &chat_prepare, &chat_commit)
 }
 
-fn label(action: &str, request: &Value) -> (String, &'static str) {
-    let word = |key: &str| request[key].as_str().unwrap_or("").to_owned();
-    match action {
-        "github_actions" => (
-            format!("배포 · GitHub Actions {}", word("action")),
-            if request["action"] == "dispatch" {
-                "create"
-            } else {
-                "update"
-            },
-        ),
-        "cloud_builds" => (format!("배포 · Cloud Build {}", word("decision")), "update"),
-        _ => (format!("배포 · 릴리스 {}", word("action")), "update"),
-    }
+fn label(
+    language: crate::language::Language,
+    action: &str,
+    request: &Value,
+) -> (String, &'static str) {
+    let deploy = language.text("Deploy", "배포");
+    let channel =
+        channel(action).unwrap_or_else(|| channel("cloud_releases").expect("release channel"));
+    let label = channel
+        .action_label
+        .as_ref()
+        .map_or(channel.title.as_str(), |label| label.get(language));
+    let suffix = request[&channel.action_suffix].as_str().unwrap_or_default();
+    let operation = if action == "github_actions" && suffix == "dispatch" {
+        "create"
+    } else {
+        "update"
+    };
+    (format!("{deploy} · {label} {suffix}"), operation)
 }
 
 pub(super) fn call_with(
@@ -42,11 +48,11 @@ pub(super) fn call_with(
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or("Name the accountId. deployments:{} lists the saved accounts.")?;
+        .ok_or_else(|| required_param(action, "accountId"))?;
     let request = args
         .get("request")
         .filter(|r| r.is_object())
-        .ok_or("Give the change as a request object.")?;
+        .ok_or_else(|| required_param(action, "request"))?;
     let root = ProfileRoot(ctx.root.to_path_buf());
     let key =
         json!({"service": action, "org": org, "account": account, "request": request}).to_string();
@@ -63,7 +69,7 @@ pub(super) fn call_with(
     if let Some(fields) = preview.as_object_mut() {
         fields.remove("ticket");
     }
-    let (title, operation) = label(action, request);
+    let (title, operation) = label(crate::language::Language::read(ctx.root), action, request);
     let details: String = serde_json::to_string_pretty(&preview)
         .map_err(error)?
         .chars()
@@ -82,3 +88,20 @@ pub(super) fn call_with(
 #[cfg(test)]
 #[path = "deploy_writes_tests.rs"]
 mod tests;
+
+#[test]
+fn remaining_copy_deployment_titles() {
+    use crate::language::Language;
+    for (lang, prefix) in [(Language::English, "Deploy"), (Language::Korean, "배포")] {
+        for (key, service) in [
+            ("github_actions", "GitHub Actions"),
+            ("cloud_builds", "Cloud Build"),
+            ("release", lang.text("Release", "릴리스")),
+        ] {
+            assert_eq!(
+                label(lang, key, &json!({"action":"run","decision":"run"})).0,
+                format!("{prefix} · {service} run")
+            );
+        }
+    }
+}

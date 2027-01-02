@@ -4,8 +4,6 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_log(id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,org TEXT NOT NULL,key TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,date TEXT NOT NULL,source TEXT NOT NULL DEFAULT '',tags TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags)),created INTEGER NOT NULL,updated INTEGER NOT NULL,UNIQUE(bot,key));CREATE INDEX IF NOT EXISTS bot_log_recent ON bot_log(bot,date DESC,id DESC);";
-
 pub(crate) const TITLE_MAX: usize = 80;
 pub(crate) const BODY_MAX: usize = 4000;
 const KEY_MAX: usize = 80;
@@ -41,7 +39,9 @@ pub(crate) enum Call {
     },
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BotLogEntry"))]
+#[derive(serde::Deserialize, Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Entry {
     pub key: String,
@@ -50,6 +50,7 @@ pub(crate) struct Entry {
     pub source: String,
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub body: Option<String>,
     pub created: i64,
     pub updated: i64,
@@ -64,7 +65,7 @@ pub(crate) struct NewEntry<'a> {
     pub date: NaiveDate,
 }
 
-const COLUMNS: &str = "key,title,date,source,tags,created,updated,body";
+const COLUMNS: &str = "key,title,date,source,tags,created_at,updated_at,body";
 
 fn entry(row: &Row, with_body: bool) -> rusqlite::Result<Entry> {
     let tags: String = row.get(4)?;
@@ -105,7 +106,7 @@ fn fresh_key(db: &Connection, bot: &str, date: NaiveDate, title: &str) -> Result
     };
     let taken = |key: &str| -> Result<bool> {
         db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM bot_log WHERE bot=? AND key=?)",
+            "SELECT EXISTS(SELECT 1 FROM bot_log WHERE bot_id=? AND key=?)",
             params![bot, key],
             |r| r.get(0),
         )
@@ -153,14 +154,14 @@ pub(crate) fn add(
     };
     let existed: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM bot_log WHERE bot=? AND key=?)",
+            "SELECT EXISTS(SELECT 1 FROM bot_log WHERE bot_id=? AND key=?)",
             params![bot, key],
             |r| r.get(0),
         )
         .map_err(err)?;
     db.execute(
-        "INSERT INTO bot_log(bot,org,key,title,body,date,source,tags,created,updated) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)
-         ON CONFLICT(bot,key) DO UPDATE SET title=excluded.title,body=excluded.body,source=excluded.source,tags=excluded.tags,updated=excluded.updated",
+        "INSERT INTO bot_log(bot_id,org,key,title,body,date,source,tags,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)
+         ON CONFLICT(bot_id,key) DO UPDATE SET title=excluded.title,body=excluded.body,source=excluded.source,tags=excluded.tags,updated_at=excluded.updated_at",
         params![bot, org, key, title, body, input.date.to_string(), source, json!(tags).to_string(), now],
     )
     .map_err(err)?;
@@ -170,7 +171,7 @@ pub(crate) fn add(
 
 pub(crate) fn read(db: &Connection, org: &str, bot: &str, key: &str) -> Result<Entry> {
     db.query_row(
-        &format!("SELECT {COLUMNS} FROM bot_log WHERE bot=? AND org=? AND key=?"),
+        &format!("SELECT {COLUMNS} FROM bot_log WHERE bot_id=? AND org=? AND key=?"),
         params![bot, org, key.trim()],
         |r| entry(r, true),
     )
@@ -195,7 +196,7 @@ pub(crate) fn list(
         None => None,
         Some(key) => Some(
             db.query_row(
-                "SELECT date,id FROM bot_log WHERE bot=? AND org=? AND key=?",
+                "SELECT date,id FROM bot_log WHERE bot_id=? AND org=? AND key=?",
                 params![bot, org, key.trim()],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -207,7 +208,7 @@ pub(crate) fn list(
     let (date, id) = cursor.unwrap_or_else(|| ("9999-12-31".into(), i64::MAX));
     let mut stmt = db
         .prepare(&format!(
-            "SELECT {COLUMNS} FROM bot_log WHERE bot=?1 AND org=?2 AND (date<?3 OR (date=?3 AND id<?4))
+            "SELECT {COLUMNS} FROM bot_log WHERE bot_id=?1 AND org=?2 AND (date<?3 OR (date=?3 AND id<?4))
              ORDER BY date DESC,id DESC LIMIT ?5"
         ))
         .map_err(err)?;
@@ -241,7 +242,7 @@ pub(crate) fn search(
     );
     let mut stmt = db
         .prepare(&format!(
-            "SELECT {COLUMNS} FROM bot_log WHERE bot=?1 AND org=?2
+            "SELECT {COLUMNS} FROM bot_log WHERE bot_id=?1 AND org=?2
              AND (key LIKE ?3 ESCAPE '\\' OR title LIKE ?3 ESCAPE '\\' OR body LIKE ?3 ESCAPE '\\')
              ORDER BY date DESC,id DESC LIMIT ?4"
         ))
@@ -259,7 +260,7 @@ pub(crate) fn search(
 pub(crate) fn index(db: &Connection, bot: &str, today: NaiveDate) -> Result<String> {
     let since = (today - chrono::Duration::days(INDEX_DAYS)).to_string();
     let mut stmt = db
-        .prepare("SELECT key,title,date FROM bot_log WHERE bot=? AND date>=? ORDER BY date DESC,id DESC LIMIT ?")
+        .prepare("SELECT key,title,date FROM bot_log WHERE bot_id=? AND date>=? ORDER BY date DESC,id DESC LIMIT ?")
         .map_err(err)?;
     let lines = stmt
         .query_map(params![bot, since, INDEX_ENTRIES as i64], |r| {

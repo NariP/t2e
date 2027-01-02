@@ -1,4 +1,4 @@
-export async function inspectReview(guard, args, shows) {
+export async function inspectReview(guard, args, shows, countUnits) {
   const { selector, scope, expected, selectedCount, reviewedToEnd } = args;
   const button = document.querySelector(selector);
   const boundary = button?.closest("form,dialog,[role=dialog],[role=alertdialog]");
@@ -105,9 +105,13 @@ export async function inspectReview(guard, args, shows) {
     const want = Number(grid.getAttribute("aria-rowcount"));
     return want < 0 || want > Math.max(all.length, grid.querySelectorAll(rows).length);
   });
+  const countSuffix = new RegExp(
+    String.raw`(?:[（(]\s*|\s+)(\d+)\s*(?:${countUnits})?\s*[）)]?$`,
+    "u",
+  );
   const count = () => {
     const label = clean(button.innerText || button.value || button.getAttribute("aria-label"));
-    const match = label.match(/(?:[（(]\s*|\s+)(\d+)\s*(?:개|건)?\s*[）)]?$/u);
+    const match = label.match(countSuffix);
     return match ? Number(match[1]) : null;
   };
   const intended = new Set();

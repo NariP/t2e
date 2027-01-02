@@ -1,7 +1,6 @@
 use super::{error, Context, Effect, Result, Scope};
 use crate::today::bots;
 use crate::workspace::model::{new_thread, relay};
-use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -28,9 +27,9 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         .db
         .prepare(
             "SELECT s.id,s.name,s.org,s.memory,coalesce(json_extract(c.definition,'$.duty'),'')
-             FROM spaces s LEFT JOIN bot_config c ON c.bot=s.id
+             FROM spaces s LEFT JOIN bot_config c ON c.bot_id=s.id
              WHERE s.kind='bot' AND s.connected=1 AND s.org=?
-             AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1)
+             AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=s.id AND paused=1)
              ORDER BY s.name,s.id",
         )
         .map_err(error)?;
@@ -61,8 +60,8 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     }
     let matched = rows.into_iter().find(|(id, name, _, _, _)| {
         !hidden.iter().any(|h| h == id)
-            && wanted_id.map_or(true, |w| w == id)
-            && wanted_name.map_or(true, |w| name.eq_ignore_ascii_case(w))
+            && wanted_id.is_none_or(|w| w == id)
+            && wanted_name.is_none_or(|w| name.eq_ignore_ascii_case(w))
     });
     let Some((bot_id, bot_name, bot_org, bot_memory, bot_duty)) = matched else {
         return Err("bot_consult: no matching active bot in this organization.".into());
@@ -82,28 +81,20 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "memoryPreview": memory_preview,
         }));
     }
-    let target_thread: String = match ctx
-        .db
-        .query_row(
-            "SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",
-            [&bot_id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(error)?
-    {
-        Some(id) => id,
-        None => {
-            let tx = rusqlite::Transaction::new_unchecked(
-                ctx.db,
-                rusqlite::TransactionBehavior::Immediate,
-            )
-            .map_err(error)?;
-            let id = new_thread(&tx, &bot_id, &bot_name)?;
-            tx.commit().map_err(error)?;
-            id
-        }
-    };
+    let target_thread: String =
+        match crate::workspace::model::newest_active_thread(ctx.db, &bot_id).map_err(error)? {
+            Some(id) => id,
+            None => {
+                let tx = rusqlite::Transaction::new_unchecked(
+                    ctx.db,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+                .map_err(error)?;
+                let id = new_thread(&tx, &bot_id, &bot_name)?;
+                tx.commit().map_err(error)?;
+                id
+            }
+        };
 
     let branch = if scope.project {
         crate::organizations::project_git::active_branch(ctx.db, ctx.thread)
@@ -175,10 +166,10 @@ mod tests {
              ('p2','project','Mobile App','one',''),
              ('b1','bot','QA Bot','one','Always verify migrations'),
              ('b2','bot','Other Bot','one','Scope restricted');
-             INSERT INTO bot_config(bot,definition,revision) VALUES
+             INSERT INTO bot_config(bot_id,definition,revision) VALUES
              ('b1','{\"name\":\"QA Bot\",\"duty\":\"Review quality\",\"skills\":[],\"projects\":[\"p1\"],\"runner\":null}',1),
              ('b2','{\"name\":\"Other Bot\",\"duty\":\"Other only\",\"skills\":[],\"projects\":[\"p2\"],\"runner\":null}',1);
-             INSERT INTO threads(id,space,title) VALUES
+             INSERT INTO threads(id,space_id,title) VALUES
              ('work-1','p1','Implement feature'),
              ('bot-chat-1','b1','QA Home');",
         )

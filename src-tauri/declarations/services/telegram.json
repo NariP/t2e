@@ -1,0 +1,42 @@
+{
+  "id": "telegram",
+  "legacyProvider": "telegram",
+  "inboxService": "telegram",
+  "names": {
+    "en": "Telegram",
+    "ko": "텔레그램"
+  },
+  "origins": [
+    "https://telegram.org"
+  ],
+  "auth": {
+    "kind": "interactive",
+    "flow": "mtproto-phone"
+  },
+  "ask": [],
+  "does": {
+    "notifications": {
+      "title": "Unread Telegram messages",
+      "path": "/unread",
+      "method": "GET",
+      "each": "/items",
+      "transport": "mtproto-phone",
+      "errorGrouping": {
+        "headerPrefix": "[",
+        "headerSuffix": "] 서버 오류",
+        "exception": "예외:",
+        "environment": "환경:",
+        "location": "위치:",
+        "cause": "원인:",
+        "media": {
+          "en": "(Photo or file)",
+          "ko": "(사진·파일)"
+        },
+        "summary": {
+          "en": "Environment: {}\nException: {}\nCause: {}\nLocation: {}\nSame error {} times",
+          "ko": "환경: {}\n예외: {}\n원인: {}\n위치: {}\n같은 오류 {}번"
+        }
+      }
+    }
+  }
+}

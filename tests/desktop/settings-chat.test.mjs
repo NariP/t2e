@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { openApp } from "./app.mjs";
+import { helpers } from "./bot-helpers.mjs";
 
 const ASK = "지금 설정 값 전부 알려줘";
 const CHANGE = "설정 이렇게 바꿔줘";
 const RUNNERS = ["claude", "codex", "gemini"];
-const TIERS = ["lead", "design", "review", "build", "light"];
+const TIERS = ["lead", "design", "review", "build", "light", "polish"];
+const PREFERRED = {
+  lead: "codex",
+  design: "gemini",
+  review: "claude",
+  build: "gemini",
+  light: "codex",
+  polish: "gemini",
+};
 const changes = {
   "ui.theme": "dark",
   "sidebar.collapsed": "on",
@@ -29,6 +36,7 @@ const changes = {
       ]),
     ),
   ),
+  ...Object.fromEntries(TIERS.map((t) => [`tier.${t}.preferred`, PREFERRED[t]])),
   "debug.stalls": "on",
   "privacy.enabled": "on",
   "privacy.organizations": "org-hidden",
@@ -44,10 +52,9 @@ const changes = {
 
 async function send(view, text) {
   const box = await view.find(() => view.doc.querySelector("textarea"), "composer");
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set;
-  setter.call(box, text);
-  box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-  await view.click("요청 보내기");
+  view.type(box, text);
+  const isEnglish = view.doc.documentElement.dataset.displayLanguage === "en";
+  await view.click(isEnglish ? "Send request" : "요청 보내기");
 }
 
 const headings = (view, heading) =>
@@ -77,8 +84,8 @@ async function reported(view, heading, count, after = null) {
     }
 }
 
-async function settingsScreen(view) {
-  await view.click("연결 및 설정");
+async function settingsScreen(view, label = "연결 및 설정") {
+  await view.click(label);
   return view.find(() => view.doc.querySelector(".settings-panel"), "settings screen");
 }
 const trigger = (view, label) =>
@@ -87,47 +94,32 @@ const trigger = (view, label) =>
     label,
   );
 
-test("settings opened from chat can reopen the completed guide in the saved language", async (t) => {
+test("settings opened from chat hides the connection guide button once setup is finished and exposes display language", async (t) => {
   const app = await openApp(t, { language: "ko", visible: true });
   const { view } = app;
   const request = "설정 열어줘";
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({ [request]: [{ action: "open_panel", args: { panel: "settings" } }] }),
-  );
+  await helpers(app).tools({ [request]: [{ action: "open_panel", args: { panel: "settings" } }] });
   await send(view, request);
   const settings = await view.find(
     () => view.doc.querySelector("#workbench-panel .settings-panel"),
     "settings opened in the conversation",
   );
   assert.ok(!view.doc.querySelector(".connection-guide"));
-  const guide = await view.button("티투이 연결 가이드");
-  assert.ok(settings.contains(guide));
-  guide.click();
-  const dialog = await view.find(
-    () => view.doc.querySelector('[role="dialog"].connection-guide'),
-    "reopened guide",
-  );
-  assert.equal(dialog.lang, "ko");
-  await view.click("닫기");
-  await view.find(() => !view.doc.contains(dialog), "guide closed");
-  assert.ok(view.doc.contains(settings));
+  assert.ok(!settings.textContent.includes("티투이 연결 가이드"));
+  assert.ok(settings.textContent.includes("표시 언어"));
 });
 
 test("chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values", async (t) => {
   const app = await openApp(t, { language: "ko", visible: true });
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      [ASK]: [{ action: "settings", args: {} }],
-      [CHANGE]: [
-        {
-          action: "settings",
-          args: { changes: Object.entries(changes).map(([key, value]) => ({ key, value })) },
-        },
-      ],
-    }),
-  );
+  await helpers(app).tools({
+    [ASK]: [{ action: "settings", args: {} }],
+    [CHANGE]: [
+      {
+        action: "settings",
+        args: { changes: Object.entries(changes).map(([key, value]) => ({ key, value })) },
+      },
+    ],
+  });
   let view = app.view;
   const keys = Object.keys(changes);
   const listed = [
@@ -143,6 +135,7 @@ test("chat reports every user setting, changes each one, and the settings screen
     "runs.heavy-commands",
     "runs.heavy-slots",
     "tasks.stale-hours",
+    "tier-preset",
   ];
   await send(view, ASK);
   const before = await reported(view, "현재 설정", listed.length);
@@ -160,6 +153,8 @@ test("chat reports every user setting, changes each one, and the settings screen
   assert.equal(before["sleep.during-work"], "on");
   assert.equal(before["sleep.window"], "off");
   assert.equal(before["jobs.stall-minutes"], "30");
+  for (const tier of TIERS)
+    assert.equal(before[`tier.${tier}.preferred`], "지정 안 함 (대화의 AI 그대로)", tier);
 
   await send(view, CHANGE);
   const after = await reported(view, "바꾼 설정", keys.length);
@@ -171,39 +166,46 @@ test("chat reports every user setting, changes each one, and the settings screen
   await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark theme applied");
 
   const check = async (v) => {
-    await settingsScreen(v);
+    await v.find(
+      () => v.doc.documentElement.dataset.displayLanguage === "en",
+      "the language changed in chat is applied",
+    );
+    await settingsScreen(v, "Connections & Settings");
     await v.find(
       () =>
-        [...v.doc.querySelectorAll('[aria-label="테마"] button')]
+        [...v.doc.querySelectorAll('[aria-label="Theme"] button')]
           .find((el) => el.getAttribute("aria-pressed") === "true")
-          ?.textContent.trim() === "다크",
+          ?.textContent.trim() === "Dark",
       "dark theme pressed",
     );
-    assert.equal(await trigger(v, "사이드바"), "접기");
+    assert.equal(await trigger(v, "Sidebar"), "Collapse");
     await v.find(
       () =>
-        v.doc.querySelector('button[aria-label="봇 애니메이션"]')?.dataset.state === "unchecked",
+        v.doc.querySelector('button[aria-label="Bot animation"]')?.dataset.state === "unchecked",
       "bot animation switch off",
     );
-    assert.equal(await trigger(v, "실행 기록 보관 기간"), "90일");
+    assert.equal(await trigger(v, "Run record retention"), "90 days");
     await v.find(
-      () => v.doc.querySelector('button[aria-label="기본 보기로"]')?.dataset.state === "checked",
+      () =>
+        v.doc.querySelector('button[aria-label="Back to normal view"]')?.dataset.state ===
+        "checked",
       "hide switch on",
     );
     await v.find(
-      () => v.doc.querySelector('button[aria-label="막힘 측정 켜기"]')?.dataset.state === "checked",
+      () =>
+        v.doc.querySelector('button[aria-label="Measure stutter"]')?.dataset.state === "checked",
       "debug switch on",
     );
     await v.find(
       () =>
-        v.doc.querySelector('.settings-panel button[aria-label="바탕화면에서 보기"]')?.dataset
+        v.doc.querySelector('.settings-panel button[aria-label="Show on desktop"]')?.dataset
           .state === "checked",
       "pet window shown as on",
     );
     const tab = await v.find(
       () =>
         [...v.doc.querySelectorAll('[role="tab"]')].find(
-          (b) => b.textContent.trim() === "AI · 프로필",
+          (b) => b.textContent.trim() === "AI · Profiles",
         ),
       "AI defaults tab",
     );
@@ -212,7 +214,7 @@ test("chat reports every user setting, changes each one, and the settings screen
     for (const r of RUNNERS) {
       const seg = await v.find(
         () =>
-          [...v.doc.querySelectorAll('[aria-label="AI 실행기 선택"] [role="tab"]')].find(
+          [...v.doc.querySelectorAll('[aria-label="Choose AI runner"] [role="tab"]')].find(
             (b) => b.textContent.trim() === runnerLabels[r],
           ),
         `runner switcher ${r}`,
@@ -231,7 +233,22 @@ test("chat reports every user setting, changes each one, and the settings screen
         ),
       "every tier model on the AI defaults tab",
     );
-    await v.click("오늘");
+    const runnerNames = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" };
+    const tierNames = {
+      lead: "Lead",
+      design: "Design",
+      review: "Review",
+      build: "Build",
+      light: "Light",
+      polish: "Polish",
+    };
+    for (const tier of TIERS)
+      assert.equal(
+        await trigger(v, `${tierNames[tier]} preferred AI`),
+        runnerNames[PREFERRED[tier]],
+        `${tier} preferred AI in the tier table`,
+      );
+    await v.click("Today");
   };
   await check(view);
 
@@ -239,7 +256,7 @@ test("chat reports every user setting, changes each one, and the settings screen
   await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark after reopen");
   await check(view);
   await send(view, ASK);
-  const reopened = await reported(view, "현재 설정", listed.length, "바꾼 설정");
+  const reopened = await reported(view, "Current settings", listed.length, "바꾼 설정");
   for (const [key, value] of Object.entries(changes))
     assert.equal(reopened[key], value, `${key} keeps its value after reopening`);
 
@@ -254,6 +271,7 @@ test("chat reports every user setting, changes each one, and the settings screen
     shared: false,
   });
   assert.equal(prefs.tiers.review.codex.model, "review-codex-model");
+  assert.deepEqual(prefs.tierRunners, PREFERRED);
   const guide = await app.backend.invoke("read_profile_section", { section: "onboarding" });
   assert.equal(guide.language, "en");
   assert.equal(guide.guideFinished, true);
@@ -334,50 +352,47 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   const EXTENDED_CHANGE = "조직 이름, 색상, 애드온 설정 바꿔줘";
   const ASK_UI = "UI에서 바꾼 설정 값 알려줘";
   const ASK_REOPENED = "재시작 후 설정 값 전부 알려줘";
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      [ASK]: [{ action: "settings", args: {} }],
-      [ASK_UI]: [{ action: "settings", args: {} }],
-      [ASK_REMOTE_ON]: [{ action: "settings", args: {} }],
-      [ASK_REOPENED]: [{ action: "settings", args: {} }],
-      [EXTENDED_CHANGE]: [
-        {
-          action: "settings",
-          args: {
-            changes: [
-              { key: "org.personal.name", value: "Home" },
-              { key: "org.personal.color", value: "#123456" },
-              { key: "addon.monitor.mode", value: "deep" },
-              { key: "addon.monitor.interval", value: "30" },
-              { key: "addon.monitor.enabled", value: "off" },
-              { key: "addon.monitor.note", value: "watching" },
-            ],
-          },
+  await helpers(app).tools({
+    [ASK]: [{ action: "settings", args: {} }],
+    [ASK_UI]: [{ action: "settings", args: {} }],
+    [ASK_REMOTE_ON]: [{ action: "settings", args: {} }],
+    [ASK_REOPENED]: [{ action: "settings", args: {} }],
+    [EXTENDED_CHANGE]: [
+      {
+        action: "settings",
+        args: {
+          changes: [
+            { key: "org.personal.name", value: "Home" },
+            { key: "org.personal.color", value: "#123456" },
+            { key: "addon.monitor.mode", value: "deep" },
+            { key: "addon.monitor.interval", value: "30" },
+            { key: "addon.monitor.enabled", value: "off" },
+            { key: "addon.monitor.note", value: "watching" },
+          ],
         },
-      ],
-      [SHARE_ACCOUNT]: [
-        {
-          action: "settings",
-          args: {
-            changes: [{ key: `account.${accountId}.organizations`, value: "company" }],
-          },
+      },
+    ],
+    [SHARE_ACCOUNT]: [
+      {
+        action: "settings",
+        args: {
+          changes: [{ key: `account.${accountId}.organizations`, value: "company" }],
         },
-      ],
-      [REMOTE_ON]: [
-        {
-          action: "settings",
-          args: { changes: [{ key: "remote.enabled", value: "on" }] },
-        },
-      ],
-      [REMOTE_OFF]: [
-        {
-          action: "settings",
-          args: { changes: [{ key: "remote.enabled", value: "off" }] },
-        },
-      ],
-    }),
-  );
+      },
+    ],
+    [REMOTE_ON]: [
+      {
+        action: "settings",
+        args: { changes: [{ key: "remote.enabled", value: "on" }] },
+      },
+    ],
+    [REMOTE_OFF]: [
+      {
+        action: "settings",
+        args: { changes: [{ key: "remote.enabled", value: "off" }] },
+      },
+    ],
+  });
 
   let view = app.view;
   const count = 43;
@@ -424,9 +439,7 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
   const setTextInput = (v, label, nextValue) => {
     const input = v.doc.querySelector(`input[aria-label="${label}"]`);
     assert.ok(input, `input ${label} exists`);
-    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
-    setter.call(input, nextValue);
-    input.dispatchEvent(new v.doc.defaultView.Event("input", { bubbles: true }));
+    v.type(input, nextValue);
     return input;
   };
   const checkAddonControls = async (v, expected) => {
@@ -510,22 +523,17 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
     "Monitor · Enabled toggled on",
   );
   setTextInput(view, "Monitor · Note", "ready");
-  let persistedFromUi = null;
-  for (let i = 0; i < 40; i++) {
+  const persistedFromUi = await view.find(async () => {
     const saved = await app.backend.invoke("read_profile_section", {
       section: "addon-settings",
     });
-    if (
+    const isSavedFromUi =
       saved?.monitor?.mode === "fast" &&
       saved?.monitor?.interval === 45 &&
       saved?.monitor?.enabled === true &&
-      saved?.monitor?.note === "ready"
-    ) {
-      persistedFromUi = saved;
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+      saved?.monitor?.note === "ready";
+    return isSavedFromUi ? saved : null;
+  }, "add-on settings saved from the settings screen");
   assert.deepEqual(persistedFromUi, {
     monitor: { mode: "fast", interval: 45, enabled: true, note: "ready" },
   });

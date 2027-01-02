@@ -111,3 +111,23 @@ fn runner_facts_stay_the_same() {
         ]
     );
 }
+
+#[test]
+fn shared_runner_definitions_follow_the_adapter_order() {
+    assert_eq!(
+        DEFINITIONS
+            .iter()
+            .map(|d| d.id.parse::<RunnerId>().unwrap())
+            .collect::<Vec<_>>(),
+        RunnerId::ALL
+    );
+    for (id, peer, reverse) in [
+        (RunnerId::Claude, RunnerId::Codex, RunnerId::Codex),
+        (RunnerId::Codex, RunnerId::Claude, RunnerId::Claude),
+        (RunnerId::Gemini, RunnerId::Codex, RunnerId::Claude),
+    ] {
+        assert_eq!(id.definition().reviewer, peer);
+        assert_eq!(id.definition().first_reviewer, reverse);
+        assert_eq!(id.definition().tiers.as_object().unwrap().len(), 6);
+    }
+}

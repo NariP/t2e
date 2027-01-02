@@ -1,4 +1,4 @@
-use crate::{profile::ProfileRoot, workspace::tools::validate_org};
+use crate::{language::Language, profile::ProfileRoot, workspace::tools::validate_org};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -36,9 +36,15 @@ pub(crate) fn settings(
                     .as_array()
                     .is_some_and(|rows| rows.iter().any(|o| o == org)))
     };
+    let language = Language::read(root);
     if let Some(change) = &change {
         if !visible(&change.org) {
-            return Err("이 대화에서 사용할 수 있는 조직의 Chrome 프로필을 골라 주세요.".into());
+            return Err(language
+                .text(
+                    "Choose a Chrome profile from an organization this chat can use.",
+                    "이 대화에서 사용할 수 있는 조직의 Chrome 프로필을 골라 주세요.",
+                )
+                .into());
         }
         validate_org(root, &change.org)?;
         host::set_link_default(root, &change.scope, &change.org, &change.profile_id)?;
@@ -87,25 +93,64 @@ pub(crate) fn settings(
         data["defaultHidden"] = json!(true);
     }
     if let Some(change) = change {
-        let target = if change.scope == "global" {
-            "조직이 없는 링크"
+        let (org, profile) = (&change.org, &change.profile_id);
+        let show = if change.scope == "global" {
+            language.fill(
+                "Links without an organization now open in the {org} · {profile} profile.",
+                "조직이 없는 링크는 이제 {org} · {profile} 프로필로 열어요.",
+                &[("org", &org), ("profile", &profile)],
+            )
         } else {
-            "이 조직의 링크"
+            language.fill(
+                "This organization's links now open in the {org} · {profile} profile.",
+                "이 조직의 링크는 이제 {org} · {profile} 프로필로 열어요.",
+                &[("org", &org), ("profile", &profile)],
+            )
         };
-        data["show"] = json!(format!(
-            "{target}는 이제 {} · {} 프로필로 열어요.",
-            change.org, change.profile_id
-        ));
+        data["show"] = json!(show);
     }
     Ok(data)
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkTarget {
+    org: String,
+    profile_id: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChromeProfile {
+    org: String,
+    profile_id: String,
+    paused: bool,
+    profile_name: String,
+    account: Option<String>,
+    label: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChromeLinkSettings {
+    profiles: Vec<ChromeProfile>,
+    default_profile: Option<LinkTarget>,
+    organizations: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    default_hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    show: Option<String>,
 }
 
 #[tauri::command(async)]
 pub fn chrome_link_settings(
     root: State<ProfileRoot>,
     change: Option<LinkChange>,
-) -> Result<Value, String> {
-    settings(&root.0, "", change)
+) -> Result<ChromeLinkSettings, String> {
+    serde_json::from_value(settings(&root.0, "", change)?).map_err(crate::err)
 }
 
 pub(crate) fn open(
@@ -119,20 +164,49 @@ pub(crate) fn open(
     })
 }
 
-pub(crate) fn guidance(error: &str) -> Option<&'static str> {
-    match error {
-        "Choose the Chrome profile to open this URL" => Some(
+pub(crate) fn guidance(error: &str, language: Language) -> Option<&'static str> {
+    let said = match error {
+        "Choose the Chrome profile to open this URL" => language.text(
+            "Choose the Chrome profile to open links from this organization. This choice will be remembered.",
             "이 조직에서 링크를 열 Chrome 프로필을 골라 주세요. 다음부터 이 선택을 기억할게요.",
         ),
-        "Pair a Chrome profile in this organization first" => {
-            Some("링크를 열려면 먼저 Chrome 프로필을 연결해 주세요.")
-        }
-        "Selected Chrome profile is paused" => Some(
+        "Pair a Chrome profile in this organization first" => language.text(
+            "Connect a Chrome profile first to open links.",
+            "링크를 열려면 먼저 Chrome 프로필을 연결해 주세요.",
+        ),
+        "Selected Chrome profile is paused" => language.text(
+            "The chosen Chrome profile is paused. Connect it again or choose another profile.",
             "선택한 Chrome 프로필이 일시정지됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
         ),
-        "Selected Chrome profile was disconnected" => Some(
+        "Selected Chrome profile was disconnected" => language.text(
+            "The default Chrome profile was disconnected. Connect it again or choose another profile.",
             "기본 Chrome 프로필의 연결이 해제됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
         ),
-        _ => None,
-    }
+        unknown if unknown.starts_with(host::UNKNOWN_PROFILE) => language.text(
+            "No Chrome profile with that ID is connected to this organization. Choose one of the connected profiles.",
+            "이 조직에 그 ID의 Chrome 프로필이 연결돼 있지 않아요. 연결된 프로필 중에서 골라 주세요.",
+        ),
+        _ => return None,
+    };
+    Some(said)
+}
+
+#[test]
+fn core_pack_lookup_command() {
+    let root = tempfile::tempdir().unwrap();
+    crate::language::enable_pack(
+        root.path(),
+        json!({
+            "Choose a Chrome profile from an organization this chat can use.":"LinkJP"
+        }),
+    );
+    let change = LinkChange {
+        scope: "chat".into(),
+        org: "another".into(),
+        profile_id: "id".into(),
+    };
+    assert_eq!(
+        settings(root.path(), "mine", Some(change)).unwrap_err(),
+        "LinkJP"
+    );
 }

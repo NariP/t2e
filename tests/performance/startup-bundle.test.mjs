@@ -67,6 +67,7 @@ async function startupGraph() {
 test("the desktop screen loads remote, pet, account and single-panel screens only when they are opened", async () => {
   const { reached, inputs } = await startupGraph();
   assert.ok(reached.has("desktop-ui/src/App.tsx"), "the graph follows static imports");
+  assert.equal(reached.has("desktop-ui/src/lib/translation-catalog.generated.json"), false);
   for (const file of ON_DEMAND) {
     assert.ok(inputs[file], `${file} is still part of the app`);
     assert.ok(!reached.has(file), `${file} is loaded at startup`);

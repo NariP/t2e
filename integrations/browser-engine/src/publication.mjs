@@ -12,6 +12,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { worldOf } from "./isolated-world.mjs";
+import lists from "./recognition.json" with { type: "json" };
+import { terms } from "./recognition.mjs";
 import { inspectReview } from "./review-list.mjs";
 import {
   Lock,
@@ -24,13 +26,12 @@ import {
   timedLock,
 } from "./runtime.mjs";
 
-const WORDS =
-  "publish|post|send|submit order|place order|pay|payment|transfer|send money|confirm payment|confirm transfer|purchase|buy|송금|송금하기|이체|이체하기|게시|게시하기|발행|발행하기|보내기|전송|전송하기|결제|결제하기|구매|구매하기|주문하기";
+const WORDS = terms("publish_buttons");
 const FINAL = new RegExp(
-  `^(?:${WORDS})(?: (?:now|all|changes|selected))?(?:\\s*\\(?\\d+\\)?(?:개|건)?)?$`,
+  `^(?:${WORDS})(?: (?:${terms("publish_modifiers")}))?(?:\\s*\\(?\\d+\\)?(?:${terms("count_units")})?)?$`,
   "i",
 );
-const REVIEW = `(g,a)=>(${inspectReview})(g,a,${shows})`;
+const REVIEW = `(g,a)=>(${inspectReview})(g,a,${shows},${JSON.stringify(terms("count_units"))})`;
 const VIEW = `scope=>{
   const nodes=scope?document.querySelectorAll(scope):[document.body];
   if(nodes.length!==1||!nodes[0].getClientRects().length)throw new Error("Expected one visible result. Call snapshot and choose one result row.");
@@ -144,10 +145,14 @@ function withRecord(root, sid, url, fn, readOnly = false) {
 const keyOf = (expected) => sha256(pyDumps([...expected].sort()));
 
 const clicks = new Map();
-const failure =
-  /\b(?:not published|publish(?:ing)? failed|not sent|send failed|payment failed)\b|(?:게시|발행|전송|결제)\s*(?:실패|되지 않)/iu;
-const uncertain =
-  /\b(?:pending|unknown|scheduled|processing|in review|draft)\b|대기|확인 중|처리 중|예약|초안/iu;
+const failure = new RegExp(
+  String.raw`\b(?:${terms("failure_messages")})\b|(?:${terms("failed_actions")})\s*(?:${terms("failure_suffixes")})`,
+  "iu",
+);
+const uncertain = new RegExp(
+  String.raw`\b(?:${lists.pending_messages.en.join("|")})\b|${lists.pending_messages.ko.join("|")}`,
+  "iu",
+);
 
 export async function publishOnce(page, button, args, req, guard) {
   const { publicationRoot: root, sid } = req;

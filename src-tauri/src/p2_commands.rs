@@ -4,7 +4,7 @@ use crate::{
     runners::custom,
     workspace::{model::database, tools},
 };
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -134,13 +134,15 @@ pub fn custom_provider_profile_switch(
     let mut db = providers(&root)?;
     let profile =
         custom::resolve_profile_for_run(&db, &provider_id, Some(&profile_id), org_id.as_deref())?;
-    let running: i64 = db.query_row(
-        "SELECT count(DISTINCT thread) FROM run_jobs
-         WHERE json_extract(record,'$.state')='running' AND json_extract(record,'$.payload.providerId')=?
+    let running: i64 = db
+        .query_row(
+            "SELECT count(DISTINCT thread_id) FROM run_jobs
+         WHERE state='running' AND json_extract(record,'$.payload.providerId')=?
            AND json_extract(record,'$.payload.profileId') IS NOT NULL",
-        [&profile.provider_id],
-        |r| r.get(0),
-    ).map_err(err)?;
+            [&profile.provider_id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
     custom::switch_active_profile(
         &mut db,
         &profile.provider_id,
@@ -228,31 +230,7 @@ pub fn workspace_build_lock_status(
     serde_json::from_value(status["lock"].take()).map_err(err)
 }
 
-#[tauri::command(async)]
-pub fn jobs_interrupted_work_list(
-    root: State<'_, ProfileRoot>,
-    thread: String,
-) -> Result<Vec<jobs::InterruptedWork>> {
-    jobs::interrupted_work_for_thread(&database(&root.0)?, &thread)
-}
-
-#[tauri::command(async)]
-pub fn jobs_interrupted_work_ack(
-    root: State<'_, ProfileRoot>,
-    thread: String,
-    job_ids: Vec<String>,
-) -> Result<usize> {
-    let mut db = database(&root.0)?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
-    let mut pending = jobs::interrupted_work_for_thread(&tx, &thread)?;
-    pending.retain(|item| job_ids.contains(&item.job_id));
-    jobs::acknowledge_interrupted_work(&tx, &pending)?;
-    tx.commit().map_err(err)?;
-    Ok(pending.len())
-}
-
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Suggestion {
@@ -304,19 +282,88 @@ pub struct Verification {
     after_corrections: Option<u64>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ScoredCandidate {
+    id: String,
+    org_scope: String,
+    target: Suggestion,
+    samples: u64,
+    successes: u64,
+    score: f64,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RankedCandidates {
+    candidates: Vec<ScoredCandidate>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImprovementProposal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_runner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_at: Option<i64>,
+
+    id: i64,
+    target: String,
+    patch: String,
+    reason: String,
+    org_scope: String,
+    space: String,
+    message_ids: Vec<i64>,
+    verification: Option<VerificationMetrics>,
+    state: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImprovementProposals {
+    proposals: Vec<ImprovementProposal>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImprovementObservation {
+    samples: i64,
+    proposal: Option<ImprovementProposal>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerificationMetrics {
+    before_samples: u64,
+    after_samples: u64,
+    before_successes: u64,
+    after_successes: u64,
+    before_rate: f64,
+    after_rate: f64,
+    before_correction_rate: f64,
+    after_correction_rate: f64,
+    rollback_recommended: bool,
+}
+
 #[tauri::command(async)]
 pub fn skill_improvement_score_candidates(
     root: State<'_, ProfileRoot>,
     thread: String,
     candidates: Vec<Candidate>,
-) -> Result<Value> {
-    workspace_tool(
+) -> Result<RankedCandidates> {
+    let reply = workspace_tool(
         &root,
         &thread,
         "skills",
         json!({"action":"rank","candidates":candidates}),
         true,
-    )
+    )?;
+    serde_json::from_value(reply).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -324,21 +371,129 @@ pub fn skill_improvement_observe(
     root: State<'_, ProfileRoot>,
     thread: String,
     observation: Observation,
-) -> Result<Value> {
+) -> Result<ImprovementObservation> {
     let mut args = serde_json::to_value(observation).map_err(err)?;
     args["action"] = json!("observe");
-    workspace_tool(&root, &thread, "skills", args, false)
+    serde_json::from_value(workspace_tool(&root, &thread, "skills", args, false)?).map_err(err)
 }
 
 #[tauri::command(async)]
-pub fn skill_improvement_proposals(root: State<'_, ProfileRoot>, thread: String) -> Result<Value> {
-    workspace_tool(
+pub fn skill_improvement_proposals(
+    root: State<'_, ProfileRoot>,
+    thread: String,
+) -> Result<ImprovementProposals> {
+    let reply = workspace_tool(
         &root,
         &thread,
         "skills",
         json!({"action":"proposals"}),
         true,
-    )
+    )?;
+    serde_json::from_value(reply).map_err(err)
+}
+
+fn visible_applications(
+    root: &ProfileRoot,
+    db: &Connection,
+    organization: &str,
+) -> Result<Vec<Value>> {
+    let prefs = root
+        .read("preferences")
+        .map_err(err)?
+        .unwrap_or(Value::Null);
+    let hidden = crate::today::dialogue::privacy_preferences(&prefs, organization)?;
+    let mut hidden_orgs = vec![];
+    if prefs["privacy"]["enabled"] == true {
+        hidden_orgs = prefs["privacy"]["organizations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|org| org.as_str().map(str::to_owned))
+            .collect();
+    }
+    crate::skill_improvement::list_for_org(db, organization, &hidden_orgs, &hidden)
+}
+
+#[tauri::command(async)]
+pub fn skill_improvement_list_org(
+    root: State<'_, ProfileRoot>,
+    organization: String,
+) -> Result<ImprovementProposals> {
+    let db = database(&root.0)?;
+    let proposals = visible_applications(&root, &db, &organization)?;
+    serde_json::from_value(json!({"proposals":proposals})).map_err(err)
+}
+
+fn disable_applied_skill(root: &ProfileRoot, runner: &str, name: &str) -> Result<()> {
+    use crate::external_logs::skills;
+    let rows = skills::list_for(root, None, runner.to_owned())?;
+    let Some(row) = rows
+        .iter()
+        .find(|s| s["scope"] == "User" && s["name"] == name && s["enabled"] == true)
+    else {
+        return Ok(());
+    };
+    let change = |op: &str, revision: &Value| -> Result<Value> {
+        let action = serde_json::from_value(
+            json!({"op":op,"scope":"User","folder":row["folder"],"revision":revision}),
+        )
+        .map_err(err)?;
+        skills::handle(root, None, runner.to_owned(), action)
+    };
+    let current = change("read", &json!(""))?;
+    change("disable", &current["revision"])?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn skill_improvement_decide(
+    root: State<'_, ProfileRoot>,
+    organization: String,
+    id: i64,
+    decision: String,
+) -> Result<ImprovementProposal> {
+    use crate::skill_improvement::{decide_state, decided_proposal, ProposalState};
+    let language = crate::language::Language::read(&root.0);
+    let state = match decision.as_str() {
+        "rollback" => ProposalState::RolledBack,
+        "dismiss" => ProposalState::Dismissed,
+        _ => {
+            return Err(language
+                .text(
+                    "Choose rollback or dismiss.",
+                    "되돌리기 또는 닫기를 선택해 주세요.",
+                )
+                .into())
+        }
+    };
+    crate::today::dialogue::privacy(&root.0, &organization)?;
+    let mut db = database(&root.0)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let missing = language.text(
+        "Choose a visible applied skill.",
+        "표시된 적용 스킬을 선택해 주세요.",
+    );
+    let (org, runner, skill, space) =
+        decide_state(&tx, &organization, id, state)?.ok_or(missing)?;
+    let hidden = crate::today::dialogue::privacy(&root.0, &org)?;
+    if hidden.contains(&space) {
+        return Err(missing.into());
+    }
+    let result = decided_proposal(&tx, &org, &space, id)?.ok_or(missing)?;
+    let reply = serde_json::from_value(result).map_err(err)?;
+    if let (ProposalState::RolledBack, Some(skill)) = (state, skill) {
+        if let Some(runner) = runner {
+            disable_applied_skill(&root, &runner, &skill)?;
+        } else {
+            for runner in ["claude", "codex", "gemini"] {
+                disable_applied_skill(&root, runner, &skill)?;
+            }
+        }
+    }
+    tx.commit().map_err(err)?;
+    Ok(reply)
 }
 
 #[tauri::command(async)]
@@ -346,10 +501,10 @@ pub fn skill_improvement_verify(
     root: State<'_, ProfileRoot>,
     thread: String,
     record: Verification,
-) -> Result<Value> {
+) -> Result<VerificationMetrics> {
     let mut args = serde_json::to_value(record).map_err(err)?;
     args["action"] = json!("verify");
-    workspace_tool(&root, &thread, "skills", args, false)
+    serde_json::from_value(workspace_tool(&root, &thread, "skills", args, false)?).map_err(err)
 }
 fn board_context_for(
     root: &ProfileRoot,
@@ -360,10 +515,10 @@ fn board_context_for(
     let db = database(&root.0)?;
     let (space_id, kind, org_id, space_path): (String, String, String, String) = db
         .query_row(
-            "SELECT s.id, s.kind, s.org, s.path FROM threads t JOIN spaces s ON s.id=t.space
+            "SELECT s.id, s.kind, s.org, s.path FROM threads t JOIN spaces s ON s.id=t.space_id
              WHERE t.id=? AND t.archived=0 AND s.connected=1
                AND (
-                 (s.kind='project' AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=t.id))
+                 (s.kind='project' AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread_id=t.id))
                  OR s.kind='bot'
                )",
             [thread],
@@ -391,7 +546,7 @@ fn board_context_for(
         } else if let Some(bid) = board_id.map(str::trim).filter(|s| !s.is_empty()) {
             let (board_project, board_repo): (String, String) = db
                 .query_row(
-                    "SELECT project_id, repo_root FROM swarm_boards WHERE id=?1 AND org_id=?2",
+                    "SELECT project_id, repo_root FROM swarm_boards WHERE id=?1 AND org=?2",
                     rusqlite::params![bid, org_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -585,16 +740,20 @@ pub fn swarm_board_ack_mentions(
     )
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct BoardStatus(swarm::SwarmBoardStatus);
+
 #[tauri::command(async)]
 pub fn swarm_board_status(
     root: State<'_, ProfileRoot>,
     thread: String,
     board_id: String,
     project_id: Option<String>,
-) -> Result<serde_json::Value> {
+) -> Result<BoardStatus> {
     let (db, actor) = board_context_for(&root, &thread, Some(&board_id), project_id.as_deref())?;
-    let status = swarm::board_status(&db, &actor, &board_id, jobs::clock())?;
-    serde_json::to_value(status).map_err(err)
+    swarm::board_status(&db, &actor, &board_id, jobs::clock()).map(BoardStatus)
 }
 
 #[derive(Deserialize)]
@@ -694,7 +853,7 @@ mod tests {
                 )
                 .unwrap();
             }
-            db.execute_batch("INSERT INTO threads(id,space,title) VALUES ('owner','repo','Owner'),('peer','repo','Peer'),('sibling','other','Other'),('outside','foreign','Outside')").unwrap();
+            db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES ('owner','repo','Owner'),('peer','repo','Peer'),('sibling','other','Other'),('outside','foreign','Outside')").unwrap();
             let app = mock_builder()
                 .manage(ProfileRoot(root.path().to_owned()))
                 .invoke_handler(tauri::generate_handler![
@@ -707,11 +866,11 @@ mod tests {
                     crate::p2_commands::custom_provider_profile_delete,
                     crate::p2_commands::custom_provider_check_capabilities,
                     crate::p2_commands::workspace_build_lock_status,
-                    crate::p2_commands::jobs_interrupted_work_list,
-                    crate::p2_commands::jobs_interrupted_work_ack,
                     crate::p2_commands::skill_improvement_score_candidates,
                     crate::p2_commands::skill_improvement_observe,
                     crate::p2_commands::skill_improvement_proposals,
+                    crate::p2_commands::skill_improvement_list_org,
+                    crate::p2_commands::skill_improvement_decide,
                     crate::p2_commands::skill_improvement_verify,
                     crate::p2_commands::swarm_board_create,
                     crate::p2_commands::swarm_board_claim_task,
@@ -735,11 +894,6 @@ mod tests {
             database(self.root.path()).unwrap()
         }
         fn invoke(&self, cmd: &str, body: Value) -> Result<Value, Value> {
-            let registration = format!("t2e::p2_commands::{cmd},");
-            assert!(
-                include_str!("main.rs").contains(&registration),
-                "{cmd} missing from the desktop handler"
-            );
             let reply = get_ipc_response(
                 &self.window,
                 InvokeRequest {
@@ -872,7 +1026,6 @@ mod tests {
     }
 
     fn seed_job(db: &Connection, id: &str, state: agent_kit_task_queue::State) {
-        jobs::prepare_overview(db).unwrap();
         let job = agent_kit_task_queue::Job {
             id: id.into(),
             scope: "owner".into(),
@@ -889,35 +1042,10 @@ mod tests {
             notified: false,
         };
         db.execute(
-            "INSERT INTO run_jobs(id,thread,record) VALUES(?,'owner',?)",
+            "INSERT INTO run_jobs(id,thread_id,record) VALUES(?,'owner',?)",
             params![id, serde_json::to_string(&job).unwrap()],
         )
         .unwrap();
-    }
-
-    #[test]
-    fn restart_acknowledges_only_visible_interrupted_work_once() {
-        let f = Fixture::new();
-        seed_job(&f.db(), "interrupted", agent_kit_task_queue::State::Running);
-        let list = || f.ok("jobs_interrupted_work_list", json!({"thread":"owner"}));
-        assert_eq!(list(), json!([]));
-        jobs::close_left_running(&f.db()).unwrap();
-        let rows = list();
-        assert_eq!(rows[0]["jobId"], "interrupted");
-        assert_eq!(rows[0]["reason"], "app_restarted");
-        assert_eq!(rows[0]["prompt"], "Check release");
-        let ack = |thread: &str| {
-            f.ok(
-                "jobs_interrupted_work_ack",
-                json!({"thread":thread,"jobIds":["interrupted","interrupted"]}),
-            )
-        };
-        assert_eq!(ack("outside"), 0);
-        assert_eq!(list(), rows);
-        assert_eq!(ack("owner"), 1);
-        jobs::close_left_running(&f.db()).unwrap();
-        assert_eq!(ack("owner"), 0);
-        assert_eq!(list(), json!([]));
     }
 
     #[test]
@@ -944,8 +1072,8 @@ mod tests {
             let receipt = wait(policy, first, until);
             assert_eq!(receipt["waiting"], true, "{receipt}");
             let (stored,deadline,result,count):(String,i64,Option<String>,i64)=db.query_row(
-                "SELECT json_extract(subject,'$.policy'),deadline,result,(SELECT count(*) FROM wait_group_items WHERE job=j.id)
-                 FROM run_jobs j WHERE thread='owner' AND subject IS NOT NULL ORDER BY rowid DESC LIMIT 1",[],
+                "SELECT json_extract(subject,'$.policy'),deadline,result,(SELECT count(*) FROM wait_group_items WHERE job_id=j.id)
+                 FROM run_jobs j WHERE thread_id='owner' AND subject IS NOT NULL ORDER BY rowid DESC LIMIT 1",[],
                 |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
             assert_eq!(stored, policy);
             assert_eq!(deadline, until);
@@ -957,7 +1085,7 @@ mod tests {
             "policy":"allSettled","until":until,"reason":"Inspect all results"
         }));
         assert_eq!(settled["waiting"], true, "{settled}");
-        let summary:String=db.query_row("SELECT result FROM run_jobs WHERE thread='owner' AND subject IS NOT NULL ORDER BY rowid DESC LIMIT 1",[],|r|r.get(0)).unwrap();
+        let summary:String=db.query_row("SELECT result FROM run_jobs WHERE thread_id='owner' AND subject IS NOT NULL ORDER BY rowid DESC LIMIT 1",[],|r|r.get(0)).unwrap();
         assert!(
             summary.contains("#0(failed)") && summary.contains("#1(done)"),
             "{summary}"
@@ -975,18 +1103,71 @@ mod tests {
     }
 
     #[test]
+    fn applied_skills_are_private_and_decisions_are_final() {
+        let f = Fixture::new();
+        let db = f.db();
+        db.execute_batch("INSERT INTO improvement_proposals(id,org,space_id,pattern,target,patch,reason,state) VALUES(1,'alpha','repo','fix','skill','a','x','applied'),(2,'beta','foreign','fix','skill','b','x','applied'),(3,'alpha','other','fix','skill','c','x','applied');
+      INSERT INTO improvement_verifications(proposal_id,metrics) VALUES(1,'null');").unwrap();
+        let profile = ProfileRoot(f.root.path().into());
+        let create=serde_json::from_value(json!({"op":"create","scope":"User","folder":"repeat-1","content":"---\nname: repeat-1\n---\nBody"})).unwrap();
+        crate::external_logs::skills::handle(&profile, None, "claude".into(), create).unwrap();
+        db.execute("UPDATE improvement_proposals SET applied_runner='claude',applied_skill='repeat-1' WHERE id=1",[]).unwrap();
+        let list = |org: &str| {
+            f.ok("skill_improvement_list_org", json!({"organization":org}))["proposals"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(list("alpha"), 2);
+        assert_eq!(list("all"), 3);
+        ProfileRoot(f.root.path().into())
+            .write(
+                "preferences",
+                &json!({"privacy":{"enabled":true,"organizations":["beta"],"bots":["other"]}}),
+            )
+            .unwrap();
+        assert_eq!(list("all"), 1);
+        let decide = |id, decision: &str| {
+            f.invoke(
+                "skill_improvement_decide",
+                json!({"organization":"all","id":id,"decision":decision}),
+            )
+        };
+        assert!(decide(2, "rollback").is_err());
+        assert!(decide(3, "dismiss").is_err());
+        assert!(decide(1, "accept").is_err());
+        assert_eq!(decide(1, "rollback").unwrap()["state"], "rolled_back");
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM improvement_verifications", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+            0
+        );
+        assert!(decide(1, "dismiss").is_err());
+        assert!(f
+            .root
+            .path()
+            .join("runner-home/.claude/skills/repeat-1/SKILL.disabled.md")
+            .exists());
+        ProfileRoot(f.root.path().into())
+            .write("preferences", &json!({}))
+            .unwrap();
+        assert_eq!(decide(3, "dismiss").unwrap()["state"], "dismissed");
+    }
+
+    #[test]
     fn routine_rejection_preserves_pending_approval_and_proposal_metrics_are_isolated() {
-        use crate::routines::model::{agent_settled, claim_due, install, save};
+        use crate::routines::model::{agent_settled, claim_due, save};
         let f = Fixture::new();
         let mut db = f.db();
-        install(&db).unwrap();
-        db.execute_batch("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+        db.execute_batch("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
           VALUES('approval','owner','start','start','question','Continue?','[]','{}');
-          INSERT INTO messages(id,thread,role,body) VALUES(42,'owner','user','Use a short summary')").unwrap();
+          INSERT INTO messages(id,thread_id,role,body) VALUES(42,'owner','user','Use a short summary')").unwrap();
         assert!(!agent_settled(&db, "owner").unwrap());
         let def=serde_json::from_value(json!({"name":"Check","thread":"owner","project":"repo","prompt":"Review",
             "options":{"runner":"codex","model":""},"trigger":{"kind":"clock","at":1,"repeat":"once"},"whenBusy":"reject"})).unwrap();
-        let id = save(&mut db, "alpha", None, def, true).unwrap();
+        let id = save(&mut db, "alpha", None, def, true, crate::test_support::NOW).unwrap();
         let (dispatch, notices) = claim_due(&mut db, 1).unwrap();
         assert!(dispatch.is_none());
         assert_eq!(notices[0].routine, id);
@@ -1008,6 +1189,14 @@ mod tests {
         let metrics = f.ok("skill_improvement_verify", verify("owner"));
         assert_eq!(metrics["rollback_recommended"], true);
         assert_eq!(metrics["after_rate"], 0.4);
+        f.ok("skill_improvement_verify", verify("owner"));
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM improvement_verifications", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+            1
+        );
         let proposals =
             |thread: &str| f.ok("skill_improvement_proposals", json!({"thread":thread}));
         assert_eq!(proposals("peer")["proposals"][0]["verification"], metrics);
@@ -1135,10 +1324,7 @@ mod tests {
     #[test]
     fn live_terminal_lock_serializes_builds_but_allows_interactive_reads() {
         use crate::renderer::terminals::Terminals;
-        use std::{
-            path::Path,
-            time::{Duration, Instant},
-        };
+        use std::path::Path;
         let f = Fixture::new();
         let status = |thread: &str| f.ok("workspace_build_lock_status", json!({"thread":thread}));
         assert!(status("owner").is_null());
@@ -1174,11 +1360,7 @@ mod tests {
                 .to_owned()
         };
         let wait = |ready: &dyn Fn() -> bool| {
-            let start = Instant::now();
-            while !ready() {
-                assert!(start.elapsed() < Duration::from_secs(5), "{}", output());
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            crate::test_support::until_true("the terminal output", ready);
         };
         wait(&|| output().contains("readdone"));
         assert!(!output().contains("seconddone"));

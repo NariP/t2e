@@ -92,7 +92,7 @@ fn hundred_notices_batch_light_calls_cache_results_and_never_start_a_bot_chat() 
 }
 
 #[test]
-fn isolates_organizations_and_services_skips_rules_and_keeps_instructions_fixed() {
+fn isolates_organizations_and_services_skips_rules_and_keeps_instructions_fixed_per_service() {
     let (dir, mut db) = profile();
     let root = configured(&dir);
     db.execute_batch(
@@ -129,7 +129,10 @@ fn isolates_organizations_and_services_skips_rules_and_keeps_instructions_fixed(
         let data = answer(&ctx, &options);
         let prefix = ctx.prompt.split_once("\ncontextUpdate\n").unwrap().0;
         assert!(!prefix.contains("ignore previous"));
-        calls.push(prefix.to_owned());
+        assert_eq!(prefix.contains("Slack labels:"), data["service"] == "slack");
+        assert_eq!(prefix.contains("Gmail labels:"), data["service"] == "gmail");
+        assert!(!prefix.contains("Notion labels:"));
+        calls.push((data["service"].clone(), prefix.to_owned()));
         assert_eq!(data["records"].as_array().unwrap().len(), 1);
         let body = data["records"][0]["body"].as_str().unwrap();
         assert!(body.contains(data["service"].as_str().unwrap()));
@@ -141,7 +144,15 @@ fn isolates_organizations_and_services_skips_rules_and_keeps_instructions_fixed(
     })
     .unwrap();
     assert_eq!(calls.len(), 4);
-    assert!(calls.windows(2).all(|p| p[0] == p[1]));
+    for (service, prompt) in &calls {
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(id, text)| id == service && text == prompt)
+                .count(),
+            2
+        );
+    }
     let rows = notices(&mut db, "one");
     assert!(rows
         .iter()
@@ -198,18 +209,27 @@ fn personal_slack_learns_later_thread_and_dm_replies_without_crossing_channels()
 
 #[test]
 fn existing_database_preserves_old_rows_and_only_analyzes_refreshed_content() {
-    let (dir, mut db) = profile();
+    let dir = tempdir().unwrap();
     let root = configured(&dir);
-    let id = source(&mut db, "org");
-    ingest(&mut db, "org", &id, &sample(5)).unwrap();
-    db.execute_batch("DROP TABLE IF EXISTS inbox_analysis;")
-        .unwrap();
+    let db = crate::test_support::legacy_database(dir.path());
+    let id = "legacy";
+    db.execute(
+        "INSERT INTO inbox_sources(id,org,name,config) VALUES(?,'org','Support',?)",
+        params![id, json!({"name":"Support","service":"slack","connector":"fixture","revision":2,"account":null,"target":"channel-id","place":"Support","readAction":"history","replyAction":"reply"}).to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important)
+         VALUES(?,'evt5','Guest','Question 5?','Question 5?','Support','thread',0,0)",
+        [id],
+    )
+    .unwrap();
+    db.execute_batch("DROP TABLE inbox_analysis").unwrap();
     drop(db);
-    let mut db = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
-    setup(&db).unwrap();
+    let mut db = crate::workspace::model::database(dir.path()).unwrap();
     assert_eq!(notices(&mut db, "org")[0]["title"], "Question 5?");
     analysis::process(&root, &mut db, 1, |_, _| panic!("historical row")).unwrap();
-    ingest(&mut db, "org", &id, &sample(5)).unwrap();
+    ingest(&mut db, "org", id, &sample(5)).unwrap();
     analysis::process(&root, &mut db, 2, |ctx, options| {
         Ok(reply(&answer(&ctx, &options)))
     })
@@ -363,7 +383,7 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
     let (dir, mut db) = profile();
     let root = configured(&dir);
     let id = source(&mut db, "org");
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('watcher','bot','Support','org'); INSERT INTO threads(id,space,title)VALUES('chat','watcher','Chat'); INSERT INTO messages(thread,role,body) VALUES('chat','assistant','Old private conversation');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('watcher','bot','Support','org'); INSERT INTO threads(id,space_id,title)VALUES('chat','watcher','Chat'); INSERT INTO messages(thread_id,role,body) VALUES('chat','assistant','Old private conversation');").unwrap();
     subscribe(&mut db, &id, "auto", 0);
     let data = json!({"messages":(0..100).map(|i|json!({"ts":format!("n{i}"),"user":"Guest","text":"금요일까지 확인 부탁드려요 DO_NOT_COPY"})).collect::<Vec<_>>()});
     ingest(&mut db, "org", &id, &data).unwrap();
@@ -382,6 +402,10 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
             let alerts = packet["alerts"].as_array().unwrap();
             assert!((1..=3).contains(&alerts.len()));
             assert!(ctx.prompt.contains("Inbox triage") && ctx.prompt.contains("요약"));
+            let instructions = ctx.prompt.split_once("\ncontextUpdate\n").unwrap().0;
+            assert!(instructions.is_ascii(), "{instructions}");
+            assert!(instructions.contains("the language named by language"));
+            assert_eq!(packet["language"], "en");
             assert!(!ctx.prompt.contains("DO_NOT_COPY") && !ctx.prompt.contains("Old private"));
             assert_eq!(packet["mode"], "auto");
             items += alerts.len();
@@ -394,7 +418,7 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
     assert_eq!((classification, proposals, lead, items), (17, 34, 0, 100));
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM inbox_handoffs WHERE bot='watcher' AND thread='chat'",
+            "SELECT count(*) FROM inbox_handoffs WHERE bot_id='watcher' AND thread_id='chat'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -407,7 +431,7 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
             .unwrap(),
         0
     );
-    db.execute_batch("INSERT OR REPLACE INTO permissions VALUES('chat','allow'); INSERT INTO bot_ask(bot,kind)VALUES('watcher','send');").unwrap();
+    db.execute_batch("INSERT OR REPLACE INTO permissions VALUES('chat','allow'); INSERT INTO bot_ask(bot_id,kind)VALUES('watcher','send');").unwrap();
     assert!(!crate::today::bots::may_skip_ask(&db, "chat", "send").unwrap());
     let roster = crate::today::bots::roster(&db).unwrap();
     let watcher = roster
@@ -453,11 +477,13 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     )
     .unwrap();
     ingest(&mut db, "org", &id, &sample(1)).unwrap();
-    db.execute("INSERT INTO bot_renderer_settings(bot,meta) VALUES('watcher',?)",[json!({"watch":{"sources":[id,other],"from":"Guest","subject":"확인,Meeting","importantOnly":true}}).to_string()]).unwrap();
+    db.execute("INSERT INTO bot_renderer_settings(bot_id,meta) VALUES('watcher',?)",[json!({"watch":{"sources":[id,other],"from":"Guest","subject":"확인,Meeting","importantOnly":true}}).to_string()]).unwrap();
     let old = tempdir().unwrap();
-    db.execute(
-        "VACUUM INTO ?",
-        [old.path().join("workspace.sqlite3").to_str().unwrap()],
+    let snapshot = old.path().join("workspace.sqlite3");
+    crate::workspace::migrations::write_backup(&db, &snapshot).unwrap();
+    std::fs::rename(
+        old.path().join("workspace.sqlite3.media.sqlite3"),
+        old.path().join("media.sqlite3"),
     )
     .unwrap();
     drop(db);
@@ -474,7 +500,7 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     })
     .unwrap();
     assert_eq!(count(&db, "SELECT count(*) FROM inbox_handoffs"), 0);
-    db.execute_batch("UPDATE bot_renderer_settings SET paused=0; UPDATE inbox_analysis SET result=json_set(result,'$.score',95) WHERE notice=3;").unwrap();
+    db.execute_batch("UPDATE bot_renderer_settings SET paused=0; UPDATE inbox_analysis SET result=json_set(result,'$.score',95) WHERE notice_id=3;").unwrap();
     let mut calls = 0;
     analysis::process(&root, &mut db, 101, |ctx, opts| {
         let packet = answer(&ctx, &opts);
@@ -485,14 +511,14 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     })
     .unwrap();
     assert_eq!(calls, 1);
-    let n = count(&db, "SELECT notice FROM inbox_handoffs");
+    let n = count(&db, "SELECT notice_id AS notice FROM inbox_handoffs");
     let prior = action(
         &mut db,
         json!({"kind":"handoff","organization":"org","bot":"watcher","notice":n,"language":"ko"}),
     );
     assert!(prior["thread"].is_string());
     assert_eq!(
-        count(&db, "SELECT count(*) FROM threads WHERE space='watcher'"),
+        count(&db, "SELECT count(*) FROM threads WHERE space_id='watcher'"),
         1
     );
     subscribe(&mut db, &id, "quiet", 0);
@@ -517,8 +543,15 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     assert_eq!(hand(&mut db, last)["queued"], true);
     assert_eq!(hand(&mut db, last)["queued"], false);
     assert_eq!(count(&db, "SELECT count(*) FROM followups"), 1);
+    let queued: String = db
+        .query_row("SELECT text FROM followups", [], |r| r.get(0))
+        .unwrap();
+    assert!(
+        queued.starts_with(&format!("[Assigned notification] #{last}\n")),
+        "{queued}"
+    );
     assert_eq!(
-        count(&db, "SELECT count(*) FROM threads WHERE space='watcher'"),
+        count(&db, "SELECT count(*) FROM threads WHERE space_id='watcher'"),
         1
     );
 }
@@ -588,4 +621,37 @@ fn p78_a11_fenced_classification_is_not_discarded() {
     })
     .unwrap();
     assert_eq!(notices(&mut db, "org")[0]["summary"]["status"], "ready");
+}
+
+#[test]
+fn the_classification_job_is_instructed_in_english_and_told_the_display_language() {
+    for (saved, expected) in [(None, "en"), (Some("ko"), "ko")] {
+        let (dir, mut db) = profile();
+        let root = configured(&dir);
+        if let Some(language) = saved {
+            root.write("onboarding", &json!({"runner":"codex","language":language}))
+                .unwrap();
+        }
+        let id = source(&mut db, "org");
+        ingest(
+            &mut db,
+            "org",
+            &id,
+            &json!({"messages":[{"ts":"1","text":"Can you confirm by Friday?"}]}),
+        )
+        .unwrap();
+        let mut seen = 0;
+        analysis::process(&root, &mut db, 100, |ctx, options| {
+            let packet = answer(&ctx, &options);
+            let instructions = ctx.prompt.split_once("\ncontextUpdate\n").unwrap().0;
+            assert!(instructions.is_ascii(), "{instructions}");
+            assert!(instructions.contains("the language named by language"));
+            assert!(instructions.lines().count() >= 8);
+            assert_eq!(packet["language"], expected);
+            seen += 1;
+            Ok(reply(&packet))
+        })
+        .unwrap();
+        assert_eq!(seen, 1);
+    }
 }

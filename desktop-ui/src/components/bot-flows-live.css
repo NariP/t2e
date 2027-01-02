@@ -232,3 +232,34 @@
 .bot-tasklist-head:last-child {
   border-bottom: 0;
 }
+
+.task-line-branch {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+span.bot-tasklist-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+span.bot-tasklist-section > span:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+span.bot-tasklist-section > span:last-child {
+  flex-shrink: 0;
+  font-weight: 400;
+}
+.task-line-left {
+  margin: 2px 0 8px 18px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  list-style: disc;
+}

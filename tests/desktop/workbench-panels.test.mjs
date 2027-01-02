@@ -1,38 +1,18 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
 import { installDirect, sampleAddon } from "./addon-helpers.mjs";
+import { helpers } from "./bot-helpers.mjs";
 import {
   act,
   conversationApp,
   dom,
-  organizations,
   problems,
   projectWith,
   until,
 } from "./conversation-helpers.mjs";
 
-const writer = (id, owner, label) => ({
-  id,
-  owner,
-  label,
-  scope: [owner],
-  service: "gemini",
-  kind: "api-key",
-  secretRef: `secret-${id}`,
-});
-
 test("panels open as tabs beside each conversation, each conversation keeps its own tabs and unsent panel drafts, and a panel's account follows the conversation's organization", async (t) => {
-  const app = await conversationApp(t, {
-    organizations: {
-      ...organizations,
-      accounts: [
-        writer("2f0c7a1e-3b4d-4e5f-8a9b-0c1d2e3f4a51", "personal", "Home writer"),
-        writer("2f0c7a1e-3b4d-4e5f-8a9b-0c1d2e3f4a52", "company", "Studio writer"),
-      ],
-    },
-  });
+  const app = await conversationApp(t);
   for (const [name, org, title] of [
     ["garden", "personal", "Garden plan"],
     ["studio", "company", "Studio launch"],
@@ -52,131 +32,118 @@ test("panels open as tabs beside each conversation, each conversation keeps its 
   const tabs = () => ui.all('[role="tab"]', panel()).map((el) => el.textContent.trim());
   const body = () => ui.all('[role="tabpanel"]', panel()).find((el) => !el.hidden);
   const account = () =>
-    body()?.querySelector('[role="combobox"][aria-label="윤문에 사용할 계정"]')?.textContent;
-  const draft = () => body()?.querySelector('textarea[aria-label="윤문 원문"]');
-  const polish = async () => {
+    ui
+      .all('[role="tabpanel"]', panel())
+      .map((el) => el.querySelector(".vault-org-badge")?.textContent.trim())
+      .find(Boolean);
+  const draft = () => body()?.querySelector('textarea[aria-label="리뷰 요청"]');
+  const open = async (command, tab, ready) => {
     const box = await ui.composer();
-    ui.type(box, "/polish");
+    ui.type(box, `/${command}`);
     const option = await until(
       () =>
         ui
           .all('[role="option"]')
-          .find((el) => el.querySelector("strong")?.textContent === "/polish"),
-      "/polish option",
+          .find((el) => el.querySelector("strong")?.textContent === `/${command}`),
+      `/${command} option`,
     );
     option.click();
-    await until(() => tabs().includes("윤문") && draft(), "polish tab");
+    await until(() => tabs().includes(tab) && ready(), `${tab} tab`);
   };
+  const key = () => open("key", "키 등록", account);
+  const review = () => open("review", "상호 리뷰", draft);
 
   await ui.openProjects();
   await ui.openSession("Garden plan");
   await ui.shows("Garden plan ready");
   assert.equal(panel().hidden, true);
-  await polish();
+  await key();
   assert.equal(panel().hidden, false);
   assert.ok(view.doc.querySelector(".workbench-main").textContent.includes("Garden plan ready"));
-  await until(
-    () => account()?.includes("Home writer"),
-    "personal account in the Personal conversation",
-  );
+  await until(() => account() === "Personal", "Personal account in the Personal conversation");
   assert.ok(!body().querySelector('[aria-label="계정 태그"]'));
+  await review();
+  const blank = draft().value;
+  assert.ok(blank);
   ui.type(draft(), "Herb notes to tidy");
 
   await ui.openSession("Studio launch");
   await ui.shows("Studio launch ready");
-  await until(() => !tabs().includes("윤문"), "the other conversation starts without that tab");
-  await polish();
   await until(
-    () => account()?.includes("Studio writer"),
-    "company account in the Company conversation",
+    () => !tabs().includes("상호 리뷰"),
+    "the other conversation starts without that tab",
   );
-  assert.equal(draft().value, "");
+  await key();
+  await until(() => account() === "Company", "company account in the Company conversation");
+  await review();
+  assert.equal(draft().value, blank);
   ui.type(draft(), "Poster copy");
 
   await ui.openSession("Garden plan");
   await until(() => draft()?.value === "Herb notes to tidy", "first conversation's draft kept");
-  assert.deepEqual(tabs(), ["윤문"]);
-  await until(() => account()?.includes("Home writer"), "personal account again");
+  assert.deepEqual(tabs(), ["키 등록", "상호 리뷰"]);
+  const showKey = () =>
+    ui
+      .all('[role="tab"]', panel())
+      .find((el) => el.textContent.trim() === "키 등록")
+      .click();
+  showKey();
+  await until(() => account() === "Personal", "personal account again");
   await ui.openSession("Studio launch");
   await until(() => draft()?.value === "Poster copy", "second conversation's draft kept");
-  await until(() => account()?.includes("Studio writer"), "company account again");
+  showKey();
+  await until(() => account() === "Company", "company account again");
 });
 
-test("open_panel opens built-in panels like vault-add and installed addon panels in the workbench", async (t) => {
+test("open_panel opens the built-in key, import, transfer and Figma panels and an installed add-on panel as workbench tabs", async (t) => {
   const app = await conversationApp(t);
   const installed = await installDirect(app, sampleAddon());
   await projectWith(app);
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "키 등록 열어줘": [{ action: "open_panel", args: { panel: "vault-add" } }],
-      "보드 애드온 열어줘": [
-        { action: "open_panel", args: { panel: `addon:${installed.id}:board` } },
-      ],
-    }),
+  const opened = [
+    { ask: "Open key entry", panel: "vault-add", tab: "키 등록" },
+    { ask: "Open the board add-on", panel: `addon:${installed.id}:board`, tab: "Sample board" },
+    {
+      ask: "Open the import panel",
+      panel: "vault-import",
+      tab: "키·비밀번호 가져오기",
+      texts: [".env 가져오기…", "비밀번호 CSV 가져오기…"],
+    },
+    {
+      ask: "Open the vault transfer",
+      panel: "vault-transfer",
+      tab: "금고 이전",
+      texts: ["다른 티투이 프로필에서 계정 이전…"],
+    },
+    {
+      ask: "Open the Figma sign-in",
+      panel: "figma-login",
+      tab: "Figma 로그인",
+      texts: ["연결 상태 확인"],
+      selector: ".figma-connection",
+    },
+  ];
+  await helpers(app).tools(
+    Object.fromEntries(
+      opened.map(({ ask, panel }) => [ask, [{ action: "open_panel", args: { panel } }]]),
+    ),
   );
   const view = await app.restart();
   const ui = dom(view);
+  const workbench = () => view.doc.getElementById("workbench-panel");
   const tabs = () =>
-    [...(view.doc.getElementById("workbench-panel")?.querySelectorAll('[role="tab"]') ?? [])].map(
-      (el) => el.textContent.trim(),
+    [...(workbench()?.querySelectorAll('[role="tab"]') ?? [])].map((el) => el.textContent.trim());
+
+  await ui.openProjects();
+  await ui.click("sample-app");
+  for (const { ask, panel, tab, texts = [], selector } of opened) {
+    await ui.send(ask);
+    await until(
+      () =>
+        tabs().includes(tab) &&
+        texts.every((text) => workbench().textContent.includes(text)) &&
+        (!selector || workbench().querySelector(selector)),
+      `${panel} panel opened`,
     );
-
-  await ui.openProjects();
-  await ui.click("sample-app");
-  await ui.send("키 등록 열어줘");
-  await until(() => tabs().includes("키 등록"), "vault-add tab opened");
-
-  await ui.send("보드 애드온 열어줘");
-  await until(() => tabs().includes("Sample board"), "addon panel tab opened");
-  assert.deepEqual(problems(app), []);
-});
-
-test("open_panel tool events open vault-import, vault-transfer and figma-login panels in the workbench", async (t) => {
-  const app = await conversationApp(t);
-  await projectWith(app);
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "가져오기 패널 열어줘": [{ action: "open_panel", args: { panel: "vault-import" } }],
-      "금고 이전 열어줘": [{ action: "open_panel", args: { panel: "vault-transfer" } }],
-      "Figma 로그인 열어줘": [{ action: "open_panel", args: { panel: "figma-login" } }],
-    }),
-  );
-
-  const view = await app.restart();
-  const ui = dom(view);
-  const panel = () => view.doc.getElementById("workbench-panel");
-  const tabs = () =>
-    [...(panel()?.querySelectorAll('[role="tab"]') ?? [])].map((el) => el.textContent.trim());
-
-  await ui.openProjects();
-  await ui.click("sample-app");
-
-  await ui.send("가져오기 패널 열어줘");
-  await until(
-    () =>
-      tabs().includes("키·비밀번호 가져오기") &&
-      panel()?.textContent.includes(".env 가져오기…") &&
-      panel()?.textContent.includes("비밀번호 CSV 가져오기…"),
-    "vault-import panel opened",
-  );
-
-  await ui.send("금고 이전 열어줘");
-  await until(
-    () =>
-      tabs().includes("금고 이전") &&
-      panel()?.textContent.includes("다른 티투이 프로필에서 계정 이전…"),
-    "vault-transfer panel opened",
-  );
-
-  await ui.send("Figma 로그인 열어줘");
-  await until(
-    () =>
-      tabs().includes("Figma 로그인") &&
-      panel()?.querySelector(".figma-connection") &&
-      panel()?.textContent.includes("연결 상태 확인"),
-    "figma-login panel opened",
-  );
+  }
   assert.deepEqual(problems(app), []);
 });

@@ -1,5 +1,6 @@
 import { publishOnSuccess, signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
+import { type Text, currentText } from "@/lib/translation";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -19,9 +20,10 @@ export type WorkerState = {
   addons?: { id: string; enabled: boolean; revision: number; topic: string }[];
 };
 export const MAC = "mac";
-export const MAC_NAME = "이 Mac";
-export const placeName = (location: Location) =>
-  location.id === MAC ? MAC_NAME : `클라우드 서버 · ${location.name}`;
+export const placeName = (location: Location, t: Text = currentText()) =>
+  location.id === MAC
+    ? t("This Mac", "이 Mac")
+    : t("Cloud server · {name}", "클라우드 서버 · {name}", { name: location.name });
 const capability = { record: "journal", browserSite: "browser", githubAccount: "github" } as const;
 
 export function locationOptions(locations: Location[], operation: Operation) {

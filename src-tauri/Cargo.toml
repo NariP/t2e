@@ -6,6 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+ring = "0.17.14"
 reqwest = { version = "0.12", features = ["json", "blocking"] }
 serde_yaml_ng = "0.10"
 percent-encoding = "2"
@@ -27,12 +28,14 @@ t2e-chrome-host = { path = "../integrations/chrome-host" }
 csv = "1.4"
 dom_query = "0.28"
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
 plist = "1"
 rfd = { version = "0.16", default-features = false }
-rusqlite = { version = "0.38", features = ["bundled"] }
-rustix = { version = "1", features = ["fs", "process"] }
+rusqlite = { version = "0.38", features = ["backup", "bundled", "functions"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }
 portable-pty = "0.9"
-nix = {version = "0.28", features = ["term"]}
+nix = { version = "0.28", features = ["term"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -47,19 +50,25 @@ uuid = { version = "1", features = ["v4", "serde"] }
 security-framework = "3"
 block2 = "0.6"
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSData", "NSDate", "NSError", "NSString", "NSDictionary", "NSHTTPCookie", "NSProcessInfo"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSData", "NSDate", "NSError", "NSString", "NSDictionary", "NSHTTPCookie", "NSLocale", "NSProcessInfo"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebView", "WKNavigation", "WKPDFConfiguration", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2"] }
 
 [dev-dependencies]
 rusqlite = { version = "0.38", features = ["trace"] }
 tauri = { version = "2.12.5", features = ["test"] }
 tower = { version = "0.5", features = ["util"] }
+ts-rs = { version = "=12.0.1", features = ["serde-json-impl", "uuid-impl", "no-serde-warnings"] }
 
 [build-dependencies]
 tauri-build = { version = "2.7.4", features = [] }
 
 [profile.dev]
 debug = 0
+
+# SQLite is C code built from source. Unoptimized, it makes every test that opens a workspace
+# several times slower.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
 
 [profile.release]
 strip = true

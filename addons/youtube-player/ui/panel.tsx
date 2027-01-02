@@ -2,7 +2,6 @@ import { type BrowserSeed, BrowserWorkspace } from "@/components/browser-workspa
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
-import { Item, MenuButton } from "@/components/ui/rows";
 import { Select } from "@/components/ui/select";
 import {
   ArrowLeft,
@@ -13,11 +12,11 @@ import {
   MonitorPlay,
   Pause,
   Plus,
-  Search,
   Settings2,
   Trash2,
 } from "@/features/addons/icons";
 import type { AddonPanelProps } from "@/features/addons/native-types";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
 import { isShared } from "@/lib/orgs";
@@ -29,7 +28,6 @@ import { useWindowVisible } from "@/lib/use-event";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import {
   type Dispatch,
-  type ReactNode,
   type SetStateAction,
   useCallback,
   useEffect,
@@ -38,8 +36,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { YoutubePlayerControls } from "./controls.tsx";
-import { controlPage } from "./page.ts";
+import {
+  DeletePlaylist,
+  PlaylistForm,
+  TrackPlayItem,
+  TrackSearch,
+  UpcomingTracks,
+  YoutubePlayerControls,
+} from "./controls.tsx";
+import { controlPage, readPageCatalog } from "./page.ts";
 import { type YoutubeTrack, sameYoutubeCatalog, youtubeQueue } from "./queue.ts";
 import { ADDON_KEY, takeYoutube } from "./request.ts";
 import { type Playback, publishYoutubePlayer, removeYoutubePlayer } from "./state.ts";
@@ -58,24 +63,6 @@ type Playlist = {
   shared?: boolean;
 };
 type Tab = { id: string; url: string };
-type CatalogPage = { items: YoutubeTrack[]; url: string };
-function TrackPlayItem({
-  track,
-  current,
-  onPlay,
-  children,
-}: { track: YoutubeTrack; current: boolean; onPlay: (id: string) => void; children: ReactNode }) {
-  return (
-    <Item
-      className="youtube-result-play"
-      aria-current={current ? true : undefined}
-      aria-label={`${track.title} 재생`}
-      onClick={() => onPlay(track.id)}
-    >
-      {children}
-    </Item>
-  );
-}
 const catalogs = new Map<string, { items: YoutubeTrack[]; at: number }>();
 type PanelPrefs = {
   shuffle: boolean;
@@ -90,9 +77,9 @@ const nextRepeat: Record<PanelPrefs["repeat"], PanelPrefs["repeat"]> = {
   all: "one",
   one: "off",
 };
-function playbackLabel(player: Playback) {
-  if (player.ended) return "재생 완료";
-  return player.paused ? "일시정지" : "재생 중";
+function playbackLabel(player: Playback, t: Text) {
+  if (player.ended) return t("Finished", "재생 완료");
+  return player.paused ? t("Paused", "일시정지") : t("Playing", "재생 중");
 }
 export function YoutubePanel(props: AddonPanelProps) {
   const [shuffle, setShuffle] = useState(false);
@@ -113,6 +100,7 @@ function YoutubePanelBody({
   accountTag,
   prefs,
 }: AddonPanelProps & { prefs: PanelPrefs }) {
+  const t = useText();
   const { shuffle, setShuffle, repeat, setRepeat, showBrowser, setShowBrowser } = prefs;
   const [player, setPlayer] = useState<Playback>({ ready: false });
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -133,7 +121,7 @@ function YoutubePanelBody({
   const [deleting, setDeleting] = useState<Playlist | null>(null);
   const [results, setResults] = useState<YoutubeTrack[]>([]);
   const [loading, setLoading] = useState(false);
-  const [catalog, setCatalog] = useState<{ id: string; label: string; url: string } | null>(null);
+  const [catalog, setCatalog] = useState<{ id: string; label?: string; url: string } | null>(null);
   const [selectedList, setSelectedList] = useState("");
   const [addTo, setAddTo] = useState("");
   const [queue, setQueue] = useState<YoutubeTrack[]>([]);
@@ -188,7 +176,13 @@ function YoutubePanelBody({
           setReady(true);
         })
         .catch((e) => {
-          if (live) setError(errorMessage(e, "유튜브 목록을 불러오지 못했어요."));
+          if (live)
+            setError(
+              errorMessage(
+                e,
+                t("YouTube playlists could not be loaded.", "유튜브 목록을 불러오지 못했어요."),
+              ),
+            );
         });
     refresh();
     const unwatch = [
@@ -198,7 +192,7 @@ function YoutubePanelBody({
       live = false;
       for (const fn of unwatch) fn();
     };
-  }, [profileKey, playlistKey, org]);
+  }, [profileKey, playlistKey, org, t]);
   useEffect(() => {
     if (profile) writeStored(`t2e.youtube-account.${org}`, profile);
   }, [profile, org]);
@@ -208,7 +202,7 @@ function YoutubePanelBody({
     return await attempt(
       async () => {
         const target = row || expected;
-        if (!target) throw Error("저장할 항목이 없어요.");
+        if (!target) throw Error(t("There is nothing to save.", "저장할 항목이 없어요."));
         await mutateRecord(
           key,
           target.id,
@@ -218,7 +212,12 @@ function YoutubePanelBody({
         return true;
       },
       (e) => {
-        setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("The YouTube action could not be completed.", "유튜브 작업을 마치지 못했어요."),
+          ),
+        );
         return false;
       },
       () => {
@@ -228,7 +227,9 @@ function YoutubePanelBody({
   }
   async function navigate(target: string, kind: "play" | "catalog" | "login") {
     if (!profile) {
-      setError("먼저 재생할 계정 공간을 추가해 주세요.");
+      setError(
+        t("Add an account space for playback first.", "먼저 재생할 계정 공간을 추가해 주세요."),
+      );
       return;
     }
     const ref = kind === "play" ? playingId : catalogId;
@@ -245,7 +246,12 @@ function YoutubePanelBody({
         return id;
       },
       (e) => {
-        setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("The YouTube action could not be completed.", "유튜브 작업을 마치지 못했어요."),
+          ),
+        );
         return undefined;
       },
     );
@@ -260,13 +266,13 @@ function YoutubePanelBody({
     if (cached && Date.now() - cached.at < 300000) {
       setResults(cached.items);
       setLoading(false);
-      setCatalog({ id: "cached", label: "검색 결과 · 첫 페이지", url: target });
+      setCatalog({ id: "cached", url: target });
       return;
     }
     setResults([]);
     setLoading(true);
     const id = await navigate(target, "catalog");
-    if (id) setCatalog({ id, label: "검색 결과 · 첫 페이지", url: target });
+    if (id) setCatalog({ id, url: target });
     else setLoading(false);
   }
   function showList(p: Playlist) {
@@ -300,10 +306,7 @@ function YoutubePanelBody({
       inflight = true;
       return await attempt(
         async () => {
-          const data = await controlPage<CatalogPage>(
-            { addon, org: space, tab: catalog.id },
-            "catalog",
-          );
+          const data = await readPageCatalog({ addon, org: space, tab: catalog.id });
           if (!live) return;
           if (sameYoutubeCatalog(data.url, catalog.url) && data.items?.length) {
             setResults(data.items);
@@ -318,13 +321,23 @@ function YoutubePanelBody({
             }
           } else if (Date.now() >= deadline) {
             setLoading(false);
-            setError("곡을 찾지 못했어요. 영상 화면에서 로그인·검색 상태를 확인해 주세요.");
+            setError(
+              t(
+                "No tracks were found. Check your sign-in and search on the video screen.",
+                "곡을 찾지 못했어요. 영상 화면에서 로그인·검색 상태를 확인해 주세요.",
+              ),
+            );
           }
         },
         (e) => {
           if (live && Date.now() >= deadline) {
             setLoading(false);
-            setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
+            setError(
+              errorMessage(
+                e,
+                t("The YouTube action could not be completed.", "유튜브 작업을 마치지 못했어요."),
+              ),
+            );
           }
         },
         () => {
@@ -338,7 +351,7 @@ function YoutubePanelBody({
       live = false;
       clearInterval(timer);
     };
-  }, [addon, catalog, loading, active, visible, space, tab?.id]);
+  }, [addon, catalog, loading, active, visible, space, tab?.id, t]);
   async function playTrack(track: YoutubeTrack[] | YoutubeTrack, index = 0) {
     const song = Array.isArray(track) ? track[index] : track;
     if (!song) return;
@@ -358,22 +371,23 @@ function YoutubePanelBody({
   }
   async function control(action: string, value?: number) {
     if (!playTab) {
-      setError("재생할 곡을 선택해 주세요.");
+      setError(t("Choose a track to play.", "재생할 곡을 선택해 주세요."));
       return;
     }
     await attempt(
       async () => {
-        const v = await controlPage<Playback>(
-          { addon, org: space, tab: playTab.id },
-          action,
-          value,
-        );
+        const v = await controlPage({ addon, org: space, tab: playTab.id }, action, value);
         if (v.error) throw new Error(v.error);
         setPlayer(v);
         setError("");
       },
       (e) => {
-        setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("The YouTube action could not be completed.", "유튜브 작업을 마치지 못했어요."),
+          ),
+        );
       },
     );
   }
@@ -423,13 +437,10 @@ function YoutubePanelBody({
       inflight = true;
       return await attempt(
         async () => {
-          const state = await controlPage<Playback>({ addon, org: space, tab: playTabId }, "state");
+          const state = await controlPage({ addon, org: space, tab: playTabId }, "state");
           if (!live) return;
           if (state.ready && state.videoId === playRequest.id) {
-            const result = await controlPage<Playback>(
-              { addon, org: space, tab: playTabId },
-              "play",
-            );
+            const result = await controlPage({ addon, org: space, tab: playTabId }, "play");
             if (live) {
               setPlayer(result);
               setPlayRequest(null);
@@ -441,7 +452,12 @@ function YoutubePanelBody({
             if (attempts >= 25) {
               setPlayRequest(null);
               advancing.current = false;
-              setError("재생 준비가 지연돼요. 영상 화면에서 재생 버튼을 눌러 주세요.");
+              setError(
+                t(
+                  "Playback is taking longer than expected. Press play on the video screen.",
+                  "재생 준비가 지연돼요. 영상 화면에서 재생 버튼을 눌러 주세요.",
+                ),
+              );
             }
           }
         },
@@ -451,7 +467,12 @@ function YoutubePanelBody({
           if (attempts >= 25) {
             setPlayRequest(null);
             advancing.current = false;
-            setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
+            setError(
+              errorMessage(
+                e,
+                t("The YouTube action could not be completed.", "유튜브 작업을 마치지 못했어요."),
+              ),
+            );
           }
         },
         () => {
@@ -464,7 +485,7 @@ function YoutubePanelBody({
       live = false;
       clearInterval(timer);
     };
-  }, [addon, playTabId, playRequest, space]);
+  }, [addon, playTabId, playRequest, space, t]);
   const advanceIfEnded = useEffectEvent((now: Playback) => {
     if (!now.ended || advancing.current || !queue[cursor] || now.videoId !== queue[cursor].id)
       return;
@@ -472,7 +493,7 @@ function YoutubePanelBody({
       void playTrack(queue, cursor);
     } else move(1);
   });
-  const lastVideoId = useRef<string | undefined>(undefined);
+  const lastVideoId = useRef<string | null | undefined>(undefined);
   const syncVideoView = useEffectEvent((tabId: string) => {
     ignoreOptional(controlPage({ addon, org: space, tab: tabId }, "video_view", embedded ? 1 : 0));
   });
@@ -484,7 +505,7 @@ function YoutubePanelBody({
       if (inflight) return;
       inflight = true;
       await optionalRead(async () => {
-        const v = await controlPage<Playback>({ addon, org: space, tab: playTabId }, "state");
+        const v = await controlPage({ addon, org: space, tab: playTabId }, "state");
         if (live) {
           setPlayer(v);
           if (v.videoId !== lastVideoId.current) {
@@ -583,12 +604,14 @@ function YoutubePanelBody({
             !["www.youtube.com", "youtube.com", "music.youtube.com"].includes(parsed.hostname) ||
             !parsed.searchParams.get("list")
           )
-            throw new Error("YouTube 재생목록 주소를 확인해 주세요.");
+            throw new Error(
+              t("Check the YouTube playlist URL.", "YouTube 재생목록 주소를 확인해 주세요."),
+            );
           target = parsed.href;
         }
         const row: Playlist = {
           id: crypto.randomUUID(),
-          name: name.trim() || "재생목록",
+          name: name.trim() || t("Playlist", "재생목록"),
           createdAt: new Date().toISOString(),
           ...(target ? { url: target } : { tracks: [] }),
         };
@@ -604,7 +627,12 @@ function YoutubePanelBody({
         }
       },
       (e) => {
-        setError(errorMessage(e, "유튜브 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("The YouTube action could not be completed.", "유튜브 작업을 마치지 못했어요."),
+          ),
+        );
       },
     );
   }
@@ -667,18 +695,29 @@ function YoutubePanelBody({
   }
   const playShown = (id: string) => start(shown, id);
   function renderTrackList() {
-    if (loading) return <output>곡을 찾는 중…</output>;
-    if (!shown.length) return <p className="youtube-empty">검색한 곡을 이 목록에 추가해 주세요.</p>;
+    if (loading) return <output>{t("Finding tracks…", "곡을 찾는 중…")}</output>;
+    if (!shown.length)
+      return (
+        <p className="youtube-empty">
+          {t(
+            "Add tracks from your search to this playlist.",
+            "검색한 곡을 이 목록에 추가해 주세요.",
+          )}
+        </p>
+      );
     const targetTracks = playlists.find((p) => p.id === addTo)?.tracks;
     return (
       <>
         {!chosen?.tracks && (
           <Select
-            label="곡을 추가할 재생목록"
+            label={t("Playlist for new tracks", "곡을 추가할 재생목록")}
             value={addTo}
             onValueChange={setAddTo}
             options={[
-              { value: "", label: "추가할 티투이 재생목록 선택" },
+              {
+                value: "",
+                label: t("Choose a T2E playlist to add to", "추가할 티투이 재생목록 선택"),
+              },
               ...playlists.filter((p) => p.tracks).map((p) => ({ value: p.id, label: p.name })),
             ]}
           />
@@ -701,7 +740,7 @@ function YoutubePanelBody({
                     {current && (
                       <span className="youtube-current-track">
                         {player.paused ? <Pause size={12} /> : <AudioLines size={12} />}{" "}
-                        {playbackLabel(player)}
+                        {playbackLabel(player, t)}
                       </span>
                     )}
                   </span>
@@ -710,7 +749,9 @@ function YoutubePanelBody({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`${track.title} 목록에서 제거`}
+                    aria-label={t("Remove {title} from the playlist", "{title} 목록에서 제거", {
+                      title: track.title,
+                    })}
                     disabled={busy}
                     onClick={() => void removeTrack(track)}
                   >
@@ -720,7 +761,13 @@ function YoutubePanelBody({
                   <Button
                     variant="outline"
                     size="icon-sm"
-                    aria-label={saved ? `${track.title} 추가됨` : `${track.title} 목록에 추가`}
+                    aria-label={
+                      saved
+                        ? t("Added {title}", "{title} 추가됨", { title: track.title })
+                        : t("Add {title} to the playlist", "{title} 목록에 추가", {
+                            title: track.title,
+                          })
+                    }
                     disabled={!canAdd}
                     onClick={() => void addTrack(track)}
                   >
@@ -739,8 +786,12 @@ function YoutubePanelBody({
     <section className="youtube-section youtube-results">
       <div className="youtube-section-heading">
         <h3>
-          {chosen?.name || catalog?.label || "검색 결과"}
-          {shown.length ? ` · ${shown.length}곡` : ""}
+          {chosen?.name ||
+            catalog?.label ||
+            (catalog
+              ? t("Search results · First page", "검색 결과 · 첫 페이지")
+              : t("Search results", "검색 결과"))}
+          {shown.length ? t(" · {count} tracks", " · {count}곡", { count: shown.length }) : ""}
         </h3>
       </div>
       {renderTrackList()}
@@ -750,7 +801,7 @@ function YoutubePanelBody({
     return (
       <div className="tool-pane">
         <h2>YouTube</h2>
-        <p>재생할 계정 태그를 선택해 주세요.</p>
+        <p>{t("Choose an account tag for playback.", "재생할 계정 태그를 선택해 주세요.")}</p>
       </div>
     );
   return (
@@ -761,7 +812,7 @@ function YoutubePanelBody({
             {accountTag || <span />}
             <Select
               compact
-              label="재생목록"
+              label={t("Playlist", "재생목록")}
               value={selectedList}
               disabled={!profile}
               onOpenChange={setMenuOpen}
@@ -777,21 +828,29 @@ function YoutubePanelBody({
                 }
               }}
               options={[
-                { value: "", label: "재생목록 선택" },
+                { value: "", label: t("Choose a playlist", "재생목록 선택") },
                 ...playlists.map((p) => ({ value: p.id, label: p.name })),
-                { value: "__create__", label: "새 재생목록", icon: <Plus size={14} /> },
+                {
+                  value: "__create__",
+                  label: t("New playlist", "새 재생목록"),
+                  icon: <Plus size={14} />,
+                },
               ]}
             />
           </div>
         )}
         {active && (
           <div className="youtube-panel-heading">
-            <strong>{settingsOpen ? "YouTube 설정" : "YouTube"}</strong>
+            <strong>{settingsOpen ? t("YouTube settings", "YouTube 설정") : "YouTube"}</strong>
             <div className="youtube-heading-actions">
               <Button
                 variant="outline"
                 size="icon-sm"
-                aria-label={showBrowser ? "영상 화면 접기" : "영상 화면 펼치기"}
+                aria-label={
+                  showBrowser
+                    ? t("Collapse video", "영상 화면 접기")
+                    : t("Expand video", "영상 화면 펼치기")
+                }
                 aria-pressed={showBrowser}
                 disabled={!profile}
                 onClick={() => {
@@ -806,7 +865,11 @@ function YoutubePanelBody({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={settingsOpen ? "플레이어로 돌아가기" : "YouTube 설정"}
+                aria-label={
+                  settingsOpen
+                    ? t("Back to player", "플레이어로 돌아가기")
+                    : t("YouTube settings", "YouTube 설정")
+                }
                 onClick={() => setSettingsOpen((v) => !v)}
               >
                 {settingsOpen ? <ArrowLeft size={16} /> : <Settings2 size={16} />}
@@ -849,107 +912,50 @@ function YoutubePanelBody({
         </div>
         {active && !settingsOpen && (
           <>
-            <form
-              className="youtube-search"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void searchTracks(search);
-              }}
-            >
-              <Input
-                bare
-                aria-label="YouTube 검색"
-                placeholder="듣고 싶은 음악 검색"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="곡 검색"
-                disabled={!profile || !search.trim() || loading}
-              >
-                <Search size={16} />
-              </Button>
-            </form>
+            <TrackSearch
+              search={search}
+              setSearch={setSearch}
+              submit={searchTracks}
+              disabled={!profile || loading}
+            />
             {!chosen && resultsSection}
             <section className="youtube-playlist-create">
               {addingPlaylist && (
-                <div className="youtube-inline-add">
-                  <form
-                    className="youtube-form youtube-playlist-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void addPlaylist();
-                    }}
-                  >
-                    <Input
-                      aria-label="재생목록 이름"
-                      maxLength={120}
-                      placeholder="새 재생목록 이름"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                    <details>
-                      <summary>YouTube 재생목록 주소로 가져오기</summary>
-                      <Input
-                        aria-label="YouTube 재생목록 URL"
-                        placeholder="YouTube 재생목록 주소"
-                        value={url}
-                        onChange={(e) => setUrl(e.target.value)}
-                      />
-                    </details>
-                    <p className="youtube-empty">직접 만든 목록은 티투이에 저장돼요.</p>
-                    <div className="youtube-form-actions">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => setAddingPlaylist(false)}
-                      >
-                        취소
-                      </Button>
-                      <Button
-                        variant="outline"
-                        disabled={!ready || busy || (!name.trim() && !url.trim())}
-                      >
-                        만들기
-                      </Button>
-                    </div>
-                  </form>
-                </div>
+                <PlaylistForm
+                  name={name}
+                  url={url}
+                  setName={setName}
+                  setUrl={setUrl}
+                  disabled={!ready || busy}
+                  create={addPlaylist}
+                  cancel={() => setAddingPlaylist(false)}
+                />
               )}
               {!profiles.length && (
                 <Button variant="outline" onClick={() => setSettingsOpen(true)}>
-                  계정 연결
+                  {t("Connect account", "계정 연결")}
                 </Button>
               )}
             </section>
             {chosen && resultsSection}
             {!!queue.length && (
-              <details className="youtube-up-next">
-                <summary>재생 순서 · {queue.length - cursor}곡</summary>
-                {queue.slice(cursor).map((t, i) => (
-                  <MenuButton
-                    key={t.id}
-                    onClick={() => {
-                      setCursor(cursor + i);
-                      void playTrack(t);
-                    }}
-                  >
-                    {i === 0 ? "재생 중 · " : `${i + 1}. `}
-                    {t.title}
-                  </MenuButton>
-                ))}
-              </details>
+              <UpcomingTracks
+                queue={queue}
+                cursor={cursor}
+                play={(track, index) => {
+                  setCursor(index);
+                  void playTrack(track);
+                }}
+              />
             )}
           </>
         )}
         {active && settingsOpen && (
           <div className="youtube-settings">
             <section className="youtube-section">
-              <h3>계정</h3>
+              <h3>{t("Account", "계정")}</h3>
               <Select
-                label="YouTube 계정"
+                label={t("YouTube account", "YouTube 계정")}
                 value={profile}
                 onValueChange={(id) => {
                   void control("pause");
@@ -972,7 +978,9 @@ function YoutubePanelBody({
                 }}
                 options={profiles.map((p) => ({
                   value: p.id,
-                  label: `${p.name}${p.shared ? " · 공용" : ""}`,
+                  label: p.shared
+                    ? t("{name} · Shared", "{name} · 공용", { name: p.name })
+                    : p.name,
                 }))}
               />
               <Button
@@ -984,10 +992,10 @@ function YoutubePanelBody({
                 }}
               >
                 <ExternalLink size={14} />
-                YouTube에서 로그인
+                {t("Sign in to YouTube", "YouTube에서 로그인")}
               </Button>
               <details className="youtube-add-account">
-                <summary>계정 추가</summary>
+                <summary>{t("Add account", "계정 추가")}</summary>
                 <form
                   className="youtube-form"
                   onSubmit={(e) => {
@@ -996,30 +1004,30 @@ function YoutubePanelBody({
                   }}
                 >
                   <Input
-                    aria-label="YouTube 계정 이름"
+                    aria-label={t("YouTube account name", "YouTube 계정 이름")}
                     maxLength={80}
-                    placeholder="계정 이름"
+                    placeholder={t("Account name", "계정 이름")}
                     value={accountName}
                     onChange={(e) => setAccountName(e.target.value)}
                   />
                   <Button variant="outline" disabled={!ready || busy || !accountName.trim()}>
-                    추가
+                    {t("Add", "추가")}
                   </Button>
                 </form>
               </details>
             </section>
             <section className="youtube-section">
-              <h3>재생목록 관리</h3>
+              <h3>{t("Manage playlists", "재생목록 관리")}</h3>
               {playlists.map((p) => (
                 <div className="youtube-playlist-row" key={p.id}>
                   <span>{p.name}</span>
                   {p.shared ? (
-                    <small>공용</small>
+                    <small>{t("Shared", "공용")}</small>
                   ) : (
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`${p.name} 목록 삭제`}
+                      aria-label={t("Delete playlist {name}", "{name} 목록 삭제", { name: p.name })}
                       disabled={busy}
                       onClick={() => setDeleting(p)}
                     >
@@ -1029,24 +1037,15 @@ function YoutubePanelBody({
                 </div>
               ))}
               {deleting && (
-                <div className="youtube-delete-confirm" role="alert">
-                  <p>티투이에 저장한 목록을 삭제할까요? YouTube 원본은 유지돼요.</p>
-                  <div>
-                    <Button
-                      disabled={busy}
-                      onClick={() =>
-                        void saveRow(playlistKey, null, deleting).then((ok) => {
-                          if (ok) setDeleting(null);
-                        })
-                      }
-                    >
-                      삭제
-                    </Button>
-                    <Button variant="ghost" onClick={() => setDeleting(null)}>
-                      취소
-                    </Button>
-                  </div>
-                </div>
+                <DeletePlaylist
+                  busy={busy}
+                  cancel={() => setDeleting(null)}
+                  remove={() =>
+                    void saveRow(playlistKey, null, deleting).then((ok) => {
+                      if (ok) setDeleting(null);
+                    })
+                  }
+                />
               )}
             </section>
           </div>

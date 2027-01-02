@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,6 +9,8 @@ import { cargoEnv } from "../../scripts/cargo-target.mjs";
 import { isolatedEnv } from "../support/isolated-env.mjs";
 import { stopChild } from "../support/processes.mjs";
 import { waitScale } from "./wait-scale.mjs";
+export const FIXED_NOW = Date.UTC(2026, 0, 5, 3) / 1000;
+export const hostClock = (at) => ({ T2E_FIXTURE_CLOCK: String(at) });
 const cleanups = new WeakMap();
 export function cleanup(t, task) {
   let tasks = cleanups.get(t);
@@ -24,7 +26,7 @@ export function cleanup(t, task) {
   tasks.push(async () => task());
 }
 export function host(binary, root, env = {}) {
-  const proc = spawn(binary, [root], {
+  const proc = spawn(binary, [root, "-AppleLanguages", "(en-US)"], {
     env: isolatedEnv({ home: join(root, "test-home"), extra: { ...env, T2E_PROFILE_ROOT: root } }),
     stdio: ["pipe", "pipe", "inherit"],
     detached: true,
@@ -70,20 +72,9 @@ export function host(binary, root, env = {}) {
     },
   };
 }
-export function cleanupProfile(t, directory) {
-  let active;
-  cleanup(t, async () => {
-    await active?.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  return (bridge) => {
-    active = bridge;
-    return bridge;
-  };
-}
 let copies;
 const copied = new Map();
-export function privateCopy(binary, folder) {
+function privateCopy(binary, folder) {
   const key = `${folder ?? ""}\0${binary}`;
   if (copied.has(key)) return copied.get(key);
   if (!folder && !copies) {
@@ -151,7 +142,7 @@ export async function makeWorkspaceHost(t, env = {}) {
   return { ...bridge, root };
 }
 
-export async function workerEnv(data, docker) {
+async function workerEnv(data, docker) {
   let executable = docker;
   if (!executable) {
     executable = join(data, "failing-docker");
@@ -164,6 +155,36 @@ export async function workerEnv(data, docker) {
     );
   }
   return { T2E_WORKER_ROOT: data, T2E_WORKER_DOCKER: executable };
+}
+
+export async function cloudServer(t, { docker, clock } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "t2e-cloud-server-"));
+  const binary = buildWorkerBinary();
+  const data = join(root, "server");
+  await mkdir(data, { recursive: true });
+  const at = (now) => (now === undefined ? {} : { T2E_WORKER_CLOCK: String(now) });
+  const env = { ...(await workerEnv(data, docker)), ...at(clock) };
+  const service = spawn(binary, ["serve"], { env, stdio: "ignore" });
+  const stopped = new Promise((done) => service.once("close", done));
+  cleanup(t, async () => {
+    service.kill("SIGCONT");
+    service.kill();
+    await stopped;
+    await rm(root, { recursive: true, force: true });
+  });
+  const run = (args, input = "", now = clock) => {
+    const out = spawnSync(binary, args, { env: { ...env, ...at(now) }, input, encoding: "utf8" });
+    const reply = JSON.parse(out.stdout);
+    if (!reply.ok) throw Error(reply.error);
+    return reply.value;
+  };
+  return {
+    root,
+    binary,
+    run,
+    pause: () => service.kill("SIGSTOP"),
+    resume: () => service.kill("SIGCONT"),
+  };
 }
 
 export function buildWorkerBinary(folder) {

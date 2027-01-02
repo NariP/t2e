@@ -1,12 +1,13 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { useSession, useSyncedProjects } from "@/lib/bots";
 import { isDeploymentActivity } from "@/lib/deployment-activity";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage, optionalSync } from "@/lib/error-text";
-import { formatDateTime } from "@/lib/format";
 import { organizationName, useOrganizations } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
+import { currentText } from "@/lib/translation";
 import { useNow } from "@/lib/use-now";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { type Session, call, nativeWorkspace } from "@/lib/workspace";
@@ -21,152 +22,100 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatLink } from "./chat-link";
+import {
+  type DeploymentLink,
+  type Overview,
+  type Resource,
+  type Snapshot,
+  allowedHosts,
+  dashboardUi,
+  hasReleases,
+  isWorkflowService,
+  kindLabel,
+  moreInDashboard,
+  readSnapshot,
+  serviceTabs,
+  workflowTarget,
+} from "./deployment-dashboard-policy";
+import {
+  healthTones,
+  isIssue,
+  lastAttempt,
+  lastSuccess,
+  overviewError,
+} from "./deployment-dashboard-text-policy";
+import {
+  emptyChat,
+  emptySnapshotMessage,
+  lastResults,
+  partialList,
+  providers,
+  savedAccounts,
+  states,
+  when,
+} from "./deployment-dashboard-text-policy";
+
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
-import { StatusBadge, type StatusTone } from "./ui/status-badge";
+import { StatusBadge } from "./ui/status-badge";
 import { AppTabs } from "./ui/tabs";
 import { useWorkbench } from "./workbench";
 import "./deployment-dashboard.css";
 import { type BuildQueue, CloudBuildApprovals } from "./cloud-build-approvals";
 import { CloudReleaseDisclosure, CloudReleases, type ReleaseQueue } from "./cloud-releases";
-import { type ActionsData, GitHubActions } from "./github-actions";
+import { type ActionsData, GitHubActions as WorkflowRuns } from "./github-actions";
 import { ServerDeployment } from "./server-deployment";
-type Resource = {
-  id: string;
-  name: string;
-  kind: string;
-  state: string;
-  health: string;
-  region: string;
-  updatedAt: string | null;
-  url: string;
-  detail: string;
-};
-type DeploymentLink = {
-  id: string;
-  host: string;
-  label: string;
-  note: string;
-  server?: string | null;
-  github: null | { accountId: string; repo: string; workflowId: number; reference: string };
-};
-type Snapshot = {
-  deploymentLinks?: DeploymentLink[];
-  account: { id: string; org: string; service: string; label: string; kind: string };
-  target: string;
-  rows: Resource[];
-  groups: { kind: string; count?: number; error?: string | null; limited?: boolean }[];
-  checkedAt: string | null;
-  attemptedAt: string | null;
-  stale: boolean;
-  error?: string | null;
-  note?: string;
-  limited?: boolean;
-};
-type Overview = { org: string; accounts: Snapshot[] };
-const kinds: Record<string, string> = {
-  repository: "저장소",
-  project: "프로젝트",
-  services: "Cloud Run",
-  jobs: "Cloud Run 작업",
-  instances: "Compute VM",
-  instance: "Compute VM",
-  deployment: "배포",
-};
-const states: Record<string, string> = {
-  AVAILABLE: "접근 가능",
-  ARCHIVED: "보관됨",
-  READY: "준비됨",
-  ERROR: "배포 실패",
-  BUILDING: "빌드 중",
-  QUEUED: "대기",
-  INITIALIZING: "준비 중",
-  CANCELED: "취소",
-  RUNNING: "실행 중",
-  STOPPED: "중지",
-  TERMINATED: "종료",
-  TERMINATING: "종료 중",
-  STOPPING: "중지 중",
-  STARTING: "시작 중",
-  PROVISIONING: "생성 중",
-  STAGING: "준비 중",
-  UPDATING: "갱신 중",
-  NOT_READY: "준비 안 됨",
-  UNKNOWN: "확인 필요",
-  NO_EXECUTION_DATA: "실행 정보 없음",
-  SUCCEEDED: "실행 성공",
-  FAILED: "실행 실패",
-  ACTIVE: "활성",
-  DELETE_REQUESTED: "삭제 대기",
-};
-const when = (at: string | null) =>
-  at
-    ? formatDateTime(at, {
-        month: "numeric",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "조회 전";
-const isIssue = (s: Snapshot) =>
-  !!s.error || s.groups?.some((g) => !!g.error) || s.rows?.some((r) => r.health === "error");
+
+function isWorkflowResult(
+  result: Snapshot | Overview | BuildQueue | ActionsData | ReleaseQueue,
+): result is ActionsData {
+  return "kind" in result && result.kind === dashboardUi.workflowKind;
+}
+
 function safeConsole(url: string) {
   try {
     const u = new URL(url);
-    return u.protocol === "https:" &&
-      ["console.cloud.google.com", "cloud.oracle.com", "vercel.com", "github.com"].includes(
-        u.hostname,
-      ) &&
-      !u.username &&
-      !u.password
+    return u.protocol === "https:" && allowedHosts.has(u.hostname) && !u.username && !u.password
       ? u.href
       : undefined;
   } catch {
     return undefined;
   }
 }
-const healthTones: Record<string, StatusTone> = {
-  healthy: "success",
-  progress: "info",
-  error: "error",
-};
 function State({ row }: { row: Resource }) {
+  const t = useText();
   return (
     <StatusBadge tone={healthTones[row.health] ?? "neutral"}>
-      {states[row.state] || row.state || "확인 필요"}
+      {states(t)[row.state] || row.state || t("Needs attention", "확인 필요")}
     </StatusBadge>
   );
 }
 function Counts({ items }: { items: Snapshot[] }) {
+  const t = useText();
   const resources = items
     .flatMap((s) => s.rows || [])
-    .filter((r) => !["project", "repository"].includes(r.kind));
+    .filter((r) => !dashboardUi.parents.includes(r.kind));
   return (
     <div className="deployment-counts">
       <span>
-        <b>{items.length}</b> 연결
+        <b>{items.length}</b> {t("Connections", "연결")}
       </span>
       <span>
-        <b>{resources.length}</b> 조회된 항목
+        <b>{resources.length}</b> {t("Items found", "조회된 항목")}
       </span>
       <span className={items.some(isIssue) ? "attention" : ""}>
-        <b>{items.filter(isIssue).length}</b> 확인 필요
+        <b>{items.filter(isIssue).length}</b> {t("Needs attention", "확인 필요")}
       </span>
     </div>
   );
-}
-function emptySnapshotMessage(snapshot: Snapshot) {
-  if (snapshot.error || snapshot.groups?.some((group) => group.error))
-    return "조회하지 못했어요. 연결과 권한을 확인해 주세요.";
-  if (snapshot.checkedAt) return "조회한 범위에 항목이 없어요.";
-  return "새로고침하면 실제 상태를 가져와요.";
 }
 function Rows({
   snapshot,
   compact = false,
   onProject,
 }: { snapshot: Snapshot; compact?: boolean; onProject?: (id: string) => void }) {
+  const t = useText();
   const [expanded, setExpanded] = useState(false);
   const rows = snapshot.rows || [];
   const limit = compact ? 4 : 8;
@@ -177,7 +126,7 @@ function Rows({
         {visible.map((r) => (
           <div className="deployment-row" key={r.id}>
             <div className="deployment-row-main">
-              {["project", "repository"].includes(r.kind) && onProject ? (
+              {dashboardUi.parents.includes(r.kind) && onProject ? (
                 <Button
                   variant="link"
                   size="sm"
@@ -191,16 +140,19 @@ function Rows({
                 <strong>{r.name || r.id}</strong>
               )}
               <span>
-                {kinds[r.kind] || r.kind}
+                {kindLabel(r.kind) || r.kind}
                 {r.region && ` · ${r.region}`}
               </span>
-              {r.detail && !["project", "repository"].includes(r.kind) && <small>{r.detail}</small>}
+              {r.detail && !dashboardUi.parents.includes(r.kind) && <small>{r.detail}</small>}
             </div>
             <div className="deployment-row-end">
               <State row={r} />
-              {r.updatedAt && <time dateTime={r.updatedAt}>{when(r.updatedAt)}</time>}
+              {r.updatedAt && <time dateTime={r.updatedAt}>{when(t, r.updatedAt)}</time>}
               {safeConsole(r.url) && (
-                <ChatLink href={safeConsole(r.url)} title={`${r.name} 콘솔 열기`}>
+                <ChatLink
+                  href={safeConsole(r.url)}
+                  title={t("Open the console for {name}", "{name} 콘솔 열기", { name: r.name })}
+                >
                   <ArrowUpRight size={15} />
                 </ChatLink>
               )}
@@ -210,15 +162,15 @@ function Rows({
       </div>
       {rows.length > visible.length && (
         <Button variant="ghost" size="sm" onClick={() => setExpanded(true)}>
-          더 보기 · {rows.length - visible.length}개
+          {t("Show more · {count}", "더 보기 · {count}개", { count: rows.length - visible.length })}
         </Button>
       )}
       {expanded && rows.length > limit && (
         <Button variant="ghost" size="sm" onClick={() => setExpanded(false)}>
-          접기
+          {t("Collapse", "접기")}
         </Button>
       )}
-      {!rows.length && <p className="deployment-empty">{emptySnapshotMessage(snapshot)}</p>}
+      {!rows.length && <p className="deployment-empty">{emptySnapshotMessage(t, snapshot)}</p>}
     </>
   );
 }
@@ -227,6 +179,7 @@ function SnapshotBody({
   onProject,
   compact = false,
 }: { snapshot: Snapshot; onProject?: (id: string) => void; compact?: boolean }) {
+  const t = useText();
   const clock = useNow(60000);
   const stale =
     snapshot.stale ||
@@ -235,16 +188,20 @@ function SnapshotBody({
   return (
     <>
       <div className="deployment-freshness">
-        <time>마지막 성공 {when(snapshot.checkedAt)}</time>
-        {stale && <StatusBadge tone="warning">최신 확인 필요</StatusBadge>}
-        {snapshot.error && snapshot.checkedAt && <StatusBadge>이전 조회 결과</StatusBadge>}
+        <time>{lastSuccess(t, snapshot.checkedAt)}</time>
+        {stale && (
+          <StatusBadge tone="warning">{t("Check for updates", "최신 확인 필요")}</StatusBadge>
+        )}
+        {snapshot.error && snapshot.checkedAt && (
+          <StatusBadge>{t("Previous results", "이전 조회 결과")}</StatusBadge>
+        )}
       </div>
       {snapshot.error && (
         <ErrorLine>
           <TriangleAlert size={15} />
           <span>
             {snapshot.error}
-            {snapshot.attemptedAt && <small>조회 시도 {when(snapshot.attemptedAt)}</small>}
+            {snapshot.attemptedAt && <small>{lastAttempt(t, snapshot.attemptedAt)}</small>}
           </span>
         </ErrorLine>
       )}
@@ -255,18 +212,18 @@ function SnapshotBody({
           <ErrorLine key={g.kind}>
             <TriangleAlert size={14} />
             <span>
-              {kinds[g.kind] || g.kind}: {g.error}
+              {kindLabel(g.kind) || g.kind}: {g.error}
             </span>
           </ErrorLine>
         ))}
       {snapshot.note && (
         <details className="deployment-explanation">
-          <summary>조회 범위</summary>
+          <summary>{t("Scope", "조회 범위")}</summary>
           <p>{snapshot.note}</p>
         </details>
       )}
       {(snapshot.limited || snapshot.groups?.some((g) => g.limited)) && (
-        <p className="deployment-note">일부 목록만 표시했어요. 전체는 콘솔에서 확인하세요.</p>
+        <p className="deployment-note">{partialList(t)}</p>
       )}
     </>
   );
@@ -276,70 +233,78 @@ function ServerDeployments({
   org,
   canExecute,
 }: { snapshot: Snapshot; org: string; canExecute: boolean }) {
+  const t = useText();
   const [opened, setOpened] = useState("");
   if (!snapshot.deploymentLinks?.length) return null;
-  function renderDeploymentAction(t: DeploymentLink) {
-    if (t.github) {
-      const isOpen = opened === t.id;
+  function renderDeploymentAction(
+    target: DeploymentLink,
+    workflow: ReturnType<typeof workflowTarget>,
+  ) {
+    if (workflow) {
+      const isOpen = opened === target.id;
       return (
         <Button
           size="sm"
           variant="outline"
           aria-expanded={isOpen}
-          onClick={() => setOpened(isOpen ? "" : t.id)}
+          onClick={() => setOpened(isOpen ? "" : target.id)}
         >
-          {isOpen ? "접기" : "배포·승인"}
+          {isOpen ? t("Collapse", "접기") : t("Deploy and approve", "배포·승인")}
         </Button>
       );
     }
-    if (!t.server) return <span className="deployment-note">연결 안 됨</span>;
+    if (!target.server)
+      return <span className="deployment-note">{t("Not connected", "연결 안 됨")}</span>;
     return (
       <ServerDeployment
-        key={`${org}:${t.id}`}
+        key={`${org}:${target.id}`}
         org={org}
         accountId={snapshot.account.id}
-        target={t.server}
-        label={t.label}
+        target={target.server}
+        label={target.label}
         canExecute={canExecute}
       />
     );
   }
   return (
     <div className="server-deployments">
-      <h4>서버 앱 배포</h4>
-      {snapshot.deploymentLinks.map((t) => (
-        <section key={t.id} className="server-deployment">
-          <header>
-            <div>
-              <strong>{t.label}</strong>
-              <small>
-                {t.host}
-                {t.github && ` · ${t.github.reference}`}
-              </small>
-            </div>
-            {renderDeploymentAction(t)}
-          </header>
-          <details className="deployment-explanation">
-            <summary>배포 방식</summary>
-            <p>{t.note}</p>
-          </details>
-          {opened === t.id && t.github && (
-            <GitHubActions
-              key={`${org}:${t.id}`}
-              org={org}
-              accountId={t.github.accountId}
-              repo={t.github.repo}
-              preset={{
-                workflowId: t.github.workflowId,
-                reference: t.github.reference,
-                host: t.host,
-                label: t.label,
-              }}
-              canExecute={canExecute}
-            />
-          )}
-        </section>
-      ))}
+      <h4>{t("Deploy server apps", "서버 앱 배포")}</h4>
+      {snapshot.deploymentLinks.map((target) => {
+        const workflow = workflowTarget(target);
+        return (
+          <section key={target.id} className="server-deployment">
+            <header>
+              <div>
+                <strong>{target.label}</strong>
+                <small>
+                  {target.host}
+                  {workflow && ` · ${workflow.reference}`}
+                </small>
+              </div>
+              {renderDeploymentAction(target, workflow)}
+            </header>
+            <details className="deployment-explanation">
+              <summary>{t("Deployment method", "배포 방식")}</summary>
+              <p>{target.note}</p>
+            </details>
+            {opened === target.id && workflow && (
+              <WorkflowRuns
+                key={`${org}:${target.id}`}
+                org={org}
+                accountId={workflow.accountId}
+                repo={workflow.repo}
+                preset={{
+                  workflowId: workflow.workflowId,
+                  reference: workflow.reference,
+                  host: target.host,
+                  label: target.label,
+                }}
+                canExecute={canExecute}
+              />
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -356,6 +321,7 @@ export function DeploymentDashboard({
   canExecute?: boolean;
   context?: DeploymentContext;
 }) {
+  const t = useText();
   const orgs = useOrganizations();
   const [data, setData] = useState<Overview>({ org, accounts: [] });
   const [detail, setDetail] = useState<Snapshot | null>(null);
@@ -373,19 +339,19 @@ export function DeploymentDashboard({
     const gen = generation.current;
     await attempt(
       async () => {
-        const v = await call<Overview>("deployment_dashboard", {
+        const v = await call("deployment_dashboard", {
           org,
           accountId: null,
           target: null,
           refresh: false,
         });
         if (gen === generation.current) {
-          setData(v);
+          setData({ ...v, accounts: v.accounts.map(readSnapshot) });
           setError("");
         }
       },
       (e) => {
-        if (gen === generation.current) setError(errorMessage(e, "배포 상황을 불러오지 못했어요."));
+        if (gen === generation.current) setError(errorMessage(e, overviewError(currentText())));
       },
       () => {
         if (gen === generation.current) setLoading(false);
@@ -426,12 +392,14 @@ export function DeploymentDashboard({
     setBusy((old) => new Set([...old, key]));
     return await attempt(
       async () => {
-        const result = await call<Snapshot>("deployment_dashboard", {
-          org,
-          accountId: s.account.id,
-          target,
-          refresh: true,
-        });
+        const result = readSnapshot(
+          await call("deployment_dashboard", {
+            org,
+            accountId: s.account.id,
+            target,
+            refresh: true,
+          }),
+        );
         if (gen !== generation.current) return;
         if (target) {
           if (detailTarget.current === key) setDetail(result);
@@ -443,7 +411,7 @@ export function DeploymentDashboard({
         return result;
       },
       (e) => {
-        if (gen === generation.current) setError(errorMessage(e, "배포 상황을 불러오지 못했어요."));
+        if (gen === generation.current) setError(errorMessage(e, overviewError(currentText())));
       },
       () => {
         if (gen === generation.current)
@@ -456,7 +424,7 @@ export function DeploymentDashboard({
     );
   };
   const project = async (s: Snapshot, id: string) => {
-    if (s.account.service === "github") {
+    if (isWorkflowService(s.account.service)) {
       setDetail({ ...s, target: id });
       return;
     }
@@ -472,23 +440,23 @@ export function DeploymentDashboard({
       attemptedAt: null,
       stale: true,
       error: null,
-      note: "프로젝트 상태를 조회하고 있어요.",
+      note: t("Checking the project status.", "프로젝트 상태를 조회하고 있어요."),
     };
     setDetail(empty);
     return await attempt(
       async () => {
-        const cached = await call<Snapshot>("deployment_dashboard", {
+        const cached = await call("deployment_dashboard", {
           org,
           accountId: s.account.id,
           target: id,
           refresh: false,
         });
         if (gen !== generation.current || detailTarget.current !== key) return;
-        setDetail(cached);
+        setDetail(readSnapshot(cached));
         await refresh(s, id);
       },
       (e) => {
-        if (gen === generation.current) setError(errorMessage(e, "배포 상황을 불러오지 못했어요."));
+        if (gen === generation.current) setError(errorMessage(e, overviewError(currentText())));
       },
     );
   };
@@ -524,10 +492,13 @@ export function DeploymentDashboard({
     if (gen === generation.current) setBatch(false);
   };
   return (
-    <section className="deployment-dashboard" aria-label="배포 상황판">
+    <section
+      className="deployment-dashboard"
+      aria-label={t("Deployment dashboard", "배포 대시보드")}
+    >
       <header className="deployment-heading">
         <div>
-          <h2>배포 상황판</h2>
+          <h2>{t("Deployment dashboard", "배포 대시보드")}</h2>
         </div>
         <Button
           variant="outline"
@@ -536,11 +507,11 @@ export function DeploymentDashboard({
           onClick={() => void refreshAll()}
         >
           <RefreshCw size={14} className={batch ? "deployment-spin" : ""} />
-          {batch ? "조회 중" : "전체 새로고침"}
+          {batch ? t("Checking", "조회 중") : t("Refresh all", "전체 새로고침")}
         </Button>
       </header>
       {!usable ? (
-        <p className="deployment-empty">Mac 티투이 앱에서 저장된 배포 계정을 조회할 수 있어요.</p>
+        <p className="deployment-empty">{savedAccounts(t)}</p>
       ) : (
         <>
           <Counts items={scopedAccounts} />
@@ -549,23 +520,15 @@ export function DeploymentDashboard({
               className="deployment-tabs"
               value={filter}
               onValueChange={(v) => setFilter(v as typeof filter)}
-              label="배포 서비스"
-              items={(
-                [
-                  ["all", "전체"],
-                  ["gcp", "GCP"],
-                  ["github", "GitHub Actions"],
-                  ["vercel", "Vercel"],
-                  ["oci", "Oracle"],
-                ] as const
-              ).map(([id, label]) => ({ id, label }))}
+              label={t("Deployment service", "배포 서비스")}
+              items={[{ id: "all", label: t("All", "전체") }, ...serviceTabs()]}
             />
             <label className="deployment-search">
               <Search size={15} />
               <Input
                 bare
-                aria-label="배포 검색"
-                placeholder="계정 또는 서비스 검색"
+                aria-label={t("Search deployments", "배포 검색")}
+                placeholder={t("Search accounts or services", "계정 또는 서비스 검색")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -575,11 +538,11 @@ export function DeploymentDashboard({
               checked={issues}
               onChange={(on) => setIssues(on)}
             >
-              확인 필요만
+              {t("Needs attention only", "확인 필요만")}
             </Checkbox>
           </div>
           <ErrorLine>{error}</ErrorLine>
-          {loading && <output>저장된 상태를 불러오는 중…</output>}
+          {loading && <output>{t("Loading saved status…", "저장된 상태를 불러오는 중…")}</output>}
           {active && !detail && usable && org !== "all" && (
             <ServerDeployment key={org} org={org} canExecute={canExecute} />
           )}
@@ -595,14 +558,14 @@ export function DeploymentDashboard({
                   }}
                 >
                   <ArrowLeft size={14} />
-                  목록
+                  {t("List", "목록")}
                 </Button>
                 <strong>{detail.target}</strong>
-                {detail.account.service !== "github" && (
+                {!isWorkflowService(detail.account.service) && (
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label="프로젝트 상태 새로고침"
+                    aria-label={t("Refresh project status", "프로젝트 상태 새로고침")}
                     disabled={busy.has(`${detail.account.id}:${detail.target}`)}
                     onClick={() => void refresh(detail, detail.target)}
                   >
@@ -611,10 +574,10 @@ export function DeploymentDashboard({
                 )}
               </div>
               {busy.has(`${detail.account.id}:${detail.target}`) && (
-                <output>서비스·작업·VM 조회 중…</output>
+                <output>{t("Checking services, jobs and VMs…", "서비스·작업·VM 조회 중…")}</output>
               )}
-              {detail.account.service === "github" ? (
-                <GitHubActions
+              {isWorkflowService(detail.account.service) ? (
+                <WorkflowRuns
                   canExecute={canExecute}
                   key={`${org}:${detail.account.id}:${detail.target}`}
                   org={org}
@@ -642,13 +605,15 @@ export function DeploymentDashboard({
                     <div>
                       <h3>{s.account.label}</h3>
                       {s.account.org !== org && (
-                        <small>{organizationName(s.account.org, orgs)}</small>
+                        <small>{organizationName(s.account.org, t, orgs)}</small>
                       )}
                     </div>
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`${s.account.label} 새로고침`}
+                      aria-label={t("Refresh {account}", "{account} 새로고침", {
+                        account: s.account.label,
+                      })}
                       disabled={busy.has(`${s.account.id}:`)}
                       onClick={() => void refresh(s)}
                     >
@@ -657,8 +622,8 @@ export function DeploymentDashboard({
                       />
                     </Button>
                   </header>
-                  {busy.has(`${s.account.id}:`) && <output>조회 중…</output>}
-                  {!context && s.account.service === "github" && (
+                  {busy.has(`${s.account.id}:`) && <output>{t("Checking…", "조회 중…")}</output>}
+                  {!context && isWorkflowService(s.account.service) && (
                     <form
                       className="build-region"
                       onSubmit={(e) => {
@@ -669,16 +634,20 @@ export function DeploymentDashboard({
                       }}
                     >
                       <label>
-                        저장소 직접 열기
+                        {t("Open a repository directly", "저장소 직접 열기")}
                         <Input
                           name="repo"
-                          aria-label={`${s.account.label} 저장소 주소`}
-                          placeholder="owner/repository"
+                          aria-label={t(
+                            "Repository address for {account}",
+                            "{account} 저장소 주소",
+                            { account: s.account.label },
+                          )}
+                          placeholder={"owner/repository" as const}
                           required
                         />
                       </label>
                       <Button size="sm" variant="outline">
-                        열기
+                        {t("Open", "열기")}
                       </Button>
                     </form>
                   )}
@@ -689,7 +658,7 @@ export function DeploymentDashboard({
                     org={org}
                     canExecute={canExecute}
                   />
-                  {!context && ["vercel", "oci"].includes(s.account.service) && (
+                  {!context && hasReleases(s.account.service) && (
                     <CloudReleaseDisclosure
                       key={`${org}:${s.account.id}`}
                       org={org}
@@ -700,7 +669,7 @@ export function DeploymentDashboard({
                   )}
                   {s.error && onAccounts && (
                     <Button variant="ghost" size="sm" onClick={onAccounts}>
-                      계정·금고에서 연결 확인
+                      {t("Check the connection in Accounts & Vault", "계정·금고에서 연결 확인")}
                       <ChevronRight size={14} aria-hidden="true" />
                     </Button>
                   )}
@@ -711,17 +680,17 @@ export function DeploymentDashboard({
           {!loading && !data.accounts.length && (
             <div className="deployment-empty">
               <Cloud size={24} />
-              <strong>배포 계정을 연결해 주세요</strong>
-              <p>계정·금고의 GitHub·GCP·Oracle CLI 계정이나 Vercel 토큰을 사용해요.</p>
+              <strong>{t("Connect a deployment account", "배포 계정을 연결해 주세요")}</strong>
+              <p>{providers(t)}</p>
               {onAccounts && (
                 <Button variant="outline" size="sm" onClick={onAccounts}>
-                  계정·금고 열기
+                  {t("Open Accounts & Vault", "계정·금고 열기")}
                 </Button>
               )}
             </div>
           )}
           {!!data.accounts.length && !items.length && !detail && (
-            <p className="deployment-empty">현재 대화와 연결된 배포 항목이 없어요.</p>
+            <p className="deployment-empty">{emptyChat(t)}</p>
           )}
         </>
       )}
@@ -763,6 +732,7 @@ export function DeploymentChatCard({
   canExecute = true,
   onOpen,
 }: { session?: Session; canExecute?: boolean; onOpen?: () => void }) {
+  const t = useText();
   const { open } = useWorkbench();
   const projects = useSyncedProjects();
   const context = { project: projects.find((p) => p.id === session?.projectId), session };
@@ -780,9 +750,9 @@ export function DeploymentChatCard({
         context={context}
       />
     );
-  if ("kind" in result && result.kind === "github-actions")
+  if (isWorkflowResult(result))
     return (
-      <GitHubActions
+      <WorkflowRuns
         canExecute={canExecute}
         key={`${result.org}:${result.account.id}:${result.repo}`}
         org={result.org}
@@ -802,21 +772,24 @@ export function DeploymentChatCard({
         initial={result}
       />
     );
-  const deployment = result as Snapshot | Overview;
+  const deployment = result;
   const items = scopeDeployments(
     "accounts" in deployment ? deployment.accounts : [deployment],
     context,
   );
   if (!items.length) return null;
   return (
-    <aside className="deployment-chat" aria-label="채팅 배포 상황판">
+    <aside
+      className="deployment-chat"
+      aria-label={t("Deployment dashboard in chat", "채팅 배포 대시보드")}
+    >
       <header>
         <span>
           <Cloud size={17} />
-          배포 상황
+          {t("Deployment status", "배포 상황")}
         </span>
         <Button size="sm" variant="ghost" onClick={() => (onOpen ? onOpen() : open("deployments"))}>
-          상황판 열기
+          {t("Open dashboard", "대시보드 열기")}
           <ChevronRight size={14} aria-hidden="true" />
         </Button>
       </header>
@@ -837,9 +810,9 @@ export function DeploymentChatCard({
         </div>
       ))}
       {items.length > 3 && (
-        <p className="deployment-note">나머지 {items.length - 3}개 연결은 상황판에서 확인하세요.</p>
+        <p className="deployment-note">{moreInDashboard(t, items.length - 3)}</p>
       )}
-      <p className="deployment-note">최근 도구 조회 결과 · 실시간 모니터링이 아니에요.</p>
+      <p className="deployment-note">{lastResults(t)}</p>
     </aside>
   );
 }

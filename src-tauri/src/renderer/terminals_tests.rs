@@ -1,5 +1,6 @@
 use super::*;
 use crate::workspace::model;
+use serde_json::{json, Value};
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -36,22 +37,11 @@ fn profile(org: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
 }
 
 fn output(terminals: &Terminals, id: &str, needle: &str) -> String {
-    let mut shown = String::new();
-    for _ in 0..200 {
+    crate::test_support::until(&format!("terminal output with {needle}"), || {
         let read = terminals.read(id, 0).unwrap();
-        let bytes: Vec<u8> = read["bytes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|b| b.as_u64().unwrap() as u8)
-            .collect();
-        shown = String::from_utf8_lossy(&bytes).into_owned();
-        if shown.contains(needle) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    shown
+        let shown = String::from_utf8_lossy(&read.bytes).into_owned();
+        shown.contains(needle).then_some(shown)
+    })
 }
 
 #[test]
@@ -71,9 +61,19 @@ fn a_chosen_vault_key_reaches_only_that_program_and_its_value_is_hidden_in_outpu
             ],
             &TestKey,
             &keys,
+            Language::English,
         )
         .unwrap();
     let shown = output(&terminals, &id, "end-of-output");
+    let read = terminals.read(&id, u64::MAX).unwrap();
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        json!({"reset":false,"next":read.next,"bytes":[],"running":true})
+    );
+    assert_eq!(
+        serde_json::to_value(terminals.list(&project).unwrap()).unwrap(),
+        json!([{"id":id,"provider":"shell","running":true}])
+    );
     assert!(shown.contains("[REDACTED]"), "{shown}");
     assert!(!shown.contains(SECRET), "{shown}");
     assert!(std::env::var_os("EXAMPLE_API_KEY").is_none());
@@ -92,11 +92,12 @@ fn a_key_from_another_account_tag_or_with_a_plain_name_is_refused_before_startin
             &[],
             &TestKey,
             &serde_json::from_value::<Vec<Selection>>(keys).unwrap(),
+            Language::English,
         )
     };
     assert!(start(json!([{"name":"EXAMPLE_API_KEY","accountId":ACCOUNT}])).is_err());
     assert!(start(json!([{"name":"PATH","id":ACCOUNT}])).is_err());
-    assert_eq!(terminals.list(&project).unwrap(), json!([]));
+    assert!(terminals.list(&project).unwrap().is_empty());
 }
 
 #[test]
@@ -107,33 +108,65 @@ fn login_code_requires_owned_silent_unchanged_prompt_and_never_echoes() {
     cmd.cwd(dir.path());
     cmd.args([
         "-c",
-        "stty -echo; printf 'Login code: '; read -r code; [ \"$code\" = '7Q4X19' ] && touch accepted; printf '%s' \"$code\"; sleep 0.1; printf ' Welcome back'; sleep 0.1",
+        "stty -echo; printf 'Login code: '; read -r code; [ \"$code\" = '7Q4X19' ] && touch accepted; printf '%s' \"$code\"; while [ ! -e echoed ]; do sleep 0.05; done; printf ' Welcome back'",
     ]);
     let id = t
-        .spawn(cmd, "p".into(), "shell".into(), None, Mask::new(vec![]))
+        .spawn(
+            cmd,
+            "p".into(),
+            "shell".into(),
+            None,
+            Mask::new(vec![]),
+            Language::English,
+        )
         .unwrap();
     t.bind_thread(&id, "one").unwrap();
-    let target = (0..150)
-        .find_map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            t.code_target(&id, "p", "one").ok()
-        })
-        .unwrap();
+    let target = crate::test_support::until("the terminal to ask for the code", || {
+        t.code_target(&id, "p", "one").ok()
+    });
     assert!(t.code_target(&id, "p", "two").is_err());
     assert!(t.code_target(&id, "other", "one").is_err());
     t.fill_code(&id, &target, "7Q4X19").unwrap();
     assert!(t.fill_code(&id, &target, "7Q4X19").is_err());
-    for _ in 0..150 {
-        if t.get(&id).unwrap().done.load(Ordering::Acquire) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    let shown = || String::from_utf8_lossy(&t.read(&id, 0).unwrap().bytes).into_owned();
+    crate::test_support::until_true("the echoed code to be covered", || {
+        shown().contains("[REDACTED]")
+    });
+    std::fs::write(dir.path().join("echoed"), "").unwrap();
+    crate::test_support::until_true("the terminal to finish", || {
+        t.get(&id).unwrap().done.load(Ordering::Acquire)
+    });
     assert!(dir.path().join("accepted").exists());
     let data = t.read(&id, 0).unwrap();
-    let bytes: Vec<u8> = serde_json::from_value(data["bytes"].clone()).unwrap();
+    let bytes = data.bytes;
     let shown = String::from_utf8_lossy(&bytes);
     assert!(!shown.contains("7Q4X19"));
     assert!(shown.contains("[REDACTED] Welcome back"), "{shown}");
     t.shutdown();
+}
+
+#[test]
+fn terminal_errors_for_the_screen_follow_the_display_language() {
+    let terminals = Terminals::default();
+    let gone = |language| terminals.read_in("missing", 0, language).err().unwrap();
+    assert_eq!(gone(Language::English), "The terminal has closed.");
+    assert_eq!(gone(Language::Korean), "터미널이 종료되었습니다.");
+    let closed = |language| terminals.close_in("missing", language).unwrap_err();
+    assert_eq!(closed(Language::English), "The terminal can't be found.");
+    assert_eq!(closed(Language::Korean), "터미널이 없습니다.");
+    let size = |language| terminals.resize("missing", 1, 1, language).unwrap_err();
+    assert_eq!(size(Language::English), "The terminal size is not valid.");
+    assert_eq!(size(Language::Korean), "터미널 크기 오류");
+    let long = "x".repeat(70_000);
+    let typed = |language| terminals.write_in("missing", &long, language).unwrap_err();
+    assert_eq!(typed(Language::English), "The input is too long.");
+    assert_eq!(typed(Language::Korean), "입력이 너무 깁니다.");
+    assert_eq!(
+        personal_refusal(Language::English),
+        "Personal terminals are turned off in an isolated profile."
+    );
+    assert_eq!(
+        personal_refusal(Language::Korean),
+        "격리된 프로필에서 개인 터미널은 비활성화됩니다."
+    );
 }

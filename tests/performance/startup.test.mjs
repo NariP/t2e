@@ -1,19 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { installDirect } from "../desktop/addon-helpers.mjs";
 import { openApp } from "../desktop/app.mjs";
 import { dom } from "../desktop/conversation-helpers.mjs";
-import { buildFixtureBinary, cleanup, host } from "../desktop/fixture-host.mjs";
+import { makeWorkspaceHost } from "../desktop/fixture-host.mjs";
 
 async function populatedProfile(t) {
-  const root = await mkdtemp(join(tmpdir(), "t2e-startup-"));
-  cleanup(t, () => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, "fixture-marker"), "synthetic");
-  const seed = host(buildFixtureBinary("workspace-fixture"), root);
+  const seed = await makeWorkspaceHost(t);
+  const { root } = seed;
   const act = (request) => seed.invoke("workspace_mutate", { request });
   await act({ kind: "newBot", org: "personal", name: "Summary bot" });
   const project = await act({ kind: "connectProject", org: "personal", path: root });
@@ -21,8 +18,8 @@ async function populatedProfile(t) {
   const db = new DatabaseSync(join(root, "workspace.sqlite3"));
   try {
     db.exec("BEGIN");
-    const thread = db.prepare("INSERT INTO threads(id,space,title) VALUES(?,?,?)");
-    const message = db.prepare("INSERT INTO messages(thread,role,body) VALUES(?,'user',?)");
+    const thread = db.prepare("INSERT INTO threads(id,space_id,title) VALUES(?,?,?)");
+    const message = db.prepare("INSERT INTO messages(thread_id,role,body) VALUES(?,'user',?)");
     for (let i = 0; i < 40; i++) {
       const id = i.toString(16).padStart(32, "0");
       thread.run(id, project.id, `Test conversation ${i}`);
@@ -46,7 +43,7 @@ test("starting a populated profile and browsing 40 conversations loads zero mess
   const transferred = [];
   const app = await openApp(t, {
     root,
-    language: "ko",
+    language: "en",
     visible: true,
     commands: {
       async workspace_query(args, forward) {
@@ -57,22 +54,22 @@ test("starting a populated profile and browsing 40 conversations loads zero mess
     },
   });
   const view = app.view;
-  await view.click("프로젝트");
+  await view.click("Projects");
   await view.find(() => conversationRows(view).length, "listed conversations");
   await view
     .find(
       () =>
         [...view.doc.querySelectorAll("button")].find((el) =>
-          /대화 더 보기$/.test(el.getAttribute("aria-label") ?? ""),
+          /^Show more .+ chats$/.test(el.getAttribute("aria-label") ?? ""),
         ),
       "more conversations",
     )
     .then((more) => more.click());
   await view.find(() => conversationRows(view).length === 40, "all 40 conversations listed");
-  await view.click("봇");
+  await view.click("Bots");
   await view.find(() => view.doc.body.textContent.includes("Summary bot"), "bot list");
-  await view.click("오늘");
-  await view.click("프로젝트");
+  await view.click("Today");
+  await view.click("Projects");
   await view.find(() => conversationRows(view).length, "listed conversations again");
   const bodies = () =>
     transferred.filter((r) => ["messages", "messageFeed"].includes(r.args.request.kind));
@@ -125,11 +122,8 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
     createdAt: "2026-01-01T00:00:00Z",
   }));
   const transferred = [];
-  const root = await mkdtemp(join(tmpdir(), "t2e-cold-"));
-  cleanup(t, () => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, "fixture-marker"), "synthetic");
-  const seed = host(buildFixtureBinary("workspace-fixture"), root);
-  cleanup(t, () => seed.close());
+  const seed = await makeWorkspaceHost(t);
+  const { root } = seed;
   const studioFile = async (file) =>
     JSON.parse(await readFile(join("addons/creative-studio", file), "utf8"));
   await installDirect(
@@ -149,7 +143,8 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
     for (const org of orgs) {
       const spaces = [];
       for (const kind of ["project", "project", "project", "bot", "bot", "today"]) {
-        const id = kind === "today" ? `today:${org}` : `${org}-${kind}-${spaces.length}`;
+        const isShared = kind === "today";
+        const id = isShared ? "today" : `${org}-${kind}-${spaces.length}`;
         let path = null;
         if (kind === "project") {
           const folder = join(root, id);
@@ -164,7 +159,7 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
           id,
           kind,
           id,
-          org,
+          isShared ? "" : org,
           path,
         );
         spaces.push(id);
@@ -174,12 +169,12 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
       ).run(org, day, `needle-journal-${org}`);
       for (let i = 0; i < 132; i++) {
         const id = `${org}-${i}`;
-        db.prepare("INSERT INTO threads(id,space,title) VALUES(?,?,?)").run(
+        db.prepare("INSERT INTO threads(id,space_id,title) VALUES(?,?,?)").run(
           id,
           spaces[i % spaces.length],
           `needle-thread-${id}`,
         );
-        db.prepare("INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)").run(
+        db.prepare("INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant',?)").run(
           id,
           `NOT_FOR_STARTUP-${id}`,
         );
@@ -191,7 +186,7 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
   }
   const app = await openApp(t, {
     root,
-    language: "ko",
+    language: "en",
     visible: true,
     sections: { organizations },
     storage: { "my-agent.tasks": JSON.stringify(tasks) },
@@ -206,7 +201,7 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
   });
   const view = app.view;
   const h = dom(view);
-  await view.click("프로젝트");
+  await view.click("Projects");
   await view.find(() => view.doc.querySelector(".project-nav-session"), "project list");
   const index = transferred.find((row) => row.data?.rows?.sessions?.length === 528);
   assert.ok(index);
@@ -223,7 +218,7 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
   view.doc.defaultView.location.hash = "vault";
   const query = (request) => app.backend.invoke("workspace_query", { request });
   for (const org of orgs) {
-    await h.choose("조직 태그", org.toUpperCase());
+    await h.choose("Organization tag", org.toUpperCase());
     const journal = await query({ kind: "entries", org, tag: "", start: day, end: day });
     assert.deepEqual(
       journal.map((row) => row.title),
@@ -238,7 +233,8 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
       items.items.map((item) => item.name),
       [`needle-${org}.png`],
     );
-    assert.equal(items.threads.length, 132);
+    assert.equal(items.threads.length, 110);
+    assert.ok(items.threads.every((row) => row.space !== "today"));
     assert.ok(items.threads.every((row) => row.title.startsWith(`needle-thread-${org}-`)));
     const threads = await query({
       kind: "threads",
@@ -248,9 +244,9 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
     });
     assert.equal(threads.length, 22);
     assert.ok(threads.every((row) => row.id.startsWith(`${org}-`)));
-    await view.click("빠르게 찾기");
+    await view.click("Quick find");
     const field = await view.find(
-      () => view.doc.querySelector('input[aria-label="검색어"]'),
+      () => view.doc.querySelector('input[aria-label="Search"]'),
       "search",
     );
     for (const value of ["n", "nee", "needle", "needle-request"]) h.type(field, value);

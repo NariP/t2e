@@ -10,6 +10,7 @@ fn fake(dir: &Path) -> std::path::PathBuf {
     fs::write(
         &path,
         r#"#!/bin/sh
+if [ -n "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GEMINI_API_KEY:-}" ]; then exit 7; fi
 printf '%s\n' "$@" > args
 /bin/cat > input
 first="$1"
@@ -45,7 +46,7 @@ fn normalize(text: &str, base: &Path) -> String {
 }
 
 #[test]
-fn each_runner_print_command_arguments_and_reply_stay_the_same() {
+fn each_runner_print_command_arguments_and_reply_stay_the_same_and_api_keys_never_reach_the_cli() {
     let temp = tempdir().unwrap();
     let program = fake(temp.path());
     let expected = [
@@ -65,6 +66,9 @@ fn each_runner_print_command_arguments_and_reply_stay_the_same() {
     for (runner, (args, reply)) in RUNNERS.into_iter().zip(expected) {
         let mut cmd = Command::new(&program);
         cmd.env_clear().env("PATH", "/usr/bin:/bin");
+        for key in ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"] {
+            cmd.env(key, "synthetic-key");
+        }
         let options = Options {
             model: "m-1".into(),
             effort: Some(Effort::High),
@@ -116,7 +120,6 @@ fn each_runner_attachment_preparation_stays_the_same() {
     let home = tempdir().unwrap();
     let root = home.path();
     let mut db = database(root).unwrap();
-    crate::storage::media::setup(&db).unwrap();
     let thread = model::mutate(
         &mut db,
         serde_json::from_value(json!({"kind":"newThread","space":"today","title":"Files"}))
@@ -282,35 +285,5 @@ fn each_runner_stream_sample_parses_the_same() {
             "{runner:?}"
         );
         assert_eq!(stream.receipt, receipt, "{runner:?}");
-    }
-}
-
-#[test]
-fn tier_defaults_per_runner_stay_the_same() {
-    let models = vec![
-        ("claude-opus-9-1".to_owned(), "Opus 9.1".to_owned()),
-        ("other".to_owned(), "Fable 2".to_owned()),
-    ];
-    let cases = [
-        (RunnerId::Claude, "opus", Some("opus"), false),
-        (RunnerId::Claude, "Fable", Some("other"), true),
-        (RunnerId::Claude, "nope", None, true),
-        (RunnerId::Codex, "Fable", Some("fable"), false),
-        (RunnerId::Codex, "gpt-x", Some("gpt-x"), false),
-        (RunnerId::Gemini, "Gemini-Pro", Some("gemini-pro"), false),
-        (RunnerId::Gemini, "", None, false),
-    ];
-    for (runner, family, resolved, catalog) in cases {
-        assert_eq!(
-            tiers::resolve(&models, runner, family).as_deref(),
-            resolved,
-            "{runner:?} {family}"
-        );
-        assert_eq!(
-            tiers::needs_catalog(runner, family, None),
-            catalog,
-            "{runner:?} {family}"
-        );
-        assert!(tiers::catalog(runner).is_empty());
     }
 }

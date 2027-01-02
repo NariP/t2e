@@ -7,6 +7,7 @@ pub mod gh_accounts;
 pub mod gh_login;
 pub mod git_routing;
 pub mod github_cli;
+pub mod pages;
 pub mod project_git;
 pub mod renderer_git;
 pub mod run_records;
@@ -29,5 +30,4 @@ pub async fn store_key(
     .map_err(|e| e.to_string())?
 }
 
-pub mod git;
 pub mod git_actions;

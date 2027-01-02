@@ -154,6 +154,16 @@ fn trash_refuses_read_only_and_isolated_and_requires_matching_single_use_approva
     )
     .unwrap();
     assert_eq!(asked["approvalRequired"]["operation"], "delete");
+    let title = asked["approvalRequired"]["title"].as_str().unwrap();
+    assert!(
+        title.starts_with("Move project output to the Trash · "),
+        "{title}"
+    );
+    let details = asked["approvalRequired"]["details"].as_str().unwrap();
+    assert!(
+        details.starts_with("Project: ") && details.contains(" bytes\nVersion: "),
+        "{details}"
+    );
     let token = asked["approvalRequired"]["token"]
         .as_str()
         .unwrap()

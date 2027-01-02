@@ -49,7 +49,7 @@ pub(super) fn read_only(root: &Path, context: &Value, action: &str, input: &Valu
             == codemode_batch::ToolSafetyClass::ReadOnly
 }
 
-pub(super) fn await_result(action: &str, raw: Value) -> Outcome {
+fn await_result(action: &str, raw: Value) -> Outcome {
     let wait = match action {
         "background_run" => raw["jobId"]
             .as_str()
@@ -114,13 +114,20 @@ pub(super) fn code_folder(
     home.canonicalize().map_err(crate::err)
 }
 
-fn code_review(run: &Run, item: &Item, folder: &Path, asks: bool) -> Result<Option<Outcome>> {
+fn code_review(
+    run: &Run,
+    item: &Item,
+    folder: &Path,
+    asks: bool,
+    display: crate::language::Language,
+) -> Result<Option<Outcome>> {
     let source: Source = serde_json::from_value(item.input["code"].clone()).map_err(crate::err)?;
-    if let Some((hash, text)) = code::changed(folder, &source)? {
+    if let Some((hash, text)) = code::changed(folder, &source, display)? {
         let mut input = item.input.clone();
         input["code"]["hash"] = json!(hash);
+        let file = source.file.unwrap_or_default();
         return Ok(Some(Outcome::Approval(json!({
-            "title":format!("바뀐 코드 확인 · {}", source.file.unwrap_or_default()),
+            "title":display.fill("Review changed code · {file}","바뀐 코드 확인 · {file}",&[("file", &file)]),
             "details":{"code":text,"input":item.input["input"]},
             "input":input,
         }))));
@@ -128,7 +135,7 @@ fn code_review(run: &Run, item: &Item, folder: &Path, asks: bool) -> Result<Opti
     if asks && !run.auto && !item.approved {
         let shown = source.source.or(source.file);
         return Ok(Some(Outcome::Approval(
-            json!({"title":"코드 실행","details":{"code":shown,"input":item.input["input"]}}),
+            json!({"title":display.text("Run code", "코드 실행"),"details":{"code":shown,"input":item.input["input"]}}),
         )));
     }
     Ok(None)
@@ -141,8 +148,9 @@ fn start_code(
     item: &Item,
     asks: bool,
 ) -> Result<Outcome> {
-    let folder = code_folder(root, scope, &run.thread)?;
-    if let Some(review) = code_review(run, item, &folder, asks)? {
+    let folder = code_folder(root, scope, &run.thread_id)?;
+    let display = crate::language::Language::read(root);
+    if let Some(review) = code_review(run, item, &folder, asks, display)? {
         return Ok(review);
     }
     let input = &item.input;
@@ -155,10 +163,11 @@ fn start_code(
             input: input["input"].clone(),
             minutes: input["minutes"].as_u64().unwrap_or(10),
             folder,
-            scratch: workspace::scratch::folder(root, &run.thread)?,
+            scratch: workspace::scratch::folder(root, &run.thread_id)?,
             process_home: root.join("process-home"),
             home: crate::onboarding::profiles::personal_home(),
             test: run.test,
+            display,
         },
     );
     Ok(Outcome::Waiting {
@@ -167,12 +176,7 @@ fn start_code(
     })
 }
 
-pub(super) fn lookup_result(
-    db: &Connection,
-    run: &Run,
-    kind: &str,
-    id: &str,
-) -> Result<Option<Outcome>> {
+fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Option<Outcome>> {
     if matches!(kind, CODE | REPEATABLE) {
         return Ok(observe_code(kind, id));
     }
@@ -197,8 +201,8 @@ pub(super) fn lookup_result(
             let status = crate::organizations::background::job_state(db, &run.org, id)?;
             let text: Option<String> = db
                 .query_row(
-                    "SELECT output FROM background_commands WHERE id=? AND thread=?",
-                    params![id, run.thread],
+                    "SELECT output FROM background_commands WHERE id=? AND thread_id=?",
+                    params![id, run.thread_id],
                     |r| r.get(0),
                 )
                 .optional()
@@ -206,10 +210,11 @@ pub(super) fn lookup_result(
             (status, json!({"jobId":id,"output":text}))
         }
         "generation" => {
-            let status = crate::storage::creative::job_state(db, &run.org, Some(&run.thread), id)?;
-            let mut query=db.prepare("SELECT digest,name FROM creative_outputs WHERE job=? AND thread=? ORDER BY rowid").map_err(crate::err)?;
+            let status =
+                crate::storage::creative::job_state(db, &run.org, Some(&run.thread_id), id)?;
+            let mut query=db.prepare("SELECT digest,name FROM creative_outputs WHERE job=? AND thread_id=? ORDER BY rowid").map_err(crate::err)?;
             let outputs = query
-                .query_map(params![id, run.thread], |r| {
+                .query_map(params![id, run.thread_id], |r| {
                     Ok(json!({"digest":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?}))
                 })
                 .map_err(crate::err)?
@@ -233,15 +238,15 @@ pub(super) fn lookup_result(
                     "The result could not be found.".into(),
                 )));
             }
-            if child.status.needs_user() {
+            if child.state.needs_user() {
                 return Ok(None);
             }
-            (Some(child.status.name().to_owned()), child.view())
+            (Some(child.state.name().to_owned()), child.view())
         }
         "swarmBoard" => {
             let row: Option<(String, Option<String>, Option<String>)> = db
                 .query_row(
-                    "SELECT state, staging_branch, summary FROM swarm_boards WHERE id=?1 AND org_id=?2",
+                    "SELECT state, staging_branch, summary FROM swarm_boards WHERE id=?1 AND org=?2",
                     params![id, run.org],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
@@ -331,7 +336,7 @@ pub(crate) fn notify(app: &AppHandle, root: &Path, effect: Effect) {
             let app = app.clone();
             let root = root.to_owned();
             std::thread::spawn(move || {
-                if let Err(reason) = workspace::run_locally(&app, &root, &turn, options, true) {
+                if let Err(reason) = workspace::run_locally(&app, &root, &turn, *options, true) {
                     if let Ok(db) = database(&root) {
                         let _ = workspace::model::delegation::abandon(
                             &db,
@@ -374,7 +379,7 @@ fn with_permission(
 
 fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -> Result<Outcome> {
     let db = database(root)?;
-    let mut scope = scope(&db, &run.thread)?;
+    let mut scope = scope(&db, &run.thread_id)?;
     if super::organization(root, &scope, &json!({"org":run.org})).is_err()
         || super::artifact(root, &scope, &run.org, run.artifact).is_err()
     {
@@ -387,7 +392,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
     let ctx = Context {
         db: &db,
         root,
-        thread: &run.thread,
+        thread: &run.thread_id,
         options: &run.options,
         notify: &note,
         read_only: run.test && action != "workflow_run",
@@ -424,8 +429,8 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
     let read = read_only(root, &context, action, &input);
     let asks: Option<String> = db
         .query_row(
-            "SELECT mode FROM permissions WHERE thread=?",
-            [&run.thread],
+            "SELECT mode FROM permissions WHERE thread_id=?",
+            [&run.thread_id],
             |r| r.get(0),
         )
         .optional()
@@ -466,7 +471,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
         if let Err(reason) = crate::tickets::commit(root, ticket) {
             return Ok(Outcome::Failed(reason));
         }
-        let report = crate::tickets::read_for(&db, &run.thread, ticket)?;
+        let report = crate::tickets::read_for(&db, &run.thread_id, ticket)?;
         if report["state"] == "failed" {
             let reason = report["error"].as_str().unwrap_or_default().to_owned();
             return Ok(failed(action, read, &input, reason));
@@ -538,7 +543,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
     let outcome = await_result(action, raw);
     if let Outcome::Waiting { kind, id } = &outcome {
         if matches!(kind.as_str(), "background" | "generation") {
-            crate::jobs::reserve(&db, &run.thread, kind, id)?;
+            crate::jobs::reserve(&db, &run.thread_id, kind, id)?;
         }
     }
     Ok(outcome)
@@ -546,7 +551,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
 
 impl Tools for Host<'_> {
     fn read_only(&self, run: &Run, action: &str, input: &Value) -> bool {
-        scope(self.db, &run.thread).is_ok_and(|scope| {
+        scope(self.db, &run.thread_id).is_ok_and(|scope| {
             let context = super::artifact_context(&run.org, &scope);
             read_only(self.root, &context, action, input)
         })
@@ -580,16 +585,21 @@ impl Tools for Host<'_> {
     }
 }
 
-fn run_due(app: &AppHandle, root: &Path) -> Result<Option<bool>> {
-    let db = database(root)?;
+fn running_runs(db: &Connection) -> Result<Vec<String>> {
     let mut stmt = db
-        .prepare("SELECT id FROM workflow_runs WHERE state='running' ORDER BY updated,id")
+        .prepare("SELECT id FROM workflow_runs WHERE state='running' ORDER BY updated_at,id")
         .map_err(crate::err)?;
     let ids = stmt
-        .query_map([], |r| r.get::<_, String>(0))
+        .query_map([], |row| row.get(0))
         .map_err(crate::err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
+        .collect::<rusqlite::Result<_>>()
         .map_err(crate::err)?;
+    Ok(ids)
+}
+
+fn run_due(app: &AppHandle, root: &Path) -> Result<Option<bool>> {
+    let db = database(root)?;
+    let ids = running_runs(&db)?;
     let host = Host { root, db: &db, app };
     let mut moved = false;
     for id in &ids {
@@ -598,7 +608,7 @@ fn run_due(app: &AppHandle, root: &Path) -> Result<Option<bool>> {
                 moved = true;
                 let _ = app.emit("t2e:workflow", run.id);
                 crate::jobs::start_wakes(app, root);
-                if run.status != state::Status::Running {
+                if run.state != state::Status::Running {
                     crate::routines::start(app, root);
                 }
             }
@@ -619,10 +629,10 @@ pub fn start(app: &AppHandle, root: &Path) {
         .create(true)
         .truncate(false)
         .open(root.join("workflows.lock"));
-    let Ok(lease) = file else { return };
-    if lease.try_lock().is_err() {
+    let Ok(file) = file else { return };
+    let Ok(lease) = crate::file_lock::FileLock::try_exclusive(file) else {
         return;
-    }
+    };
     let (app, root) = (app.clone(), root.to_owned());
     std::thread::spawn(move || {
         let mut pause = 200;
@@ -657,6 +667,22 @@ pub fn start(app: &AppHandle, root: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn s3c_workflow_scheduler_picks_running_runs_in_update_order() {
+        let root = tempfile::tempdir().unwrap();
+        let db = database(root.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO spaces(id,kind,name,org) VALUES('scheduler','project','Fixture','team');
+             INSERT INTO threads(id,space_id,title) VALUES('wf','scheduler','Fixture');
+             INSERT INTO workflow_runs(id,artifact,org,thread_id,body,state,updated_at) VALUES
+                ('latest','fixture','team','wf','{}','running',20),
+                ('earlier','fixture','team','wf','{}','running',10),
+                ('finished','fixture','team','wf','{}','done',5);",
+        )
+        .unwrap();
+        assert_eq!(running_runs(&db).unwrap(), ["earlier", "latest"]);
+    }
 
     #[test]
     fn auto_mode_executes_the_exact_prepared_send_without_a_prompt() {
@@ -742,6 +768,72 @@ mod tests {
             .unwrap();
             assert_eq!(count, usize::from(auto));
             assert_eq!(matches!(result, Outcome::Approval(_)), !auto);
+        }
+    }
+
+    #[test]
+    fn f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, run, _) = super::super::tests::setup_with(
+            crate::workspace::model::database(dir.path()).unwrap(),
+            false,
+        );
+        assert!(read_only(
+            dir.path(),
+            &json!({}),
+            "bot_consult",
+            &json!({"name":"QA","question":"status"})
+        ));
+        assert!(!read_only(
+            dir.path(),
+            &json!({}),
+            "bot_team",
+            &json!({"title":"Ship feature"})
+        ));
+
+        let steps: Vec<crate::artifacts::workflow_definition::Step> =
+            serde_json::from_value(json!([
+                {"id":"consult","do":"bot_consult","input":{"name":"QA","question":"Safe?"}},
+                {"id":"team","do":"bot_team","input":{"title":"Ship feature"}}
+            ]))
+            .unwrap();
+        let inputs = serde_json::from_value(json!({})).unwrap();
+        assert!(crate::artifacts::workflow_definition::validate(&steps, &inputs).is_ok());
+
+        let waiting = await_result(
+            "bot_team",
+            json!({"created":true,"state":"active","board":{"id":"wf-board-1"}}),
+        );
+        assert!(matches!(
+            waiting,
+            Outcome::Waiting { ref kind, ref id } if kind == "swarmBoard" && id == "wf-board-1"
+        ));
+
+        db.execute(
+            "INSERT INTO swarm_boards(id,org,repo_root,title,created_at,staging_branch,state,summary,updated_at)
+             VALUES('wf-board-1','example','/tmp/repo','Team WF',1,'team/wf-board-1','active',NULL,1)",
+            [],
+        )
+        .unwrap();
+        assert!(lookup_result(&db, &run, "swarmBoard", "wf-board-1")
+            .unwrap()
+            .is_none());
+
+        db.execute(
+            "UPDATE swarm_boards SET state='done', summary='All merged' WHERE id='wf-board-1'",
+            [],
+        )
+        .unwrap();
+        let resolved = lookup_result(&db, &run, "swarmBoard", "wf-board-1")
+            .unwrap()
+            .unwrap();
+        match resolved {
+            Outcome::Done(v) => {
+                assert_eq!(v["boardId"], "wf-board-1");
+                assert_eq!(v["stagingBranch"], "team/wf-board-1");
+                assert_eq!(v["summary"], "All merged");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
         }
     }
 }

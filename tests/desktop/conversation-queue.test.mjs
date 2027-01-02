@@ -4,41 +4,24 @@ import {
   ask,
   conversationApp,
   dom,
+  openProject,
   problems,
   projectWith,
   release,
+  runningQueue,
   runs,
   steerAck,
   until,
 } from "./conversation-helpers.mjs";
 
 test("messages sent during a run wait in order and can be edited, sent first, held, retried and deleted before the conversation sends them", async (t) => {
-  const app = await conversationApp(t);
-  await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
-  await ui.send("Fixture long run: build");
-  await ui.button("작업 중단");
-  const queued = (text) =>
-    ui
-      .all(".followup-message")
-      .find((el) => el.querySelector(".followup-text")?.textContent === text);
-  for (const text of ["Queued A", "Queued B", "Queued C", "Fixture fails once", "Queued D"]) {
-    await ui.send(text);
-    await until(() => queued(text), `${text} waiting`);
-  }
-  const [thread] = await until(async () => {
-    const rows = await ask(app, { kind: "projects" });
-    const list = await ask(app, {
-      kind: "threads",
-      space: rows[0].id,
-      search: "",
-      archived: false,
-    });
-    return list.length ? list : null;
-  }, "conversation");
+  const {
+    app,
+    view,
+    ui,
+    item: queued,
+    thread,
+  } = await runningQueue(t, ["Queued A", "Queued B", "Queued C", "Fixture fails once", "Queued D"]);
   const queue = () => ask(app, { kind: "followups", id: thread.id });
   assert.deepEqual(
     (await queue()).map((row) => [row.text, row.state]),
@@ -150,10 +133,7 @@ test("inline retry and cancellation preserve queued order and discard a late fai
     },
   );
   await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   const running = "Fixture long run: queue recovery";
   await ui.send(running);
   await ui.button("작업 중단");
@@ -225,10 +205,7 @@ test("Enter pressed while the last model is still being checked sends once the c
     },
   );
   const { id: project } = await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   hold = true;
   await ui.send("First request");
   const sent = async () => (await runs(app)).map((row) => row.text);
@@ -250,4 +227,46 @@ test("Enter pressed while the last model is still being checked sends once the c
     "second reply",
   );
   assert.deepEqual(await sent(), ["First request", "Second request"]);
+});
+
+test("a Today request that cannot be sent stays in the conversation to send again or drop", async (t) => {
+  let rejections = 2;
+  const app = await conversationApp(
+    t,
+    {},
+    {
+      commands: {
+        async workspace_run(_, forward) {
+          if (rejections-- > 0) throw Error("Synthetic run rejection");
+          return forward();
+        },
+      },
+    },
+  );
+  const ui = dom(app.view);
+  const say = async (text) => {
+    const box = await until(
+      () => app.view.doc.querySelector(".today-composer textarea:enabled"),
+      "Today composer",
+    );
+    ui.type(box, text);
+    await ui.click("요청 보내기");
+  };
+  const failed = (text) =>
+    ui
+      .all(".today-conversation [data-failed-message]")
+      .find((el) => el.querySelector(".markdown")?.textContent === text);
+  await say("drop me");
+  await until(() => failed("drop me"), "first failed request");
+  await say("send me again");
+  await until(() => failed("send me again"), "second failed request");
+  failed("drop me").querySelector('[aria-label="전송 취소"]').click();
+  await until(() => !failed("drop me"), "dropped request");
+  failed("send me again").querySelector('[aria-label="다시 보내기"]').click();
+  await ui.shows("Local runner response");
+  assert.equal(ui.all("[data-failed-message]").length, 0);
+  assert.deepEqual(
+    (await runs(app)).map((run) => run.text),
+    ["send me again"],
+  );
 });

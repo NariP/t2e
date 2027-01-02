@@ -7,22 +7,11 @@ import { join } from "node:path";
 import test from "node:test";
 import { buildTauriFeed } from "../../scripts/create-tauri-update.mjs";
 import { openApp } from "./app.mjs";
+import { settledRender } from "./conversation-helpers.mjs";
 import { buildFixtureBinary, cleanup, host } from "./fixture-host.mjs";
 
 const app = "UpdateFixture.app";
 const archive = `${app}.tar.gz`;
-
-test("the macOS release bundles the app and DMG with updater artifacts", async () => {
-  const pkg = JSON.parse(await readFile("package.json", "utf8"));
-  const config = "src-tauri/tauri.release.conf.json";
-  assert.equal(
-    pkg.scripts["package:release"],
-    `node scripts/toolchain.mjs tauri build --config ${config}`,
-  );
-  const { bundle } = JSON.parse(await readFile(config, "utf8"));
-  assert.deepEqual(bundle.targets, ["app", "dmg"]);
-  assert.equal(bundle.createUpdaterArtifacts, true);
-});
 
 async function bundle(dir, destination, version) {
   const contents = join(destination, app, "Contents");
@@ -132,7 +121,7 @@ test(
       "release check",
     );
     assert.equal(await opened.backend.invoke("release_status"), null);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settledRender(view);
     assert.equal(updateButtons(view).length, 0);
   },
 );

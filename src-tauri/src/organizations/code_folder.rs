@@ -1,3 +1,4 @@
+use crate::language::Language;
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -52,30 +53,40 @@ pub(super) fn listing(dir: &Path, cap: usize) -> (Vec<String>, bool) {
     (found, false)
 }
 
-pub(super) fn locate(path: &str, folders: &[PathBuf]) -> Result<PathBuf, String> {
+pub(super) fn locate(
+    path: &str,
+    folders: &[PathBuf],
+    language: Language,
+) -> Result<PathBuf, String> {
     if path.is_empty() || path.chars().any(char::is_control) {
-        return Err("파일을 선택해 주세요.".into());
+        return Err(language
+            .text("Choose a file.", "파일을 선택해 주세요.")
+            .into());
     }
     let wanted = Path::new(path);
     if wanted.is_absolute() {
         return Ok(wanted.to_path_buf());
     }
     let mut places = folders.iter().map(|folder| folder.join(wanted));
-    let first = places.next().ok_or("볼 폴더가 없어요.")?;
+    let first = places
+        .next()
+        .ok_or(language.text("There's no folder to look in.", "볼 폴더가 없어요."))?;
     Ok(std::iter::once(first.clone())
         .chain(places)
         .find(|place| place.exists())
         .unwrap_or(first))
 }
 
-pub(super) fn read(path: &Path) -> Result<Option<Value>, String> {
+pub(super) fn read(path: &Path, language: Language) -> Result<Option<Value>, String> {
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
     if !meta.is_file() {
-        return Err("파일만 열 수 있어요.".into());
+        return Err(language
+            .text("Only files can be opened.", "파일만 열 수 있어요.")
+            .into());
     }
     let mut bytes = Vec::new();
     fs::File::open(path)

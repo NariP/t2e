@@ -209,7 +209,7 @@ for command in ['initialize', 'get_usage']:
     cmd1.env_clear().env("PATH", "/usr/bin:/bin");
     let res1 = quota::refresh(root.path(), RunnerId::Claude, cmd1, 1_900_000_000).unwrap();
     assert_eq!(res1["subscription"]["profileId"], first.id);
-    assert_eq!(res1["subscription"]["profileLabel"], "기본");
+    assert_eq!(res1["subscription"]["profileLabel"], "Default");
     assert_eq!(
         res1["subscription"]["rateLimitsByLimitId"]["claude"]["primary"]["usedPercent"],
         18.0
@@ -240,7 +240,10 @@ for command in ['initialize', 'get_usage']:
 fn report_breaks_down_isolated_profiles_separately_from_direct_terminal_usage() {
     let root = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let now = chrono::Utc::now();
+    crate::profile::ProfileRoot(root.path().to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    let now = crate::test_support::moment();
     let iso_now = now.to_rfc3339();
 
     let work = crate::onboarding::profiles::create_profile(
@@ -327,7 +330,9 @@ fn report_breaks_down_isolated_profiles_separately_from_direct_terminal_usage() 
     )
     .unwrap();
 
-    let report = super::renderer_report::report(root.path(), home.path()).unwrap();
+    let report =
+        super::renderer_report::report_at(root.path(), home.path(), crate::test_support::moment())
+            .unwrap();
     let json_report = serde_json::to_value(&report).unwrap();
     let profiles = json_report["profiles"].as_array().unwrap();
     assert_eq!(
@@ -475,13 +480,13 @@ fn insights_attribute_delegated_sessions_and_count_explicit_log_signals_once() {
     let mut db = open(root.path()).unwrap();
     db.execute_batch("
         INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','fixture','org'),('p','project','fixture','org');
-        INSERT INTO threads(id,space,title) VALUES('parent','b','fixture'),('child','p','fixture');
-        INSERT INTO tasks(request,parent,child,prompt) VALUES('req','parent','child','private fixture');
-        INSERT INTO thread_sessions(thread,runner,remote) VALUES('child','codex','linked');
+        INSERT INTO threads(id,space_id,title) VALUES('parent','b','fixture'),('child','p','fixture');
+        INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('req','parent','child','private fixture');
+        INSERT INTO thread_sessions(thread_id,runner,remote) VALUES('child','codex','linked');
     ").unwrap();
     let dir = home.path().join(".codex/sessions");
     fs::create_dir_all(&dir).unwrap();
-    let now = chrono::Utc::now();
+    let now = crate::test_support::moment();
     let mut lines = vec![json!({"type":"session_meta","payload":{"id":"linked"}})];
     for kind in [
         "token_count",
@@ -572,7 +577,7 @@ fn insights_keep_claude_sessions_separate_and_prefer_log_turns_to_receipts() {
     let root = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let mut db = open(root.path()).unwrap();
-    let now = chrono::Utc::now();
+    let now = crate::test_support::moment();
     let dir = home.path().join(".claude/projects");
     fs::create_dir_all(&dir).unwrap();
     let assistant = |sid: &str, id: &str, input: u64| {
@@ -619,7 +624,7 @@ fn insights_keep_turn_numbers_across_window_and_group_codex_updates() {
     let root = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let mut db = open(root.path()).unwrap();
-    let now = chrono::Utc::now();
+    let now = crate::test_support::moment();
     let dir = home.path().join(".codex/sessions");
     fs::create_dir_all(&dir).unwrap();
     let count = |at: chrono::DateTime<chrono::Utc>, input: u64| {
@@ -654,7 +659,7 @@ fn insights_require_detail_and_rollback_incomplete_receipts() {
     let db = open(root.path()).unwrap();
     db.execute_batch(
         "
-        INSERT INTO usage_events VALUES('codex','app','legacy:0','legacy','fixture',10,80000,NULL);
+        INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES('codex','app','legacy:0','legacy','fixture',10,80000,NULL);
         CREATE TEMP TRIGGER reject_detail BEFORE INSERT ON usage_details
         BEGIN SELECT RAISE(ABORT,'fixture'); END;
     ",
@@ -681,7 +686,7 @@ fn insights_keep_failures_without_tokens_out_of_cache_and_app_metrics() {
     let root = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let mut db = open(root.path()).unwrap();
-    let now = chrono::Utc::now();
+    let now = crate::test_support::moment();
     let dir = home.path().join(".codex/sessions");
     fs::create_dir_all(&dir).unwrap();
     let data = [
@@ -714,12 +719,12 @@ fn seven_day_report_backfills_only_unpriced_events_with_known_details() {
         ("missing", "claude-fable-5-2", None),
     ] {
         db.execute(
-            "INSERT INTO usage_events VALUES('claude','app',?,'s',?,unixepoch(),1000,?)",
+            "INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES('claude','app',?,'s',?,unixepoch(),1000,?)",
             params![event, model, usd],
         )
         .unwrap();
         if event != "missing" {
-            db.execute("INSERT INTO usage_details(provider,source,event,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens) VALUES('claude','app',?,1,0,1000,0,0,0)",[event]).unwrap();
+            db.execute("INSERT INTO usage_details(event_id,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens) SELECT id,1,0,1000,0,0,0 FROM usage_events WHERE provider='claude' AND source='app' AND event=?",[event]).unwrap();
         }
     }
     let cost = |key| {
@@ -729,7 +734,9 @@ fn seven_day_report_backfills_only_unpriced_events_with_known_details() {
         .unwrap()
     };
     for _ in 0..2 {
-        let report = renderer_report::report(root.path(), home.path()).unwrap();
+        let report =
+            renderer_report::report_at(root.path(), home.path(), crate::test_support::moment())
+                .unwrap();
         assert_eq!(cost("fill"), Some(0.008));
         assert_eq!(cost("keep"), Some(0.777));
         assert_eq!(cost("unknown"), None);
@@ -761,11 +768,13 @@ fn profile_cost_keeps_known_amounts_regardless_of_model_order() {
         let dir = profile.dir.join("projects/sample");
         fs::create_dir_all(&dir).unwrap();
         let lines = models.iter().enumerate().map(|(i,model)|json!({
-            "type":"assistant","timestamp":chrono::Utc::now().to_rfc3339(),"sessionId":"test",
+            "type":"assistant","timestamp":crate::test_support::moment().to_rfc3339(),"sessionId":"test",
             "requestId":format!("r{i}"),"message":{"id":format!("m{i}"),"model":model,"usage":{"input_tokens":1000}}
         }).to_string()).collect::<Vec<_>>().join("\n");
         fs::write(dir.join("usage.jsonl"), format!("{lines}\n")).unwrap();
-        let report = renderer_report::report(root.path(), home.path()).unwrap();
+        let report =
+            renderer_report::report_at(root.path(), home.path(), crate::test_support::moment())
+                .unwrap();
         let entry = report
             .profiles
             .iter()
@@ -785,7 +794,7 @@ fn codex_long_prompt_is_charged_even_if_the_recorded_delta_is_small() {
     let lines = [
         json!({"type":"session_meta","payload":{"id":"long"}}),
         json!({"type":"turn_context","payload":{"model":"gpt-6-astra"}}),
-        json!({"type":"event_msg","timestamp":chrono::Utc::now().to_rfc3339(),"payload":{
+        json!({"type":"event_msg","timestamp":crate::test_support::moment().to_rfc3339(),"payload":{
             "type":"token_count","info":{
                 "total_token_usage":{"input_tokens":1000},
                 "last_token_usage":{"input_tokens":272001}
@@ -795,7 +804,9 @@ fn codex_long_prompt_is_charged_even_if_the_recorded_delta_is_small() {
     .map(|v| v.to_string())
     .join("\n");
     fs::write(dir.join("session.jsonl"), format!("{lines}\n")).unwrap();
-    let report = renderer_report::report(root.path(), home.path()).unwrap();
+    let report =
+        renderer_report::report_at(root.path(), home.path(), crate::test_support::moment())
+            .unwrap();
     assert_eq!(report.rows[0].estimated_usd, Some(0.02));
     let db = open(root.path()).unwrap();
     let usd: Option<f64> = db
@@ -817,7 +828,9 @@ fn codex_long_prompt_is_charged_even_if_the_recorded_delta_is_small() {
     let archive = profile.dir.join("archived_sessions");
     fs::create_dir_all(&archive).unwrap();
     fs::copy(dir.join("session.jsonl"), archive.join("session.jsonl")).unwrap();
-    let repeated = renderer_report::report(root.path(), home.path()).unwrap();
+    let repeated =
+        renderer_report::report_at(root.path(), home.path(), crate::test_support::moment())
+            .unwrap();
     assert_eq!(repeated.rows[0].requests, 1);
     assert_eq!(repeated.profiles[0].profile_id.as_ref(), Some(&profile.id));
 }
@@ -832,13 +845,15 @@ fn parity_report_does_not_reparse_completed_log_bytes() {
     let line = |id: &str| {
         format!(
             "{}\n",
-            json!({"type":"assistant","timestamp":chrono::Utc::now().to_rfc3339(),"sessionId":"s","requestId":id,
+            json!({"type":"assistant","timestamp":crate::test_support::moment().to_rfc3339(),"sessionId":"s","requestId":id,
         "message":{"id":id,"model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":60}}}})
         )
     };
     let first = line("one");
     fs::write(&path, &first).unwrap();
-    let report = || renderer_report::report(root.path(), home.path()).unwrap();
+    let report = || {
+        renderer_report::report_at(root.path(), home.path(), crate::test_support::moment()).unwrap()
+    };
     let initial = report();
     assert_eq!(initial.rows[0].tokens.cache_write_hour, 60);
     let mut writer = open(root.path()).unwrap();
@@ -871,9 +886,9 @@ fn parity_legacy_report_keeps_profile_and_cost_without_reopening_logs() {
     )
     .unwrap();
     let db = open(root.path()).unwrap();
-    db.execute("INSERT INTO usage_events VALUES('claude','app','s:m','s','claude-sonnet-4-6',unixepoch(),1000,0.006)",[]).unwrap();
+    db.execute("INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES('claude','app','s:m','s','claude-sonnet-4-6',?,1000,0.006)",[crate::test_support::NOW]).unwrap();
     db.execute(
-        "INSERT INTO usage_details VALUES('claude','app','s:m',1,1,0,0,0,1000)",
+        "INSERT INTO usage_details(event_id,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens) SELECT id,1,1,0,0,0,1000 FROM usage_events WHERE provider='claude' AND source='app' AND event='s:m'",
         [],
     )
     .unwrap();
@@ -882,8 +897,87 @@ fn parity_legacy_report_keeps_profile_and_cost_without_reopening_logs() {
         [json!({"profile_id":profile.id,"turns":{"s":{"number":1}}}).to_string()],
     )
     .unwrap();
-    let report = renderer_report::report(root.path(), home.path()).unwrap();
+    let report =
+        renderer_report::report_at(root.path(), home.path(), crate::test_support::moment())
+            .unwrap();
     assert_eq!(report.files_scanned, 0);
     assert_eq!(report.profiles[0].profile_id.as_ref(), Some(&profile.id));
     assert_eq!(report.profiles[0].estimated_usd, Some(0.006));
+}
+
+#[test]
+fn insight_recommendations_follow_the_display_language() {
+    let advice = |language: &str| {
+        let root = tempfile::tempdir().unwrap();
+        crate::profile::ProfileRoot(root.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let db = open(root.path()).unwrap();
+        receipt(&db, "a", 10, &[(90000, 0, 0)]);
+        let config = insights::Config {
+            turn1_threshold: 1,
+            ..Default::default()
+        };
+        let result = insights::analyze(&db, 10, 10, &config).unwrap();
+        result["recommendations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["category"] == "turn1Bloat")
+            .unwrap()["message"]
+            .clone()
+    };
+    assert_eq!(
+        advice("en"),
+        "Trim the shared instructions in the first turn and load project memory and tool descriptions only when needed."
+    );
+    assert_eq!(
+        advice("ko"),
+        "첫 턴의 공통 지침을 줄이고 프로젝트 기억과 도구 설명은 필요할 때 불러오세요."
+    );
+}
+
+#[test]
+fn usage_report_labels_and_warnings_follow_the_display_language() {
+    let labels = |language: &str| {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        crate::profile::ProfileRoot(root.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let dir = home.path().join(".claude/projects/fixture");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = json!({
+            "type": "assistant",
+            "timestamp": crate::test_support::moment().to_rfc3339(),
+            "sessionId": "term",
+            "message": {"id": "m-term", "model": "claude-sonnet-4-5",
+                "usage": {"input_tokens": 400, "output_tokens": 100}}
+        });
+        std::fs::write(dir.join("term.jsonl"), format!("{line}\n{{broken\n")).unwrap();
+        let report =
+            renderer_report::report_at(root.path(), home.path(), crate::test_support::moment())
+                .unwrap();
+        let json_report = serde_json::to_value(&report).unwrap();
+        (
+            json_report["profiles"][0]["label"].clone(),
+            json_report["warnings"].clone(),
+        )
+    };
+    assert_eq!(
+        labels("en"),
+        (
+            json!("Terminal use outside T2E"),
+            json!([
+                "Entries left out because they are still being written or in another format: 1."
+            ])
+        )
+    );
+    assert_eq!(
+        labels("ko"),
+        (
+            json!("터미널 직접 사용"),
+            json!(["기록 중이거나 형식이 다른 1개 항목은 제외했습니다."])
+        )
+    );
 }

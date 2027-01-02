@@ -36,12 +36,3 @@
   background: var(--status-success);
   box-shadow: 0 0 0 1px var(--card);
 }
-[data-slot="avatar-group"] {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-}
-[data-slot="avatar-group"] > [data-slot="avatar"] + [data-slot="avatar"] {
-  margin-inline-start: -.25rem;
-  box-shadow: 0 0 0 2px var(--card);
-}

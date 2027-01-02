@@ -10,7 +10,7 @@ use std::path::Path;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_flows(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL);CREATE INDEX IF NOT EXISTS bot_flow_thread ON bot_flows(thread);CREATE TABLE IF NOT EXISTS bot_flow_jobs(request TEXT PRIMARY KEY,flow TEXT NOT NULL REFERENCES bot_flows(id) ON DELETE CASCADE);CREATE TABLE IF NOT EXISTS bot_flow_templates(id TEXT PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,draft TEXT NOT NULL);";
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BotFlowStepKind"))]
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 enum Kind {
@@ -20,21 +20,31 @@ enum Kind {
     Design,
     Review,
 }
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BotFlowStepSeed"))]
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Seed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     after: Option<Vec<String>>,
     kind: Kind,
     title: String,
-    project: Option<String>,
+    #[serde(rename = "projectId", alias = "project")]
+    project_id: Option<String>,
     branch: Option<String>,
     #[serde(default)]
     base: Option<String>,
     #[serde(default)]
     choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    changes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "unknown"))]
+    feature: Option<Value>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -42,8 +52,9 @@ pub struct Draft {
     title: String,
     steps: Vec<Seed>,
 }
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BotFlowStep"))]
 #[derive(Deserialize, Serialize)]
-struct Step {
+pub(crate) struct Step {
     #[serde(flatten)]
     seed: Seed,
     #[serde(default)]
@@ -52,6 +63,10 @@ struct Step {
     dependencies: Option<Vec<usize>>,
     state: String,
     child: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    #[serde(alias = "folder", rename = "featureId")]
+    folder: Option<String>,
     answer: Option<String>,
     #[serde(default)]
     result: Option<String>,
@@ -113,7 +128,7 @@ pub enum Action {
     },
 }
 fn bot(db: &Connection, thread: &str) -> Result<(String, String)> {
-    db.query_row("SELECT s.id,s.org FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=? AND s.kind='bot' AND s.connected=1 AND t.archived=0",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?.ok_or_else(||"Choose an active bot conversation.".into())
+    db.query_row("SELECT s.id,s.org FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=? AND s.kind='bot' AND s.connected=1 AND t.archived=0",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?.ok_or_else(||"Choose an active bot conversation.".into())
 }
 fn scope(db: &Connection, thread: &str, p: &str) -> Result<()> {
     let (id, org) = bot(db, thread)?;
@@ -149,6 +164,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
         dependencies: None,
         state: "pending".into(),
         child: None,
+        folder: None,
         answer: None,
         result: None,
         error: None,
@@ -188,10 +204,18 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
             scope(
                 db,
                 thread,
-                seed.project
+                seed.project_id
                     .as_deref()
                     .ok_or("Choose a project for each agent step.")?,
             )?;
+        }
+        if let Some(names) = &seed.changes {
+            if names.len() > 16 || names.iter().any(|name| !label(name, 120)) {
+                return Err("Invalid flow step or choice.".into());
+            }
+            if let Some(project) = &seed.project_id {
+                crate::organizations::project_git::check_changes(db, project, names)?;
+            }
         }
         if seed.kind == Kind::Decision && seed.choices.len() < 2 {
             return Err("A decision needs at least two choices.".into());
@@ -203,20 +227,24 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 after: None,
                 kind: Kind::Review,
                 title: "Review design".into(),
-                project: seed.project.clone(),
+                project_id: seed.project_id.clone(),
                 branch: None,
                 base: None,
                 choices: vec![],
+                changes: None,
+                feature: seed.feature.clone(),
             }));
             result.push(step(Seed {
                 id: None,
                 after: None,
                 kind: Kind::Decision,
                 title: "Design review outcome".into(),
-                project: None,
+                project_id: None,
                 branch: None,
                 base: None,
                 choices: vec!["Continue to implementation".into(), "Stop here".into()],
+                changes: None,
+                feature: seed.feature.clone(),
             }));
         }
         ids.insert(key, result.len() - 1);
@@ -226,12 +254,40 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
 fn load(db: &Connection, thread: &str, id: Uuid) -> Result<Flow> {
     let raw: String = db
         .query_row(
-            "SELECT body FROM bot_flows WHERE thread=? AND id=?",
+            "SELECT body FROM bot_flows WHERE thread_id=? AND id=?",
             params![thread, id.to_string()],
             |r| r.get(0),
         )
         .map_err(|_| "Flow unavailable in this conversation.")?;
     serde_json::from_str(&raw).map_err(err)
+}
+pub(crate) fn folder_threads(db: &Connection, thread: &str) -> Result<Vec<String>> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT f.body FROM tasks t JOIN bot_flow_jobs j ON j.request=t.request JOIN bot_flows f ON f.id=j.flow_id WHERE t.child_thread_id=?1",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    let steps = match raw {
+        Some(raw) => serde_json::from_str::<Flow>(&raw).map_err(err)?.steps,
+        None => vec![],
+    };
+    let holder = steps
+        .iter()
+        .find(|step| step.child.as_deref() == Some(thread))
+        .and_then(|step| step.folder.clone());
+    let Some(holder) = holder else {
+        return Ok(vec![thread.to_owned()]);
+    };
+    let others = steps
+        .iter()
+        .filter(|step| step.folder.as_deref() == Some(holder.as_str()))
+        .filter_map(|step| step.child.clone())
+        .filter(|child| *child != holder)
+        .collect::<Vec<_>>();
+    Ok(std::iter::once(holder).chain(others).collect())
 }
 fn save(db: &Connection, f: &mut Flow) -> Result<()> {
     f.rev += 1;
@@ -254,7 +310,7 @@ fn insert(db: &Connection, thread: &str, id: Uuid, draft: Draft, options: Option
         options,
     };
     db.execute(
-        "INSERT INTO bot_flows(id,thread,body) VALUES(?,?,?)",
+        "INSERT INTO bot_flows(id,thread_id,body) VALUES(?,?,?)",
         params![
             id.to_string(),
             thread,
@@ -273,7 +329,7 @@ fn listing(db: &Connection, thread: &str) -> Result<Value> {
             .collect()
     };
     Ok(
-        json!({"flows":query("SELECT body FROM bot_flows WHERE thread=? ORDER BY rowid DESC",thread)?,"templates":query("SELECT json_object('id',id,'title',json_extract(draft,'$.title')) FROM bot_flow_templates WHERE bot=? ORDER BY rowid",&bot)?}),
+        json!({"flows":query("SELECT body FROM bot_flows WHERE thread_id=? ORDER BY rowid DESC",thread)?,"templates":query("SELECT json_object('id',id,'title',json_extract(draft,'$.title')) FROM bot_flow_templates WHERE bot_id=? ORDER BY rowid",&bot)?}),
     )
 }
 fn idx(f: &Flow) -> Option<usize> {
@@ -330,9 +386,10 @@ fn drive_flow(
             .truncate(false)
             .open(root.join(format!("flow-{id}.lock")))
             .map_err(err)?;
-        file.try_lock()
-            .map_err(|_| "This flow is already running.")?;
-        Some(file)
+        Some(
+            crate::file_lock::FileLock::try_exclusive(file)
+                .map_err(|_| "This flow is already running.")?,
+        )
     } else {
         None
     };
@@ -351,7 +408,7 @@ fn drive_flow(
         } => {
             let raw: String = tx
                 .query_row(
-                    "SELECT draft FROM bot_flow_templates WHERE id=? AND bot=?",
+                    "SELECT draft FROM bot_flow_templates WHERE id=? AND bot_id=?",
                     params![source.to_string(), owner],
                     |r| r.get(0),
                 )
@@ -387,7 +444,7 @@ fn drive_flow(
                     drive = Some(id);
                 }
                 Action::Template { .. } if f.state == "done" => {
-                    tx.execute("INSERT INTO bot_flow_templates(id,bot,draft) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",params![id.to_string(),owner,serde_json::to_string(&f.draft).map_err(err)?]).map_err(err)?;
+                    tx.execute("INSERT INTO bot_flow_templates(id,bot_id,draft) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",params![id.to_string(),owner,serde_json::to_string(&f.draft).map_err(err)?]).map_err(err)?;
                 }
                 Action::Cancel { .. }
                     if matches!(f.state.as_str(), "draft" | "waiting" | "failed") =>
@@ -456,15 +513,39 @@ mod advance;
 #[path = "flows/tests.rs"]
 mod tests;
 use advance::advance;
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowTemplate {
+    id: String,
+    title: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+pub struct SavedFlow {
+    id: Uuid,
+    rev: u32,
+    state: String,
+    #[serde(flatten)]
+    saved: std::collections::BTreeMap<String, Value>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotFlows {
+    flows: Vec<SavedFlow>,
+    templates: Vec<FlowTemplate>,
+}
+
 #[tauri::command]
 pub async fn bot_flow(
     app: tauri::AppHandle,
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     thread: String,
     action: Action,
-) -> Result<Value> {
+) -> Result<BotFlows> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         let changed = !matches!(action, Action::List);
         let result = drive_desktop(&app, &root, thread, action);
         if changed {
@@ -473,7 +554,8 @@ pub async fn bot_flow(
         result
     })
     .await
-    .map_err(err)?
+    .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }
 
 pub(crate) fn resume_due(app: &tauri::AppHandle, root: &Path, db: &Connection) -> Result<bool> {

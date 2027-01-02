@@ -37,9 +37,6 @@ export const ProjectDesk = deferred<
 export const SkillManager = deferred<
   React.ComponentProps<typeof import("@/components/skill-manager")["SkillManager"]>
 >(() => import("@/components/skill-manager").then((m) => ({ default: m.SkillManager })));
-export const PolishPanel = deferred<
-  React.ComponentProps<typeof import("@/components/polish-panel")["PolishPanel"]>
->(() => import("@/components/polish-panel").then((m) => ({ default: m.PolishPanel })));
 export const BotSidePanel = deferred<
   React.ComponentProps<typeof import("@/components/bot-home")["BotSidePanel"]>
 >(() => import("@/components/bot-home").then((m) => ({ default: m.BotSidePanel })));
@@ -90,9 +87,12 @@ export const FigmaConnectionPanel = deferred<Record<string, never>>(() =>
 export const GoogleConnect = deferred<
   React.ComponentProps<typeof import("@/components/google-connect")["GoogleConnect"]>
 >(() => import("@/components/google-connect").then((m) => ({ default: m.GoogleConnect })));
-export const TaskPanel = deferred<Record<string, never>>(() =>
-  import("@/components/task-list/panel").then((m) => ({ default: m.TaskPanel })),
-);
+export const TaskPanel = deferred<{
+  scope?: string;
+  botId?: string;
+  projectId?: string;
+  sessionId?: string;
+}>(() => import("@/components/task-list/panel").then((m) => ({ default: m.TaskPanel })));
 export const EnvImport = deferred<
   React.ComponentProps<typeof import("@/features/organizations/EnvImport")["EnvImport"]>
 >(() => import("@/features/organizations/EnvImport").then((m) => ({ default: m.EnvImport })));
@@ -108,6 +108,6 @@ export const NotificationInbox = deferred<
 export const InsightsPanel = deferred<
   React.ComponentProps<typeof import("@/components/insights-panel")["InsightsPanel"]>
 >(() => import("@/components/insights-panel").then((m) => ({ default: m.InsightsPanel })));
-export const SwarmBoardPanel = deferred<
-  React.ComponentProps<typeof import("@/components/swarm-board-panel")["SwarmBoardPanel"]>
->(() => import("@/components/swarm-board-panel").then((m) => ({ default: m.SwarmBoardPanel })));
+export const BoardPanel = deferred<
+  React.ComponentProps<typeof import("@/components/board-panel")["BoardPanel"]>
+>(() => import("@/components/board-panel").then((m) => ({ default: m.BoardPanel })));

@@ -4,19 +4,18 @@ import {
   ask,
   conversationApp,
   dom,
+  openProject,
   problems,
   projectWith,
   runs,
+  settledRender,
   until,
 } from "./conversation-helpers.mjs";
 
 test("a request goes out with the chosen runner, model and effort on Enter, Shift+Enter keeps writing, and each permission mode reaches the runner and stays with the conversation", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
-  let view = await app.restart();
-  let ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  let { view, ui } = await openProject(app);
   await ui.chooseRunner("Codex");
   (await ui.buttonStarting("모델 및 에포트:")).click();
   await ui.choose("모델 선택", "Codex Fixture");
@@ -30,8 +29,8 @@ test("a request goes out with the chosen runner, model and effort on Enter, Shif
 
   const box = await ui.composer();
   ui.type(box, "First line");
-  ui.key(box, "Enter", { shiftKey: true });
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.ok(ui.key(box, "Enter", { shiftKey: true }), "Shift+Enter is left to the text box");
+  await settledRender(view);
   assert.equal((await runs(app)).length, 0, "Shift+Enter does not send");
   assert.equal(box.value, "First line");
   await ui.send("First line\nSecond line");
@@ -53,6 +52,11 @@ test("a request goes out with the chosen runner, model and effort on Enter, Shif
   assert.deepEqual(
     [stored.lastRun.runner, stored.lastRun.model, stored.lastRun.effort],
     ["codex", "codex-fixture", "xhigh"],
+  );
+  assert.deepEqual(
+    (await runs(app)).map((row) => row.text),
+    ["First line\nSecond line"],
+    "only the Enter request reached the runner",
   );
 
   for (const [label, mode, text] of [

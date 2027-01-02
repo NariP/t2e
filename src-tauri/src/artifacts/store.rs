@@ -1,9 +1,5 @@
-#[path = "calendar.rs"]
-mod calendar;
-#[path = "comments.rs"]
-mod comments;
 #[path = "deployment.rs"]
-mod deployment;
+pub(super) mod deployment;
 #[path = "engine.rs"]
 pub mod engine;
 #[path = "execution.rs"]
@@ -14,16 +10,18 @@ mod generation;
 pub mod git;
 #[path = "github.rs"]
 mod github;
-#[path = "gmail.rs"]
-mod gmail;
 #[path = "manifest.rs"]
 pub mod manifest;
 #[path = "market.rs"]
 pub mod market;
-#[path = "polish.rs"]
-mod polish;
+#[path = "gmail.rs"]
+pub(super) mod mime;
+#[path = "peer.rs"]
+pub mod peer;
 #[path = "resources.rs"]
 pub mod resources;
+#[path = "calendar.rs"]
+pub(super) mod schedule;
 #[path = "script.rs"]
 pub mod script;
 #[path = "weather.rs"]
@@ -44,18 +42,35 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Debug)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Context {
-    organization: String,
-    #[serde(default)]
-    project: Option<String>,
+    #[serde(alias = "organization")]
+    org: String,
+    #[serde(default, alias = "project")]
+    project_id: Option<String>,
 }
 impl Context {
+    pub fn new(org: impl Into<String>, project_id: Option<String>) -> Self {
+        Self {
+            org: org.into(),
+            project_id,
+        }
+    }
+
+    pub fn org(&self) -> &str {
+        &self.org
+    }
+
+    pub(crate) fn matches_scope(&self, org: &str, project_id: Option<&str>) -> bool {
+        self.org == org && self.project_id.as_deref() == project_id
+    }
+
     fn validate(&self) -> Result<(), String> {
-        if !manifest::identifier(&self.organization)
+        if !manifest::identifier(&self.org)
             || self
-                .project
+                .project_id
                 .as_deref()
                 .is_some_and(|p| !manifest::identifier(p))
         {
@@ -64,8 +79,7 @@ impl Context {
         Ok(())
     }
     fn includes(&self, other: &Context) -> bool {
-        self.organization == other.organization
-            && (self.project.is_none() || self.project == other.project)
+        self.org == other.org && (self.project_id.is_none() || self.project_id == other.project_id)
     }
 }
 
@@ -79,6 +93,12 @@ impl Context {
 pub enum Request {
     Preview {
         bundle: Bundle,
+    },
+    ListPeers {
+        #[serde(default)]
+        orgs: Vec<String>,
+        #[serde(default)]
+        project_id: Option<String>,
     },
     List {
         context: Option<Context>,
@@ -124,6 +144,7 @@ pub enum Request {
         context: Option<Context>,
     },
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Meta {
@@ -139,17 +160,17 @@ impl Meta {
     fn visible(&self, context: Option<&Context>) -> bool {
         self.owner.is_none()
             || context.is_some_and(|c| {
-                self.owner.as_ref() == Some(&c.organization)
-                    || self.grants.iter().any(|g| g.includes(c))
+                self.owner.as_ref() == Some(&c.org) || self.grants.iter().any(|g| g.includes(c))
             })
     }
     fn owns(&self, context: Option<&Context>) -> bool {
-        self.owner.is_none() || self.owner.as_ref() == context.map(|c| &c.organization)
+        self.owner.is_none() || self.owner.as_ref() == context.map(|c| &c.org)
     }
 }
-#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Item {
+pub struct Item {
     #[serde(flatten)]
     meta: Meta,
     folder: String,
@@ -379,7 +400,7 @@ fn normalize_owner(bundle: &Bundle, context: Option<&Context>) -> Result<Option<
     Ok(Some(
         context
             .ok_or("Select an organization for this artifact")?
-            .organization
+            .org
             .clone(),
     ))
 }
@@ -471,6 +492,129 @@ pub fn replace_retired(root: &Path, templates: &Path) -> Result<usize, String> {
     Ok(replaced)
 }
 
+const WITHDRAWN_PROVIDERS: [&str; 1] = ["geminiText"];
+const WITHDRAWN_ADDONS: &str = include_str!("../../declarations/withdrawn-addons.json");
+
+fn withdrawn_addon_forms() -> Result<Vec<Value>, String> {
+    let shipped: Vec<Bundle> = serde_json::from_str(WITHDRAWN_ADDONS).map_err(|e| e.to_string())?;
+    let mut forms = vec![];
+    for bundle in shipped {
+        bundle.validate()?;
+        let form = serde_json::to_value(bundle).map_err(|e| e.to_string())?;
+        forms.push(super::without_per_language_names(&form));
+        forms.push(form);
+    }
+    Ok(forms)
+}
+
+fn is_shipped_withdrawn_addon(record: &Record, raw: &Value, forms: &[Value]) -> bool {
+    record.meta.origin.is_some()
+        && raw["kind"] == "addon"
+        && forms
+            .iter()
+            .any(|form| form["manifest"]["packageId"] == raw["packageId"])
+        && read_bundle(&record.path)
+            .ok()
+            .and_then(|bundle| serde_json::to_value(bundle).ok())
+            .is_some_and(|stored| forms.contains(&stored))
+}
+
+pub fn remove_withdrawn(root: &Path) -> Result<usize, String> {
+    if !["studio", "connectors", "addons"]
+        .iter()
+        .any(|folder| root.join(folder).exists())
+    {
+        return Ok(0);
+    }
+    let forms = withdrawn_addon_forms()?;
+    let folder = dirs(root, Path::new("studio"), true)?;
+    let lock = fs::File::open(folder).map_err(|e| e.to_string())?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(|e| e.to_string())?;
+    let mut removed = 0;
+    for record in entries(root)? {
+        let raw: Value = read_json(&record.path.join("artifact.json"))?;
+        let withdrawn = raw["kind"] == "connector"
+            && raw["provider"]
+                .as_str()
+                .is_some_and(|provider| WITHDRAWN_PROVIDERS.contains(&provider));
+        if withdrawn || is_shipped_withdrawn_addon(&record, &raw, &forms) {
+            fs::remove_dir_all(&record.path).map_err(|e| e.to_string())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+#[path = "../../../addons/bundled.rs"]
+mod bundled;
+use bundled::bundled_addons;
+
+fn replace_manifest(folder: &Path, manifest: &impl Serialize) -> Result<(), String> {
+    let file = folder.join("artifact.json");
+    let stage = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+    write_json(stage.path(), manifest)?;
+    fs::set_permissions(
+        stage.path(),
+        fs::metadata(&file)
+            .map_err(|e| e.to_string())?
+            .permissions(),
+    )
+    .map_err(|e| e.to_string())?;
+    stage.persist(&file).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+fn restore_addon_name(path: &Path, forms: &[(Value, Value)]) -> Result<bool, String> {
+    if !path.join(LOCAL).exists() || read_json::<Meta>(&path.join(LOCAL))?.origin.is_none() {
+        return Ok(false);
+    }
+    let stored = serde_json::to_value(read_bundle(path)?).map_err(crate::err)?;
+    let Some((_, manifest)) = forms.iter().find(|(old, _)| *old == stored) else {
+        return Ok(false);
+    };
+    let raw: Value = read_json(&path.join("artifact.json"))?;
+    if raw != stored["manifest"] {
+        return Ok(false);
+    }
+    replace_manifest(path, manifest)?;
+    Ok(true)
+}
+
+pub fn restore_addon_names(root: &Path) -> Result<usize, String> {
+    let addons = dirs(root, Path::new("addons"), false)?;
+    if !addons.exists() {
+        return Ok(0);
+    }
+    let folder = dirs(root, Path::new("studio"), true)?;
+    let lock = fs::File::open(folder).map_err(crate::err)?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(crate::err)?;
+    let mut forms = Vec::new();
+    for bundle in bundled_addons()? {
+        let old = super::without_per_language_names(&bundle);
+        if old != bundle {
+            forms.push((old, bundle["manifest"].clone()));
+        }
+    }
+    let mut updated = 0;
+    for entry in fs::read_dir(addons).map_err(crate::err)? {
+        let entry = match entry {
+            Ok(entry)
+                if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    && !entry.file_name().to_string_lossy().starts_with('.') =>
+            {
+                entry
+            }
+            _ => continue,
+        };
+        match restore_addon_name(&entry.path(), &forms) {
+            Ok(true) => updated += 1,
+            Ok(false) => (),
+            Err(e) => eprintln!("add-on names in {}: {e}", entry.path().display()),
+        }
+    }
+    Ok(updated)
+}
+
 pub fn declare_credential_headers(root: &Path) -> Result<usize, String> {
     if !root.join("studio").exists() && !root.join("connectors").exists() {
         return Ok(0);
@@ -498,22 +642,17 @@ pub fn declare_credential_headers(root: &Path) -> Result<usize, String> {
         if manifest.validate().is_err() {
             continue;
         }
-        let stage = tempfile::NamedTempFile::new_in(&record.path).map_err(|e| e.to_string())?;
-        write_json(stage.path(), &manifest)?;
-        fs::set_permissions(
-            stage.path(),
-            fs::metadata(&file)
-                .map_err(|e| e.to_string())?
-                .permissions(),
-        )
-        .map_err(|e| e.to_string())?;
-        stage.persist(&file).map_err(|e| e.error.to_string())?;
+        replace_manifest(&record.path, &manifest)?;
         declared += 1;
     }
     Ok(declared)
 }
 
 pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
+    if let Request::ListPeers { orgs, project_id } = request {
+        return serde_json::to_value(peer::list_peers(root, &orgs, project_id.as_deref())?)
+            .map_err(crate::err);
+    }
     if let Request::Preview { bundle } = request {
         bundle.validate()?;
         return serde_json::to_value(bundle).map_err(|e| e.to_string());
@@ -529,7 +668,7 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
         | Request::Install { context, .. }
         | Request::Copy { context, .. }
         | Request::Export { context, .. } => context.clone(),
-        Request::Preview { .. } => unreachable!(),
+        Request::Preview { .. } | Request::ListPeers { .. } => unreachable!(),
     };
     if let Some(ctx) = &context {
         ctx.validate()?;
@@ -708,18 +847,24 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
             save(&path, &bundle, Some(&meta), None, false)?;
             Record { meta, path }.item(bundle)
         }
-        Request::Preview { .. } => unreachable!(),
+        Request::Preview { .. } | Request::ListPeers { .. } => unreachable!(),
     }
 }
 #[cfg(test)]
 #[path = "adapters_tests.rs"]
 mod adapters_tests;
 #[cfg(test)]
+#[path = "cloud_tests.rs"]
+mod cloud_tests;
+#[cfg(test)]
 #[path = "credentials_tests.rs"]
 mod credentials_tests;
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod engine_tests;
+#[cfg(test)]
+#[path = "names_tests.rs"]
+mod names_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

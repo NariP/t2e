@@ -30,13 +30,13 @@ fn fixture() -> Fixture {
         .to_owned();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','one');
-        INSERT INTO threads(id,space,title) VALUES('parent','bot','Plan');",
+        INSERT INTO threads(id,space_id,title) VALUES('parent','bot','Plan');",
     )
     .unwrap();
     let definition =
         json!({"name":"Planner","duty":"Plan","skills":[],"projects":[project],"runner":null});
     db.execute(
-        "INSERT INTO bot_config(bot,definition,revision) VALUES('bot',?,1)",
+        "INSERT INTO bot_config(bot_id,definition,revision) VALUES('bot',?,1)",
         [definition.to_string()],
     )
     .unwrap();
@@ -54,7 +54,7 @@ fn assign(f: &Fixture, key: &str, at: i64) -> String {
         .unwrap()
         .to_owned();
     f.db.execute(
-        "UPDATE thread_activity SET updated=strftime('%Y-%m-%dT%H:%M:%fZ',?,'unixepoch') WHERE thread=?",
+        "UPDATE thread_activity SET updated_at=? WHERE thread_id=?",
         params![at, child],
     )
     .unwrap();
@@ -63,12 +63,12 @@ fn assign(f: &Fixture, key: &str, at: i64) -> String {
 
 fn job(f: &Fixture, id: &str, child: &str, state: &str, started: i64, delivery: &str) {
     f.db.execute(
-        "INSERT INTO run_jobs(id,thread,record,started) VALUES(?1,?2,json_object('state',?3,'nextAt',?4,'result',json_object('reason','execution_interrupted')),?4)",
+        "INSERT INTO run_jobs(id,thread_id,record,started) VALUES(?1,?2,json_object('state',?3,'nextAt',?4,'result',json_object('reason','execution_interrupted')),?4)",
         params![id, child, state, started],
     )
     .unwrap();
     f.db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'x',?)",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,'x',?)",
         params![id, child, delivery],
     )
     .unwrap();
@@ -84,8 +84,8 @@ fn state(f: &Fixture, key: &str) -> String {
 fn parent_errors(f: &Fixture) -> Vec<String> {
     let mut q =
         f.db.prepare(
-            "SELECT body FROM messages WHERE thread='parent' AND role='error'
-             UNION ALL SELECT body FROM bot_receipts WHERE parent='parent' AND status='failed'",
+            "SELECT body FROM messages WHERE thread_id='parent' AND role='error'
+             UNION ALL SELECT body FROM bot_receipts WHERE parent_thread_id='parent' AND state='failed'",
         )
         .unwrap();
     q.query_map([], |r| r.get(0))
@@ -108,7 +108,14 @@ fn a_task_without_a_live_run_fails_after_the_set_hours_and_tells_the_bot() {
     assert_eq!(state(&f, "quiet"), "failed");
     let errors = parent_errors(&f);
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].contains(&reason(6)));
+    assert!(errors[0].contains(&reason(6, crate::language::Language::English)));
+    assert!(errors[0].contains(
+        "Closed as a stopped task after no progress for more than 6 hours. Hand it over again if needed."
+    ));
+    assert_eq!(
+        reason(6, crate::language::Language::Korean),
+        "6시간 넘게 진행이 없어 멈춘 작업으로 정리했어요. 필요하면 다시 맡겨 주세요."
+    );
     assert_eq!(sweep(&mut f.db, START + 9 * HOUR, 6).unwrap(), None);
     assert_eq!(parent_errors(&f).len(), 1);
 }
@@ -118,7 +125,7 @@ fn the_hours_setting_and_the_latest_movement_decide_when_a_task_is_stale() {
     let mut f = fixture();
     let child = assign(&f, "moved", START);
     f.db.execute(
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,'moved','Read','',?)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,'moved','Read','',?)",
         params![child, START + 2 * HOUR],
     )
     .unwrap();
@@ -148,7 +155,7 @@ fn a_task_asking_the_user_is_left_alone() {
     let mut f = fixture();
     let asking = assign(&f, "asking", START);
     f.db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('d',?,'s','asking','question','Which?','[]','{}')",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('d',?,'s','asking','question','Which?','[]','{}')",
         [&asking],
     )
     .unwrap();
@@ -170,10 +177,26 @@ fn an_interrupted_task_whose_later_turns_finished_without_a_report_is_closed() {
 }
 
 fn ask(f: &Fixture, id: &str, child: &str, root: &str, kind: &str) {
-    f.db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?3,?4,'Send it?','[\"approve\",\"deny\"]','{\"runner\":\"codex\",\"model\":\"\",\"effort\":null}')",
-        params![id, child, root, kind],
-    )
+    use crate::workspace::{
+        model::decisions::{self, Opening},
+        transitions::immediate,
+    };
+    immediate(&f.db, |tx| {
+        decisions::open(
+            tx,
+            Opening::Card,
+            params![
+                id,
+                child,
+                id,
+                root,
+                kind,
+                "Send it?",
+                r#"["approve","deny"]"#,
+                r#"{"runner":"codex","model":"","effort":null}"#
+            ],
+        )
+    })
     .unwrap();
 }
 
@@ -186,7 +209,7 @@ fn decision(f: &Fixture, id: &str) -> String {
 
 fn waiting_receipts(f: &Fixture, child: &str) -> i64 {
     f.db.query_row(
-        "SELECT count(*) FROM bot_receipts WHERE child=? AND status='waiting'",
+        "SELECT count(*) FROM bot_receipts WHERE child_thread_id=? AND state='waiting'",
         [child],
         |r| r.get(0),
     )
@@ -214,8 +237,11 @@ fn stopping_a_task_closes_its_open_approval_and_waiting_receipt() {
     let f = fixture();
     let child = assign(&f, "stopped", START);
     ask(&f, "open", &child, "stopped", "approval");
-    f.db.execute("UPDATE bot_receipts SET due=NULL WHERE child=?", [&child])
-        .unwrap();
+    f.db.execute(
+        "UPDATE bot_receipts SET due=NULL WHERE child_thread_id=?",
+        [&child],
+    )
+    .unwrap();
     assert_eq!(waiting_receipts(&f, &child), 1);
     assert_eq!(shown(&f, &child), (json!("waiting"), json!(false)));
     delegation::stop(&f.db, "parent", &child).unwrap();
@@ -285,7 +311,7 @@ fn a_broken_off_task_closes_once_nothing_is_left_to_continue_it() {
     f.db.execute("UPDATE thread_decisions SET state='denied'", [])
         .unwrap();
     f.db.execute(
-        "INSERT INTO run_jobs(id,thread,record,started) VALUES('seat',?,json_object('state','queued','nextAt',0),0)",
+        "INSERT INTO run_jobs(id,thread_id,record,started) VALUES('seat',?,json_object('state','queued','nextAt',0),0)",
         [&child],
     )
     .unwrap();
@@ -297,6 +323,9 @@ fn a_broken_off_task_closes_once_nothing_is_left_to_continue_it() {
     assert_eq!(state(&f, "broken"), "failed");
     assert_eq!(shown(&f, &child), (json!("failed"), json!(true)));
     assert_eq!(parent_errors(&f).len(), 1);
+    assert!(parent_errors(&f)[0].contains(
+        "The run broke off, so the task stopped. Check what finished, then hand it over again if needed."
+    ));
     delegation::close_broken(&mut f.db).unwrap();
     assert_eq!(parent_errors(&f).len(), 1);
 }
@@ -331,13 +360,13 @@ fn reopening_the_app_closes_a_task_whose_dead_run_was_asking_for_approval() {
     job(&f, "asking", &child, "uncertain", START, "uncertain");
     ask(&f, "live", &child, "asking", "approval");
     f.db.execute(
-        "INSERT INTO live_decisions(decision,thread,questions) VALUES('live',?,'[]')",
-        [&child],
+        "INSERT INTO live_decisions(decision_id,questions) VALUES('live','[]')",
+        [],
     )
     .unwrap();
     ask(&f, "chat", "parent", "chat-run", "approval");
     f.db.execute(
-        "INSERT INTO live_decisions(decision,thread,questions) VALUES('chat','parent','[]')",
+        "INSERT INTO live_decisions(decision_id,questions) VALUES('chat','[]')",
         [],
     )
     .unwrap();
@@ -359,7 +388,7 @@ fn reopening_the_app_clears_approvals_left_by_tasks_that_already_ended() {
     let stopped = assign(&f, "stopped", START);
     f.db.execute_batch(
         "UPDATE tasks SET state='archived',finished=1 WHERE request='put-away';
-        UPDATE threads SET archived=1 WHERE id=(SELECT child FROM tasks WHERE request='put-away');
+        UPDATE threads SET archived=1 WHERE id=(SELECT child_thread_id AS child FROM tasks WHERE request='put-away');
         UPDATE tasks SET state='cancelled',finished=1 WHERE request='stopped';",
     )
     .unwrap();
@@ -376,17 +405,62 @@ fn reopening_the_app_clears_approvals_left_by_tasks_that_already_ended() {
 fn an_older_profile_gains_the_interrupted_mark_without_losing_tasks() {
     let f = fixture();
     let child = assign(&f, "old", START);
-    f.db.execute_batch(
-        "DROP TRIGGER IF EXISTS task_restarted; ALTER TABLE tasks DROP COLUMN interrupted;",
-    )
-    .unwrap();
-    delegation::install(&f.db).unwrap();
-    let kept: (String, bool) =
-        f.db.query_row(
-            "SELECT state,interrupted FROM tasks WHERE child=?",
+    let root = tempfile::tempdir().unwrap();
+    let old = crate::test_support::legacy_copy(root.path(), &f.db, &["spaces", "threads", "tasks"]);
+    old.execute_batch("DROP TRIGGER task_restarted; ALTER TABLE tasks DROP COLUMN interrupted;")
+        .unwrap();
+    drop(old);
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    let kept: (String, bool) = db
+        .query_row(
+            "SELECT state,interrupted FROM tasks WHERE child_thread_id=?",
             [&child],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
     assert_eq!(kept, ("ready".into(), false));
+}
+
+#[test]
+fn a_task_cut_off_by_quitting_or_while_waiting_closes_in_the_display_language() {
+    for (language, quit, waited) in [
+        (
+            "en",
+            "The app closed, so the task stopped. Check what finished, then hand it over again if needed.",
+            "The task stopped while waiting. Check what finished, then hand it over again if needed.",
+        ),
+        (
+            "ko",
+            "앱이 꺼져 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.",
+            "기다리던 중에 작업이 멈췄어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.",
+        ),
+    ] {
+        let mut f = fixture();
+        let root = f._dirs.0.path().to_owned();
+        crate::profile::ProfileRoot(root.clone())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let child = assign(&f, "quit", START);
+        job(&f, "quit", &child, "uncertain", START, "uncertain");
+        crate::workspace::model::recover_after_restart(&root).unwrap();
+        assert_eq!(state(&f, "quit"), "failed");
+        assert!(
+            parent_errors(&f).iter().any(|error| error.contains(quit)),
+            "{:?}",
+            parent_errors(&f)
+        );
+        let parked = assign(&f, "parked", START);
+        let tx = f
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        crate::workspace::model::close_parked(&tx, &parked, "parked").unwrap();
+        tx.commit().unwrap();
+        assert_eq!(state(&f, "parked"), "failed");
+        assert!(
+            parent_errors(&f).iter().any(|error| error.contains(waited)),
+            "{:?}",
+            parent_errors(&f)
+        );
+    }
 }

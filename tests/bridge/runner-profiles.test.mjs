@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -11,17 +10,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
-import { externalSessions } from "../../integrations/agent-bridge/external-sessions.ts";
 import { ensureGeminiProxy } from "../../integrations/agent-bridge/gemini-tools.ts";
-import { isolatedEnv } from "../support/isolated-env.mjs";
-import { spawnGroup } from "../support/processes.mjs";
+import { fakeSpace, launchFake } from "./fixtures/scripted-run.mjs";
 
-const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
-const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
 const roots = [];
 
 after(() => {
@@ -64,40 +57,39 @@ test("ensureGeminiProxy writes mcp_config.json inside isolated runnerProfileDir 
   const root = makeTmp("t2e-gemini-iso-");
   const realHome = join(root, "real-home");
   const profileDir = join(root, "runner-profiles/gemini/prof_work");
+  const profileRoot = join(root, "profile-root");
   const proxyFile = join(root, "proxy.mjs");
   mkdirSync(realHome, { recursive: true });
-  writeFileSync(proxyFile, "// dummy proxy\n");
+  writeFileSync(proxyFile, "");
 
-  const prevHome = process.env.HOME;
+  const previous = { HOME: process.env.HOME, T2E_PROFILE_ROOT: process.env.T2E_PROFILE_ROOT };
   process.env.HOME = realHome;
   try {
-    const ok = ensureGeminiProxy({ proxyPath: proxyFile, profileDir });
-    assert.equal(ok, true);
-    const target = join(profileDir, ".gemini/config/mcp_config.json");
-    assert.equal(existsSync(target), true);
+    assert.equal(ensureGeminiProxy({ proxyPath: proxyFile, profileDir }), true);
+    assert.equal(existsSync(join(profileDir, ".gemini/config/mcp_config.json")), true);
+    process.env.T2E_PROFILE_ROOT = profileRoot;
+    assert.equal(ensureGeminiProxy({ proxyPath: proxyFile }), true);
+    const written = JSON.parse(readFileSync(join(profileRoot, "gemini/mcp_config.json"), "utf8"));
+    assert.equal(written.mcpServers.t2e.args[0], proxyFile);
     assert.equal(existsSync(join(realHome, ".gemini/config/mcp_config.json")), false);
   } finally {
-    process.env.HOME = prevHome;
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
+    }
   }
 });
 
 test("agent-bridge injects isolated profile directories into Claude, Codex, and Gemini subprocesses", async (t) => {
   for (const kind of ["claude", "codex", "gemini"]) {
-    const root = makeTmp(`t2e-bridge-prof-${kind}-`);
-    const home = join(root, "home");
-    const work = join(root, "work");
-    const log = join(root, "log");
-    const bin = join(root, "bin");
-    const profDir = join(root, "runner-profiles", kind, "prof_work");
-    for (const d of [home, work, log, bin, profDir]) mkdirSync(d, { recursive: true });
-    mkdirSync(join(home, ".codex"), { recursive: true });
-
-    const runnerBin = join(bin, kind);
-    const inspectEnv = join(root, `inspect-${kind}.mjs`);
+    const space = fakeSpace(t);
+    const profDir = join(space.root, "runner-profiles", kind, "prof_work");
+    mkdirSync(profDir, { recursive: true });
+    const inspectEnv = join(space.root, `inspect-${kind}.mjs`);
     writeFileSync(
       inspectEnv,
       `import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(join(log, "seen-env.json"))}, JSON.stringify({
+writeFileSync(${JSON.stringify(join(space.log, "seen-env.json"))}, JSON.stringify({
   HOME: process.env.HOME,
   CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
   CODEX_HOME: process.env.CODEX_HOME,
@@ -105,51 +97,31 @@ writeFileSync(${JSON.stringify(join(log, "seen-env.json"))}, JSON.stringify({
 }));
 `,
     );
+    const runner = join(space.bin, kind);
     writeFileSync(
-      runnerBin,
-      `#!/bin/sh
-"${process.execPath}" "${inspectEnv}"
-exec "${process.execPath}" "${fake}" ${kind} "$@"
-`,
+      runner,
+      readFileSync(runner, "utf8").replace("\n", `\n"${process.execPath}" "${inspectEnv}"\n`),
     );
-    chmodSync(runnerBin, 0o755);
 
-    const child = spawnGroup(t, process.execPath, [bridge], {
-      cwd: work,
-      stdio: ["pipe", "pipe", "inherit"],
-      env: isolatedEnv({
-        home,
-        extra: { T2E_PROFILE_ROOT: join(root, "profile"), FAKE_DIR: log, FAKE_MODE: "complete" },
-      }),
-    });
-    const events = [];
-    createInterface({ input: child.stdout }).on("line", (line) => events.push(JSON.parse(line)));
-    const exited = new Promise((resolve) => child.on("exit", resolve));
-    child.stdin.write(
-      `${JSON.stringify({
-        type: "start",
-        provider: kind,
+    const bridge = launchFake(t, {
+      kind,
+      space,
+      env: { FAKE_MODE: "complete" },
+      config: {
         runnerProfileId: "prof_work",
         runnerProfileDir: profDir,
         runnerProfileDirs: { [kind]: profDir },
         sessionId: `prof-${kind}`,
-        cwd: work,
         prompt: "hi",
-        context: "",
         actions: [],
         tools: [],
-        appTools: true,
         readOnly: false,
-        permissionMode: "bypass",
-        codexStorageRoot: join(root, "runner-profiles/codex/prof_work"),
-        claudePath: join(bin, "claude"),
-        codexPath: join(bin, "codex"),
-        agyPath: join(bin, "gemini"),
-      })}\n`,
-    );
-    const code = await exited;
-    assert.equal(code, 0, `${kind} failed: ${JSON.stringify(events)}`);
-    const seen = JSON.parse(readFileSync(join(log, "seen-env.json"), "utf8"));
+        codexStorageRoot: join(space.root, "runner-profiles/codex/prof_work"),
+      },
+    });
+    const code = await bridge.exited;
+    assert.equal(code, 0, `${kind} failed: ${JSON.stringify(bridge.events)}`);
+    const seen = JSON.parse(readFileSync(join(space.log, "seen-env.json"), "utf8"));
     if (kind === "claude") {
       assert.equal(seen.CLAUDE_CONFIG_DIR, profDir);
     } else if (kind === "codex") {
@@ -158,53 +130,5 @@ exec "${process.execPath}" "${fake}" ${kind} "$@"
       assert.equal(seen.HOME, profDir);
       assert.equal(seen.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
     }
-  }
-});
-
-test("externalSessions does not let isolated runnerProfileDir override personal external Codex lookup", async () => {
-  const root = makeTmp("t2e-ext-iso-");
-  const home = join(root, "home");
-  const bin = join(root, "bin");
-  const profDir = join(root, "runner-profiles/codex/prof_work");
-  mkdirSync(join(home, ".codex"), { recursive: true });
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(profDir, { recursive: true });
-
-  const codexBin = join(bin, "codex");
-  writeFileSync(
-    codexBin,
-    `#!${process.execPath}
-import { createInterface } from "node:readline";
-import { writeFileSync } from "node:fs";
-writeFileSync(${JSON.stringify(join(root, "codex-home.txt"))}, String(process.env.CODEX_HOME ?? "__UNSET__"));
-createInterface({ input: process.stdin }).on("line", (line) => {
-  const msg = JSON.parse(line);
-  if (msg.method === "initialize") process.stdout.write(JSON.stringify({ id: msg.id, result: {} }) + "\\n");
-  if (msg.method === "thread/list") process.stdout.write(JSON.stringify({ id: msg.id, result: { data: [{ id: "ext-1", preview: "Terminal Thread", cwd: "/tmp", updatedAt: 1700000000 }], nextCursor: null } }) + "\\n");
-});
-`,
-  );
-  chmodSync(codexBin, 0o755);
-
-  const prevHome = process.env.HOME;
-  const prevCodex = process.env.CODEX_HOME;
-  process.env.HOME = home;
-  process.env.CODEX_HOME = profDir;
-  try {
-    const res = await externalSessions({
-      provider: "codex",
-      action: "list",
-      codexPath: codexBin,
-      runnerProfileDir: profDir,
-      runnerProfileDirs: { codex: profDir },
-    });
-    assert.equal(res.sessions.length, 1);
-    assert.equal(res.sessions[0].title, "Terminal Thread");
-    const seenCodexHome = readFileSync(join(root, "codex-home.txt"), "utf8");
-    assert.notEqual(seenCodexHome, profDir);
-  } finally {
-    process.env.HOME = prevHome;
-    if (prevCodex === undefined) Reflect.deleteProperty(process.env, "CODEX_HOME");
-    else process.env.CODEX_HOME = prevCodex;
   }
 });

@@ -35,7 +35,7 @@ struct BoardCaller {
 }
 
 fn now_secs() -> i64 {
-    Utc::now().timestamp()
+    crate::clock::moment().timestamp()
 }
 
 fn canonical_dir(raw: &str) -> Result<String> {
@@ -55,7 +55,7 @@ fn resolve_caller(
     let (space_id, space_kind, org_id, space_path): (String, String, String, String) = ctx
         .db
         .query_row(
-            "SELECT s.id, s.kind, s.org, s.path FROM threads t JOIN spaces s ON s.id=t.space
+            "SELECT s.id, s.kind, s.org, s.path FROM threads t JOIN spaces s ON s.id=t.space_id
              WHERE t.id=?1 AND t.archived=0 AND s.connected=1",
             [ctx.thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -101,7 +101,7 @@ fn resolve_caller(
             let (pid, repo): (String, String) = ctx
                 .db
                 .query_row(
-                    "SELECT project_id, repo_root FROM swarm_boards WHERE id=?1 AND org_id=?2",
+                    "SELECT project_id, repo_root FROM swarm_boards WHERE id=?1 AND org=?2",
                     params![bid, org_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -125,7 +125,7 @@ fn resolve_caller(
                 .map(|bid| {
                     ctx.db
                         .query_row(
-                            "SELECT EXISTS(SELECT 1 FROM swarm_boards WHERE id=?1 AND lead_thread=?2)",
+                            "SELECT EXISTS(SELECT 1 FROM swarm_boards WHERE id=?1 AND lead_thread_id=?2)",
                             params![bid, ctx.thread],
                             |r| r.get(0),
                         )
@@ -253,14 +253,19 @@ fn runner_options(
             .parse()
             .map_err(|_| "runner must be claude, codex or gemini.".to_owned())?;
         return Ok(crate::workspace::Options::builtin(parsed)
+            .in_bot_preset(ctx.db, ctx.root, ctx.thread)
             .apply_tier_for_current_runner(ctx.root, tier));
     }
     if let Some(r) = fallback {
-        return Ok(
-            crate::workspace::Options::builtin(r).apply_tier_for_current_runner(ctx.root, tier)
-        );
+        return Ok(crate::workspace::Options::builtin(r)
+            .in_bot_preset(ctx.db, ctx.root, ctx.thread)
+            .apply_tier_for_current_runner(ctx.root, tier));
     }
-    Ok(ctx.options.fresh().with_tier(ctx.root, tier))
+    Ok(ctx
+        .options
+        .fresh()
+        .in_bot_preset(ctx.db, ctx.root, ctx.thread)
+        .with_tier(ctx.root, tier))
 }
 
 fn create_action(ctx: &Context, args: &Value) -> Result<Value> {
@@ -352,6 +357,7 @@ fn create_action(ctx: &Context, args: &Value) -> Result<Value> {
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_member_worker(
     ctx: &Context,
     caller: &BoardCaller,
@@ -463,7 +469,7 @@ fn spawn_member_worker(
         thread: &child,
         request: request_id,
         text: &final_text,
-        options,
+        options: Box::new(options),
     });
 
     Ok(json!({
@@ -543,9 +549,9 @@ fn invite_bot_action(ctx: &Context, args: &Value) -> Result<Value> {
         .db
         .prepare(
             "SELECT s.id, s.name, s.memory, coalesce(json_extract(c.definition,'$.duty'),'')
-             FROM spaces s LEFT JOIN bot_config c ON c.bot=s.id
+             FROM spaces s LEFT JOIN bot_config c ON c.bot_id=s.id
              WHERE s.kind='bot' AND s.connected=1 AND s.org=?1
-               AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1)
+               AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=s.id AND paused=1)
              ORDER BY s.name, s.id",
         )
         .map_err(error)?;
@@ -566,8 +572,8 @@ fn invite_bot_action(ctx: &Context, args: &Value) -> Result<Value> {
     let Some((bot_id, bot_name, bot_memory, bot_duty)) =
         candidates.into_iter().find(|(id, name, _, _)| {
             !hidden.iter().any(|h| h == id)
-                && wanted_id.map_or(true, |w| w == id)
-                && wanted_name.map_or(true, |w| name.eq_ignore_ascii_case(w))
+                && wanted_id.is_none_or(|w| w == id)
+                && wanted_name.is_none_or(|w| name.eq_ignore_ascii_case(w))
         })
     else {
         return Err("No matching active resident bot in this organization.".into());
@@ -1054,10 +1060,10 @@ mod tests {
              ('p1','project','Main Repo','one','{}',''),
              ('lead-b','bot','Lead Bot','one','bot:lead-b',''),
              ('sec-b','bot','Sec Bot','one','bot:sec-b','Check auth boundaries');
-             INSERT INTO bot_config(bot,definition,revision) VALUES
+             INSERT INTO bot_config(bot_id,definition,revision) VALUES
              ('lead-b','{{\"name\":\"Lead Bot\",\"duty\":\"Orchestrate\",\"skills\":[],\"projects\":[\"p1\"],\"runner\":null}}',1),
              ('sec-b','{{\"name\":\"Sec Bot\",\"duty\":\"Security audit\",\"skills\":[],\"projects\":[\"p1\"],\"runner\":null}}',1);
-             INSERT INTO threads(id,space,title) VALUES('lead-chat','lead-b','Lead Home');",
+             INSERT INTO threads(id,space_id,title) VALUES('lead-chat','lead-b','Lead Home');",
             repo_str.replace('\'', "''"),
         ))
         .unwrap();
@@ -1176,9 +1182,11 @@ mod tests {
             &notify,
         );
         let log_count: i64 = db
-            .query_row("SELECT count(*) FROM bot_log WHERE bot='sec-b'", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT count(*) FROM bot_log WHERE bot_id='sec-b'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(log_count, 1);
 
@@ -1278,9 +1286,9 @@ mod tests {
             "INSERT INTO spaces(id,kind,name,org,path,memory) VALUES
              ('p1','project','Repo','one','{}',''),
              ('lead-b','bot','Lead','one','bot:lead-merge','');
-             INSERT INTO bot_config(bot,definition,revision) VALUES
+             INSERT INTO bot_config(bot_id,definition,revision) VALUES
              ('lead-b','{{\"name\":\"Lead\",\"duty\":\"Team\",\"skills\":[],\"projects\":[\"p1\"],\"runner\":null}}',1);
-             INSERT INTO threads(id,space,title) VALUES('lead-chat','lead-b','Lead Home');",
+             INSERT INTO threads(id,space_id,title) VALUES('lead-chat','lead-b','Lead Home');",
             repo_str.replace('\'', "''"),
         ))
         .unwrap();
@@ -1334,9 +1342,9 @@ mod tests {
             "INSERT INTO spaces(id,kind,name,org,path,memory) VALUES
              ('p1','project','Main Repo','one','{}',''),
              ('lead-b','bot','Lead Bot','one','bot:lead-sync','');
-             INSERT INTO bot_config(bot,definition,revision) VALUES
+             INSERT INTO bot_config(bot_id,definition,revision) VALUES
              ('lead-b','{{\"name\":\"Lead Bot\",\"duty\":\"Orchestrate\",\"skills\":[],\"projects\":[\"p1\"],\"runner\":null}}',1);
-             INSERT INTO threads(id,space,title) VALUES('lead-chat','lead-b','Lead Home');",
+             INSERT INTO threads(id,space_id,title) VALUES('lead-chat','lead-b','Lead Home');",
             repo_str.replace('\'', "''"),
         ))
         .unwrap();
@@ -1436,14 +1444,14 @@ mod tests {
         );
         assert_eq!(w2["spawned"], true, "{w2}");
 
-        db.execute(
-            "UPDATE tasks SET state='ready' WHERE child=?1",
-            [&w1_thread],
-        )
+        crate::workspace::transitions::immediate(&db, |tx| {
+            use crate::workspace::model::delegation::{set_state, TaskChange};
+            set_state(tx, TaskChange::Reopen { child: &w1_thread }).map(|_| ())
+        })
         .unwrap();
         let interrupted_flag: i64 = db
             .query_row(
-                "SELECT interrupted FROM tasks WHERE child=?1",
+                "SELECT interrupted FROM tasks WHERE child_thread_id=?1",
                 [&w1_thread],
                 |r| r.get(0),
             )

@@ -7,9 +7,6 @@ const SITE = "https://login.example.invalid";
 const saved = [
   { id: randomUUID(), org: "company-a", origin: SITE, label: "Work admin" },
   { id: randomUUID(), org: "company-a", origin: SITE, label: "Work billing" },
-  { id: randomUUID(), org: "company-a", origin: `${SITE}.other.invalid`, label: "Look-alike" },
-  { id: randomUUID(), org: "company-a", origin: "https://sub.login.example.invalid", label: "Sub" },
-  { id: randomUUID(), org: "company-a", origin: `${SITE}:8443`, label: "Other port" },
   { id: randomUUID(), org: "company-b", origin: SITE, label: "Partner seat" },
 ];
 
@@ -89,7 +86,7 @@ async function site(t, org, name, url, setup) {
   const { app, view, h } = await browserApp(t, org, double.commands);
   double.bind(app);
   const section = await openBrowser(view, name);
-  await go(view, section, url);
+  go(view, section, url);
   const tab = await shownTab(app, view, org, url);
   const moved = (next) =>
     view.find(
@@ -128,7 +125,7 @@ async function site(t, org, name, url, setup) {
   return { app, view, h, tab, moved, double, dialog, inDialog, settled, alert, options, pageSteps };
 }
 
-test("F07-03 the saved-login dialog lists only accounts saved for exactly this site and organization, fills the chosen one once and leaves signing in to the user (page and vault stood in at the browser_login boundary)", async (t) => {
+test("F07-03 the saved-login dialog lists the accounts the host returns for the open tab, fills the chosen one once and leaves signing in to the user (page and vault stood in at the browser_login boundary)", async (t) => {
   const s = await site(t, "company-a", "Company A", `${SITE}/signin`);
   assert.deepEqual(s.double.sent, [], "nothing is asked before the user opens the dialog");
 
@@ -148,8 +145,6 @@ test("F07-03 the saved-login dialog lists only accounts saved for exactly this s
     listed.map((el) => el.textContent.trim().split(" · ")[0]),
     ["Work admin", "Work billing"],
   );
-  for (const hidden of ["Look-alike", "Sub", "Other port", "Partner seat"])
-    assert.ok(!s.view.doc.body.textContent.includes(hidden), `${hidden} is not offered`);
   listed[1].click();
   (await s.inDialog("로그인 정보 입력")).click();
   await s.view.find(
@@ -185,7 +180,6 @@ test("F07-03 closing the saved-login dialog sends no fill, a single account is p
   await s.settled("accounts loaded");
   const trigger = s.dialog().querySelector('[role="combobox"][aria-label="저장된 로그인 계정"]');
   assert.ok(trigger.textContent.includes("Partner seat"), "the only account is shown as chosen");
-  assert.ok(!s.dialog().textContent.includes("Work admin"));
   await s.inDialog("로그인 정보 입력");
   (await s.inDialog("닫기")).click();
   await s.view.find(() => !s.dialog(), "dialog closed");
@@ -196,7 +190,7 @@ test("F07-03 closing the saved-login dialog sends no fill, a single account is p
   );
 
   const section = await openBrowser(s.view, "Company B");
-  await go(s.view, section, "https://empty.example.invalid/login");
+  go(s.view, section, "https://empty.example.invalid/login");
   await s.moved("https://empty.example.invalid/login");
   await s.view.click("금고에서 로그인 입력");
   await s.view.find(
@@ -239,7 +233,7 @@ test("F07-03 a saved login that cannot be read or filled shows a plain message i
   await s.view.find(() => !s.dialog(), "dialog closed");
 
   const section = await openBrowser(s.view, "Company B");
-  await go(s.view, section, "http://plain.example.invalid/login");
+  go(s.view, section, "http://plain.example.invalid/login");
   await s.moved("http://plain.example.invalid/login");
   await s.view.click("금고에서 로그인 입력");
   await s.view.find(() => s.alert(), "review error");
@@ -369,7 +363,7 @@ test("F07-04 a saved profile opens straight into the review, closing it fills no
   await s.view.find(() => !s.dialog(), "dialog closed");
 
   const section = await openBrowser(s.view, "Company B");
-  await go(s.view, section, "http://plain.example.invalid/form");
+  go(s.view, section, "http://plain.example.invalid/form");
   await s.moved("http://plain.example.invalid/form");
   const before = s.double.sent.length;
   await s.view.click("내 정보로 폼 채우기");

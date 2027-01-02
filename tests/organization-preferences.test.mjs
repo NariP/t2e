@@ -6,21 +6,12 @@ import {
   saveAccount,
 } from "../desktop-ui/src/features/organizations/policy.ts";
 import {
-  applyPreferenceCommand,
   defaults,
   readPreferences,
   visibleDirectory,
-  visibleResource,
 } from "../desktop-ui/src/features/organizations/preferences.ts";
-test("existing profiles get defaults, preference utterances change native settings without an AI call", () => {
-  let s = readPreferences(null);
-  assert.deepEqual(s, defaults());
-  s = applyPreferenceCommand(s, "다크 모드").state;
-  assert.equal(s.theme, "dark");
-  s = applyPreferenceCommand(s, "코덱스 기본 모델 test-model").state;
-  assert.equal(s.models.codex, "test-model");
-  assert.equal(applyPreferenceCommand(s, "show codex default model").text, "test-model");
-  assert.equal(applyPreferenceCommand(s, "unknown"), null);
+test("existing profiles get defaults and a broken saved theme is refused", () => {
+  assert.deepEqual(readPreferences(null), defaults());
   assert.throws(() => readPreferences({ theme: "broken" }));
 });
 test("privacy removes hidden entries from presentation alone, stable identities on no change, reversible", () => {
@@ -46,8 +37,6 @@ test("privacy removes hidden entries from presentation alone, stable identities 
     organizations: ["studio"],
     bots: ["hidden-bot"],
   };
-  assert.equal(visibleResource(p, "personal", "hidden-bot"), false);
-  assert.equal(visibleResource(p, "studio"), false);
   assert.equal(visibleDirectory(d, defaults().privacy), d);
   const masked = visibleDirectory(d, p);
   assert.equal(masked.current, null);
@@ -60,18 +49,21 @@ test("privacy removes hidden entries from presentation alone, stable identities 
   assert.deepEqual(d.accounts[0].scope, ["personal", "studio"]);
 });
 
-test("all five bot grades resolve model and effort per runner with an independent fallback", async () => {
-  const { modelForTier, setTier, tierNames } = await import(
-    "../desktop-ui/src/features/organizations/preferences.ts"
-  );
-  let s = defaults();
-  assert.deepEqual(tierNames, ["lead", "design", "review", "build", "light"]);
-  s = { ...s, models: { ...s.models, codex: "default-build" } };
-  s = setTier(s, "review", "codex", { model: "specific-review", effort: "high" });
-  assert.deepEqual(modelForTier(s, "review", "codex"), {
-    model: "specific-review",
-    effort: "high",
+test("the tier table stores model and effort per runner for one grade and leaves the other grades alone", async () => {
+  const { setTier } = await import("../desktop-ui/src/features/organizations/preferences.ts");
+  const s = setTier(defaults(), "review", "codex", { model: " specific-review ", effort: "high" });
+  assert.deepEqual(s.tiers.review.codex, { model: "specific-review", effort: "high" });
+  assert.deepEqual(s.tiers.build?.codex, defaults().tiers.build?.codex);
+});
+
+test("a broken entry in the hidden lists does not lock the settings or show what was hidden", () => {
+  const read = (organizations, bots) =>
+    readPreferences({ privacy: { enabled: true, organizations, bots } }).privacy;
+  assert.deepEqual(read(["work", null, 7], [null, "bot"]), {
+    enabled: true,
+    organizations: ["work"],
+    bots: ["bot"],
   });
-  assert.deepEqual(modelForTier(s, "build", "codex"), { model: "default-build", effort: "" });
-  assert.deepEqual(modelForTier(s, "review", "claude"), { model: "", effort: "" });
+  assert.deepEqual(read("work", "bot"), { enabled: true, organizations: ["work"], bots: ["bot"] });
+  assert.throws(() => read({ work: true }, []), /Invalid preferences/);
 });

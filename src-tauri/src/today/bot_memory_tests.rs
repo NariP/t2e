@@ -7,7 +7,7 @@ fn fixture() -> (tempfile::TempDir, Connection) {
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Planner','one','Check PR status first');
          INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Site','one');
-         INSERT INTO threads(id,space,title) VALUES('chat','b','Chat');",
+         INSERT INTO threads(id,space_id,title) VALUES('chat','b','Chat');",
     )
     .unwrap();
     (home, db)
@@ -45,7 +45,7 @@ fn lines_go_under_the_chosen_section_and_old_free_text_stays_as_other() {
     );
     let stored: Value = serde_json::from_str(
         &db.query_row(
-            "SELECT data FROM bot_memory_sections WHERE bot='b'",
+            "SELECT data FROM bot_memory_sections WHERE bot_id='b'",
             [],
             |r| r.get::<_, String>(0),
         )
@@ -98,7 +98,7 @@ fn lessons_are_upserted_by_key_removed_by_key_and_need_their_section() {
         memory.lessons[0].text,
         "Use the logged-in CLI for env checks"
     );
-    assert_eq!(memory.lessons[0].source, "bot");
+    assert_eq!(memory.lessons[0].origin, "bot");
     assert!(memory.lessons[0].updated_at > 0);
     assert!(text(&db).ends_with("## Lessons\n- Use the logged-in CLI for env checks"));
     assert!(apply(
@@ -170,12 +170,12 @@ fn the_settings_screen_saves_sections_as_json_and_keeps_only_chosen_lessons() {
 fn open_threads_come_from_live_work_and_disappear_when_done() {
     let (_home, db) = fixture();
     db.execute_batch(
-        "INSERT INTO threads(id,space,title) VALUES('t1','p','Fix login'),('t2','p','Draft copy'),('t3','p','Old work'),('t4','p','Asks');
-         INSERT INTO tasks(request,parent,child,prompt,state) VALUES('r1','chat','t1','Fix login','ready'),
+        "INSERT INTO threads(id,space_id,title) VALUES('t1','p','Fix login'),('t2','p','Draft copy'),('t3','p','Old work'),('t4','p','Asks');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('r1','chat','t1','Fix login','ready'),
            ('r2','chat','t2','Draft copy','done'),('r3','chat','t3','Old work','done'),('r4','chat','t4','Asks','ready');
-         INSERT INTO run_outcomes(thread,request,body) VALUES('t2','r2','{\"status\":\"needs_input\",\"summary\":\"Which headline?\"}'),
+         INSERT INTO run_outcomes(thread_id,request,body) VALUES('t2','r2','{\"status\":\"needs_input\",\"summary\":\"Which headline?\"}'),
            ('t3','r3','{\"status\":\"completed\",\"summary\":\"Done\"}');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('d1','t4','s1','r4','approval','Run the deploy?','[]','{}');",
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('d1','t4','s1','r4','approval','Run the deploy?','[]','{}');",
     )
     .unwrap();
     let items = open_threads(&db, "b").unwrap();
@@ -197,7 +197,7 @@ fn open_threads_come_from_live_work_and_disappear_when_done() {
     );
     db.execute_batch(
         "UPDATE tasks SET state='done'; UPDATE thread_decisions SET state='answered';
-         INSERT OR REPLACE INTO run_outcomes(thread,request,body) VALUES('t2','r5','{\"status\":\"completed\"}');",
+         INSERT OR REPLACE INTO run_outcomes(thread_id,request,body) VALUES('t2','r5','{\"status\":\"completed\"}');",
     )
     .unwrap();
     assert_eq!(open_threads(&db, "b").unwrap(), json!([]));
@@ -222,24 +222,24 @@ fn f03_12_memory_reset_smart_clean_backs_up_prunes_and_refreshes_threads() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES('chat','user','old turn')",
+        "INSERT INTO messages(thread_id,role,body) VALUES('chat','user','old turn')",
         [],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES('chat','claude','sess-1','prof-1')",
+        "INSERT INTO thread_sessions(thread_id,runner,remote,profile_id) VALUES('chat','claude','sess-1','prof-1')",
         [],
     )
     .unwrap();
     for i in 1..=35 {
         db.execute(
-            "INSERT INTO memories(space,category,body,org) VALUES('p','run',?,'one')",
+            "INSERT INTO memories(space_id,category,body,org) VALUES('p','run',?,'one')",
             [format!("Old run {i}")],
         )
         .unwrap();
     }
     db.execute(
-        "INSERT INTO memories(space,category,body,org) VALUES('p','note','Keep this note','one')",
+        "INSERT INTO memories(space_id,category,body,org) VALUES('p','note','Keep this note','one')",
         [],
     )
     .unwrap();
@@ -284,7 +284,7 @@ fn f03_12_memory_reset_smart_clean_backs_up_prunes_and_refreshes_threads() {
     assert!(cleaned.facts.iter().any(|l| l.contains("AGENTS.md")));
     let sessions_left: i64 = db
         .query_row(
-            "SELECT count(*) FROM thread_sessions WHERE thread='chat'",
+            "SELECT count(*) FROM thread_sessions WHERE thread_id='chat'",
             [],
             |r| r.get(0),
         )
@@ -292,7 +292,7 @@ fn f03_12_memory_reset_smart_clean_backs_up_prunes_and_refreshes_threads() {
     assert_eq!(sessions_left, 0);
     let runs_left: i64 = db
         .query_row(
-            "SELECT count(*) FROM memories WHERE space='p' AND category='run'",
+            "SELECT count(*) FROM memories WHERE space_id='p' AND category='run'",
             [],
             |r| r.get(0),
         )
@@ -300,7 +300,7 @@ fn f03_12_memory_reset_smart_clean_backs_up_prunes_and_refreshes_threads() {
     assert_eq!(runs_left, 10);
     let notes_left: i64 = db
         .query_row(
-            "SELECT count(*) FROM memories WHERE space='p' AND category='note'",
+            "SELECT count(*) FROM memories WHERE space_id='p' AND category='note'",
             [],
             |r| r.get(0),
         )
@@ -325,4 +325,54 @@ fn f03_12_memory_reset_smart_clean_backs_up_prunes_and_refreshes_threads() {
     assert_eq!(after_hard.soul, ["Calm advisor"]);
     assert!(after_hard.facts.is_empty());
     assert!(after_hard.do_not.is_empty());
+}
+
+#[test]
+fn memory_reset_names_the_backup_in_the_display_language_and_tells_the_ai_in_english() {
+    let backup = |language: &str| {
+        let (home, db) = fixture();
+        crate::profile::ProfileRoot(home.path().to_owned())
+            .write("onboarding", &json!({"language": language}))
+            .unwrap();
+        db.execute(
+            "INSERT INTO messages(thread_id,role,body) VALUES('chat','user','old turn')",
+            [],
+        )
+        .unwrap();
+        reset(
+            &db,
+            "one",
+            "b",
+            ResetOptions {
+                mode: "smart_clean".into(),
+                dry_run: false,
+                keep_soul: None,
+                reground: false,
+                prune_project_runs_keep: Some(0),
+            },
+        )
+        .unwrap();
+        let title: String = db
+            .query_row("SELECT title FROM bot_log WHERE bot_id='b'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let summary: String = db
+            .query_row(
+                "SELECT summary FROM thread_checkpoints WHERE thread_id='chat'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (title, summary)
+    };
+    let (english, summary) = backup("en");
+    assert_eq!(english, "Original memory backup before reset (1/1)");
+    assert_eq!(
+        summary,
+        "[Bot memory cleaned] Lasting rules and facts from earlier chats moved into the cleaned bot memory and a journal backup.\nWork only from the latest repository state and the current request."
+    );
+    let (korean, korean_summary) = backup("ko");
+    assert_eq!(korean, "메모리 리셋 전 원문 백업 (1/1)");
+    assert_eq!(korean_summary, summary);
 }

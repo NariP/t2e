@@ -78,7 +78,10 @@ impl Rpc<'_> {
                 let error = agenda["unavailable"]
                     .as_array()
                     .is_some_and(|rows| rows.contains(&s["name"]))
-                    .then_some("캘린더 동기화를 확인해 주세요.");
+                    .then_some(
+                        self.language()
+                            .text("Check the calendar sync.", "캘린더 동기화를 확인해 주세요."),
+                    );
                 sources.push(json!({"org":org,"id":s["id"],"label":s["name"],"service":service,"accountId":s["account"].as_str().unwrap_or_default(),"targets":targets,"enabled":s["enabled"]!=false,"lastChecked":checked,"error":error}));
             }
             let mut offset = 0;
@@ -109,12 +112,11 @@ impl Rpc<'_> {
             }
         }
         for event in agenda["events"].as_array().into_iter().flatten() {
-            items.push(json!({"id":event["id"].to_string(),"sourceId":event["source"],"service":"google-calendar","org":event["org"],"title":event["title"],"body":event["when"],"url":"","timestamp":iso(&event["starts"]),"read":event["read"],"archived":false,"important":true,"reason":"calendar"}));
+            items.push(json!({"id":event["id"].to_string(),"sourceId":event["source"],"service":"google-calendar","org":event["org"],"title":event["title"],"body":event["when"],"calendarTiming":{"startAt":event["starts"],"endAt":event["ends"],"allDay":event["allDay"]},"url":"","timestamp":iso(&event["starts"]),"read":event["read"],"archived":false,"important":true,"reason":"calendar"}));
         }
         Ok(json!({"sources":sources,"items":items}))
     }
     pub(super) fn inbox(&mut self, cmd: &str, args: &Value) -> Result<Value> {
-        model::setup(self.db)?;
         if matches!(cmd, "inbox_state" | "notices" | "notices_list") {
             return self.notifications(args["org"].as_str());
         }

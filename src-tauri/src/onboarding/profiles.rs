@@ -2,7 +2,7 @@ use super::{
     auth::{auth_adapter, Subscription},
     RunnerId,
 };
-use crate::profile::ProfileRoot;
+use crate::{language::Language, profile::ProfileRoot};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -16,20 +16,49 @@ use tauri::{Emitter, State};
 use uuid::Uuid;
 
 pub const EVENT: &str = "t2e:runner-profiles-changed";
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS runner_profiles(
-    id TEXT PRIMARY KEY,
-    runner TEXT NOT NULL,
-    label TEXT NOT NULL,
-    account_hint TEXT NOT NULL DEFAULT '',
-    org_id TEXT,
-    is_active INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS runner_profiles_active_idx
-    ON runner_profiles(runner) WHERE is_active = 1;";
 
-pub const BUSY_ERROR: &str = "현재 실행 중인 작업이 끝난 뒤 프로필을 변경해 주세요.";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Busy,
+    NoName,
+    InvalidId,
+    NotFound,
+    OtherProvider,
+    UndeletablePath,
+}
+
+impl Refusal {
+    pub fn said(self, language: Language) -> String {
+        match self {
+            Self::Busy => language.text(
+                "Change the profile after the running work finishes.",
+                "현재 실행 중인 작업이 끝난 뒤 프로필을 변경해 주세요.",
+            ),
+            Self::NoName => language.text("Enter a profile name.", "프로필 이름을 입력해 주세요."),
+            Self::InvalidId => language.text(
+                "That profile ID is not valid.",
+                "올바르지 않은 프로필 ID예요.",
+            ),
+            Self::NotFound => language.text(
+                "The chosen AI profile was not found.",
+                "선택한 AI 프로필을 찾을 수 없어요.",
+            ),
+            Self::OtherProvider => language.text(
+                "The chosen profile does not belong to this AI provider.",
+                "선택한 프로필이 이 AI 프로바이더와 일치하지 않아요.",
+            ),
+            Self::UndeletablePath => language.text(
+                "The profile path cannot be deleted.",
+                "프로필 경로를 삭제할 수 없어요.",
+            ),
+        }
+        .into()
+    }
+
+    fn for_profile(self, root: &Path) -> String {
+        self.said(Language::read(root))
+    }
+}
 const LABEL_LIMIT: usize = 40;
 
 static RUNNING: [AtomicUsize; 3] = [
@@ -78,7 +107,7 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn clean_label(raw: &str) -> Result<String, String> {
+fn clean_label(root: &Path, raw: &str) -> Result<String, String> {
     let label: String = raw
         .trim()
         .chars()
@@ -86,7 +115,7 @@ fn clean_label(raw: &str) -> Result<String, String> {
         .take(LABEL_LIMIT)
         .collect();
     if label.is_empty() {
-        return Err("프로필 이름을 입력해 주세요.".into());
+        return Err(Refusal::NoName.for_profile(root));
     }
     Ok(label)
 }
@@ -108,7 +137,7 @@ pub fn default_id(runner: RunnerId) -> String {
 
 pub fn profile_dir(root: &Path, runner: RunnerId, id: &str) -> Result<PathBuf, String> {
     if !valid_id(id) {
-        return Err("올바르지 않은 프로필 ID예요.".into());
+        return Err(Refusal::InvalidId.for_profile(root));
     }
     Ok(root.join("runner-profiles").join(runner.name()).join(id))
 }
@@ -127,39 +156,23 @@ pub fn personal_home() -> Option<PathBuf> {
     }
 }
 
-pub fn ensure_schema(db: &Connection) -> Result<(), String> {
-    db.execute_batch(SCHEMA).map_err(err)?;
-    let now = chrono::Utc::now().timestamp();
+pub(crate) fn ensure_defaults(db: &Connection) -> Result<(), String> {
+    let now = crate::clock::moment().timestamp();
+    let label = Language::for_database(db).text("Default", "기본");
     for runner in RunnerId::ALL {
-        let count: i64 = db
-            .query_row(
-                "SELECT count(*) FROM runner_profiles WHERE runner=?",
-                [runner.name()],
-                |r| r.get(0),
-            )
-            .map_err(err)?;
-        if count == 0 {
-            db.execute(
-                "INSERT INTO runner_profiles(id,runner,label,account_hint,org_id,is_active,created_at,updated_at) VALUES(?,?,?,?,NULL,1,?,?)",
-                params![default_id(runner), runner.name(), "기본", "", now, now],
-            )
-            .map_err(err)?;
-        } else {
-            let active_count: i64 = db
-                .query_row(
-                    "SELECT count(*) FROM runner_profiles WHERE runner=? AND is_active=1",
-                    [runner.name()],
-                    |r| r.get(0),
-                )
-                .map_err(err)?;
-            if active_count == 0 {
-                db.execute(
-                    "UPDATE runner_profiles SET is_active=1 WHERE id=(SELECT id FROM runner_profiles WHERE runner=? ORDER BY created_at ASC, rowid ASC LIMIT 1)",
-                    [runner.name()],
-                )
-                .map_err(err)?;
-            }
-        }
+        db.execute(
+            "INSERT INTO runner_profiles(id,runner,label,account_hint,org,is_active,created_at,updated_at)
+             SELECT ?1,?2,?4,'',NULL,1,?3,?3 WHERE NOT EXISTS(SELECT 1 FROM runner_profiles WHERE runner=?2)",
+            params![default_id(runner), runner.name(), now, label],
+        )
+        .map_err(err)?;
+        db.execute(
+            "UPDATE runner_profiles SET is_active=1
+             WHERE id=(SELECT id FROM runner_profiles WHERE runner=?1 ORDER BY created_at ASC, rowid ASC LIMIT 1)
+               AND NOT EXISTS(SELECT 1 FROM runner_profiles WHERE runner=?1 AND is_active=1)",
+            [runner.name()],
+        )
+        .map_err(err)?;
     }
     Ok(())
 }
@@ -192,7 +205,7 @@ pub fn active_profile(root: &Path, runner: RunnerId) -> Result<RunnerProfile, St
     let db = open(root)?;
     let profile = db
         .query_row(
-            "SELECT id,runner,label,account_hint,org_id,is_active FROM runner_profiles WHERE runner=? AND is_active=1 LIMIT 1",
+            "SELECT id,runner,label,account_hint,org AS org_id,is_active FROM runner_profiles WHERE runner=? AND is_active=1 LIMIT 1",
             [runner.name()],
             |r| map_row(root, r),
         )
@@ -203,18 +216,18 @@ pub fn active_profile(root: &Path, runner: RunnerId) -> Result<RunnerProfile, St
 
 pub fn profile_by_id(root: &Path, profile_id: &str) -> Result<RunnerProfile, String> {
     if !valid_id(profile_id) {
-        return Err("올바르지 않은 프로필 ID예요.".into());
+        return Err(Refusal::InvalidId.for_profile(root));
     }
     let db = open(root)?;
     let profile = db
         .query_row(
-            "SELECT id,runner,label,account_hint,org_id,is_active FROM runner_profiles WHERE id=?",
+            "SELECT id,runner,label,account_hint,org AS org_id,is_active FROM runner_profiles WHERE id=?",
             [profile_id],
             |r| map_row(root, r),
         )
         .optional()
         .map_err(err)?
-        .ok_or_else(|| "선택한 AI 프로필을 찾을 수 없어요.".to_owned())?;
+        .ok_or_else(|| Refusal::NotFound.for_profile(root))?;
     ensure_dir(&profile.dir)?;
     Ok(profile)
 }
@@ -228,7 +241,7 @@ pub fn resolve_profile(
         Some(id) => {
             let profile = profile_by_id(root, id)?;
             if profile.runner != runner {
-                return Err("선택한 프로필이 이 AI 프로바이더와 일치하지 않아요.".into());
+                return Err(Refusal::OtherProvider.for_profile(root));
             }
             Ok(profile)
         }
@@ -239,7 +252,7 @@ pub fn resolve_profile(
 pub fn list_profiles(root: &Path) -> Result<Vec<RunnerProfile>, String> {
     let db = open(root)?;
     let mut stmt = db
-        .prepare("SELECT id,runner,label,account_hint,org_id,is_active FROM runner_profiles ORDER BY is_active DESC, created_at ASC, rowid ASC")
+        .prepare("SELECT id,runner,label,account_hint,org AS org_id,is_active FROM runner_profiles ORDER BY is_active DESC, created_at ASC, rowid ASC")
         .map_err(err)?;
     let rows = stmt
         .query_map([], |r| map_row(root, r))
@@ -257,9 +270,9 @@ pub fn create_profile(
     activate: bool,
 ) -> Result<RunnerProfile, String> {
     if activate && is_busy(runner) {
-        return Err(BUSY_ERROR.into());
+        return Err(Refusal::Busy.for_profile(root));
     }
-    let label = clean_label(label)?;
+    let label = clean_label(root, label)?;
     let org_id = clean_org(org_id);
     let mut db = open(root)?;
     let suffix: String = Uuid::new_v4()
@@ -272,7 +285,7 @@ pub fn create_profile(
     let dir = profile_dir(root, runner, &id)?;
     ensure_dir(&dir)?;
     auth_adapter(runner).prepare_profile_dir(&dir, personal_home().as_deref())?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -284,7 +297,7 @@ pub fn create_profile(
         .map_err(err)?;
     }
     tx.execute(
-        "INSERT INTO runner_profiles(id,runner,label,account_hint,org_id,is_active,created_at,updated_at) VALUES(?,?,?,'',?,?,?,?)",
+        "INSERT INTO runner_profiles(id,runner,label,account_hint,org,is_active,created_at,updated_at) VALUES(?,?,?,'',?,?,?,?)",
         params![id, runner.name(), label, org_id, i64::from(activate), now, now],
     )
     .map_err(err)?;
@@ -298,11 +311,11 @@ pub fn activate_profile(
     profile_id: &str,
 ) -> Result<RunnerProfile, String> {
     if is_busy(runner) {
-        return Err(BUSY_ERROR.into());
+        return Err(Refusal::Busy.for_profile(root));
     }
     let target = resolve_profile(root, runner, Some(profile_id))?;
     let mut db = open(root)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -341,12 +354,12 @@ pub fn update_profile(
     org_id: Option<&str>,
 ) -> Result<RunnerProfile, String> {
     let existing = profile_by_id(root, profile_id)?;
-    let label = clean_label(label)?;
+    let label = clean_label(root, label)?;
     let org_id = clean_org(org_id);
     let db = open(root)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     db.execute(
-        "UPDATE runner_profiles SET label=?,org_id=?,updated_at=? WHERE id=?",
+        "UPDATE runner_profiles SET label=?,org=?,updated_at=? WHERE id=?",
         params![label, org_id, now, existing.id],
     )
     .map_err(err)?;
@@ -364,7 +377,7 @@ pub fn set_account_hint(root: &Path, profile_id: &str, hint: &str) -> Result<(),
         .take(120)
         .collect();
     let db = open(root)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     db.execute(
         "UPDATE runner_profiles SET account_hint=?,updated_at=? WHERE id=?",
         params![cleaned, now, profile_id],
@@ -376,7 +389,7 @@ pub fn set_account_hint(root: &Path, profile_id: &str, hint: &str) -> Result<(),
 pub fn logout_profile(root: &Path, profile_id: &str) -> Result<(), String> {
     let profile = profile_by_id(root, profile_id)?;
     if profile.is_active && is_busy(profile.runner) {
-        return Err(BUSY_ERROR.into());
+        return Err(Refusal::Busy.for_profile(root));
     }
     let adapter = auth_adapter(profile.runner);
     let executable = personal_home().and_then(|_| adapter.locate().ok());
@@ -392,11 +405,11 @@ pub fn logout_profile(root: &Path, profile_id: &str) -> Result<(), String> {
 pub fn delete_profile(root: &Path, profile_id: &str) -> Result<RunnerProfile, String> {
     let target = profile_by_id(root, profile_id)?;
     if target.is_active && is_busy(target.runner) {
-        return Err(BUSY_ERROR.into());
+        return Err(Refusal::Busy.for_profile(root));
     }
     let expected_parent = root.join("runner-profiles").join(target.runner.name());
     if !target.dir.starts_with(&expected_parent) {
-        return Err("프로필 경로를 삭제할 수 없어요.".into());
+        return Err(Refusal::UndeletablePath.for_profile(root));
     }
     let mut db = open(root)?;
     let tx = db
@@ -409,7 +422,7 @@ pub fn delete_profile(root: &Path, profile_id: &str) -> Result<RunnerProfile, St
         let _ = fs::remove_dir_all(&target.dir);
     }
     let db = open(root)?;
-    ensure_schema(&db)?;
+    ensure_defaults(&db)?;
     active_profile(root, target.runner)
 }
 
@@ -484,12 +497,45 @@ fn notify<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let _ = app.emit(EVENT, ());
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunnerProfilesStatus {
+    node_found: bool,
+    providers: std::collections::BTreeMap<String, ProviderProfilesStatus>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderProfilesStatus {
+    installed: bool,
+    active_profile_id: String,
+    profiles: Vec<RunnerProfileStatus>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunnerProfileStatus {
+    id: String,
+    runner: RunnerId,
+    label: String,
+    account_hint: String,
+    org_id: Option<String>,
+    is_active: bool,
+    connected: bool,
+}
+
 #[tauri::command]
-pub async fn runner_profiles_status(root: State<'_, ProfileRoot>) -> Result<Value, String> {
+pub async fn runner_profiles_status(
+    root: State<'_, ProfileRoot>,
+) -> Result<RunnerProfilesStatus, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || status_payload(&path))
+    let value = tauri::async_runtime::spawn_blocking(move || status_payload(&path))
         .await
-        .map_err(err)?
+        .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }
 
 #[tauri::command]

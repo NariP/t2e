@@ -1,4 +1,6 @@
-use super::{err, media_host, prepare, privacy, ProfileRoot, Result, THREADS};
+use super::transition::{set_state, Change};
+use super::{err, media_host, privacy, ProfileRoot, Result, THREADS};
+use crate::workspace::transitions::immediate;
 use crate::{
     artifacts::engine::{self, Engine},
     storage::media,
@@ -10,8 +12,10 @@ use uuid::Uuid;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Request {
-    pub organization: String,
-    pub thread: String,
+    #[serde(alias = "organization")]
+    pub org: String,
+    #[serde(rename = "sessionId", alias = "thread")]
+    pub thread_id: String,
     pub connector: Uuid,
     pub revision: u64,
     #[serde(default)]
@@ -39,7 +43,7 @@ impl Request {
         Some(self.account.as_str()).filter(|id| !id.is_empty())
     }
     fn manifest(&self, root: &ProfileRoot) -> Result<Value> {
-        let context = json!({"organization":self.organization});
+        let context = json!({"organization":self.org});
         let item = crate::artifacts::handle(
             &root.0,
             json!({"op":"get","id":self.connector,"context":context}),
@@ -69,7 +73,7 @@ impl Request {
             .unwrap_or_else(|| json!({}));
         crate::organizations::connector::authorize_reference(
             &dir,
-            &self.organization,
+            &self.org,
             &self.connector.to_string(),
             &url,
             self.account(),
@@ -78,11 +82,11 @@ impl Request {
         Ok(())
     }
     pub fn visible(&self, root: &ProfileRoot, db: &Connection) -> Result<()> {
-        let hidden = privacy(root, &self.organization)?;
+        let hidden = privacy(root, &self.org)?;
         let exists: bool = db
             .query_row(
                 &format!("SELECT EXISTS(SELECT t.id {THREADS} AND t.id=?3)"),
-                params![self.organization, hidden, self.thread],
+                params![self.org, hidden, self.thread_id],
                 |r| r.get(0),
             )
             .map_err(err)?;
@@ -124,7 +128,9 @@ impl Request {
         let mut seen = std::collections::BTreeSet::new();
         for r in &self.references {
             media::validate_name(&r.name)?;
-            let bytes:i64=db.query_row("SELECT size FROM media_objects o JOIN media_links l ON l.digest=o.digest WHERE l.thread=? AND l.name=? AND l.digest=?",params![self.thread,r.name,r.digest],|row|row.get(0)).map_err(|_|"This reference is no longer in the conversation")?;
+            let bytes = media::linked_size(db, &self.thread_id, &r.digest, &r.name)?
+                .ok_or("This reference is no longer in the conversation")?;
+
             if !seen.insert((&r.name, &r.digest))
                 || mime(&r.name).is_none_or(|m| self.kind == "image" && !m.starts_with("image/"))
             {
@@ -182,24 +188,35 @@ pub(super) fn mime(name: &str) -> Option<&'static str> {
 pub(super) fn review(root: &ProfileRoot, input: Value, now: i64) -> Result<Value> {
     let r: Request = serde_json::from_value(input).map_err(err)?;
     let db = media_host::db(&root.0)?;
-    prepare(&db)?;
     r.visible(root, &db)?;
     let m = r.manifest(root)?;
     let key = if m["requiresAuth"] == true && r.account().is_none() {
-        json!({"connectorId":r.connector,"organization":r.organization,"origin":m["baseUrl"]})
+        json!({"connectorId":r.connector,"org":r.org,"origin":m["baseUrl"]})
     } else {
         r.authorize(root, &m)?;
         Value::Null
     };
     r.validate(&db, &m, now)?;
     let id = Uuid::new_v4().to_string();
-    db.execute("INSERT INTO creative_jobs(id,thread,org,input,state,due,created) VALUES(?,?,?,?,'draft',?,?)",params![id,r.thread,r.organization,serde_json::to_string(&r).map_err(err)?,r.schedule.max(now),now]).map_err(err)?;
+    let input = serde_json::to_string(&r).map_err(err)?;
+    immediate(&db, |tx| {
+        set_state(
+            tx,
+            &id,
+            Change::Draft {
+                thread: &r.thread_id,
+                org: &r.org,
+                input: &input,
+                due: r.schedule.max(now),
+                created: now,
+            },
+        )
+    })?;
     let asks = engine_of(&m)?.asks_first();
     Ok(json!({"id":id,"service":m["name"],"input":r,"asksFirst":asks,"key":key}))
 }
 pub(super) fn checked(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Result<Request> {
     let db = media_host::db(&root.0)?;
-    prepare(&db)?;
     let body: String = db
         .query_row(
             "SELECT input FROM creative_jobs WHERE id=? AND org=? AND state='draft'",
@@ -217,7 +234,10 @@ pub(super) fn checked(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Resu
         r.account =
             crate::organizations::connector::account_choice(&dir, org, &r.connector.to_string())?
                 .and_then(|choice| choice.chosen)
-                .ok_or("생성 서비스에 사용할 키를 선택해 주세요.")?;
+                .ok_or(crate::language::Language::read(&root.0).text(
+                    "Choose the key to use for the generation service.",
+                    "생성 서비스에 사용할 키를 선택해 주세요.",
+                ))?;
     }
     r.visible(root, &db)?;
     r.authorize(root, &manifest)?;
@@ -233,13 +253,10 @@ pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Resu
         .write(true)
         .open(root.0.join("creative-queue.enabled"))
         .map_err(err)?;
-    if db
-        .execute(
-            "UPDATE creative_jobs SET state='queued',input=? WHERE id=? AND org=? AND state='draft'",
-            params![serde_json::to_string(&r).map_err(err)?,id,org],
-        )
-        .map_err(err)?
-        != 1
+    let input = serde_json::to_string(&r).map_err(err)?;
+    if immediate(&db, |tx| {
+        set_state(tx, id, Change::Queue { input: &input, org })
+    })? != 1
     {
         return Err("This review is no longer pending".into());
     }
@@ -252,9 +269,8 @@ pub(super) fn due(db: &Connection, now: i64) -> Result<Vec<String>> {
 }
 pub(super) fn list(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     let db = media_host::db(&root.0)?;
-    prepare(&db)?;
     let hidden = privacy(root, org)?;
-    let mut st=db.prepare(&format!("SELECT id,state,due,error,json_extract(input,'$.prompt'),remote,thread FROM creative_jobs WHERE thread IN(SELECT t.id {THREADS}) AND state!='draft' ORDER BY created DESC,rowid DESC LIMIT 150")).map_err(err)?;
+    let mut st=db.prepare(&format!("SELECT id,state,due,error,json_extract(input,'$.prompt'),remote,thread_id AS thread FROM creative_jobs WHERE thread_id IN(SELECT t.id {THREADS}) AND state!='draft' ORDER BY created_at DESC,rowid DESC LIMIT 150")).map_err(err)?;
     let rows=st.query_map(params![org,hidden],|r|Ok(json!({"id":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"due":r.get::<_,i64>(2)?,"error":r.get::<_,String>(3)?,"prompt":r.get::<_,String>(4)?,"remote":r.get::<_,String>(5)?,"thread":r.get::<_,String>(6)?}))).map_err(err)?;
     rows.collect::<rusqlite::Result<_>>().map_err(err)
 }

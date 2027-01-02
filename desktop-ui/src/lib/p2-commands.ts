@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { isMissingCommand } from "./error-text";
+import { textError } from "./translation.ts";
 
 export type ProviderKind =
   | "open_ai_compatible"
@@ -41,7 +42,6 @@ export type BuildLock = {
   acquired_at: number | null;
   queued_waiters: number;
 };
-export type InterruptedWork = { jobId: string; kind: string; prompt: string; reason: string };
 export type Candidate = {
   id: string;
   org_scope: string;
@@ -79,7 +79,11 @@ export type Proposal = {
   space: string;
   message_ids: number[];
   verification: Metrics | null;
-  state: "proposed" | "verified";
+  state: "proposed" | "verified" | "applied" | "rolled_back" | "dismissed";
+  space_name?: string;
+  applied_runner?: string;
+  applied_skill?: string;
+  applied_at?: number;
 };
 export type Board = {
   id: string;
@@ -169,7 +173,12 @@ async function request<T>(
 
 export function requireP2<T>(result: T | undefined): T {
   if (result === undefined)
-    throw new Error("이 기능을 지원하는 데스크톱 앱에서 다시 시도해 주세요.");
+    throw textError((t) =>
+      t(
+        "Try again in a desktop app that supports this feature.",
+        "이 기능을 지원하는 데스크톱 앱에서 다시 시도해 주세요.",
+      ),
+    );
   return result;
 }
 
@@ -197,10 +206,6 @@ export const p2 = {
     request<string[]>("custom_provider_check_capabilities", { providerId, request: requestFlags }),
   workspaceBuildLockStatus: (thread: string) =>
     request<BuildLock | null>("workspace_build_lock_status", { thread }),
-  jobsInterruptedWorkList: (thread: string) =>
-    request<InterruptedWork[]>("jobs_interrupted_work_list", { thread }),
-  jobsInterruptedWorkAck: (thread: string, jobIds: string[]) =>
-    request<number>("jobs_interrupted_work_ack", { thread, jobIds }),
   skillImprovementScoreCandidates: (thread: string, candidates: Candidate[]) =>
     request<{ candidates: (Candidate & { score: number })[] }>(
       "skill_improvement_score_candidates",
@@ -211,6 +216,10 @@ export const p2 = {
       thread,
       observation,
     }),
+  skillImprovementListOrg: (organization: string) =>
+    request<{ proposals: Proposal[] }>("skill_improvement_list_org", { organization }),
+  skillImprovementDecide: (organization: string, id: number, decision: "rollback" | "dismiss") =>
+    request<Proposal>("skill_improvement_decide", { organization, id, decision }),
   skillImprovementProposals: (thread: string) =>
     request<{ proposals: Proposal[] }>("skill_improvement_proposals", { thread }),
   skillImprovementVerify: (thread: string, record: Verification) =>

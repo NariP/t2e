@@ -35,7 +35,7 @@ impl Review {
         let token = field(&prepared, key)?.to_owned();
         let ttl = if key == "ticket" {
             let expires = prepared["expiresAt"].as_i64().ok_or("Missing expiry")?;
-            let ms = expires.saturating_sub(chrono::Utc::now().timestamp_millis());
+            let ms = expires.saturating_sub(crate::clock::moment().timestamp_millis());
             if ms <= 0 {
                 return Err("Expired review".into());
             }

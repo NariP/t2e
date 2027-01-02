@@ -4,21 +4,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
+import type { NativeCommandReplies } from "@/lib/ipc.generated";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import { loopbackService } from "#notification-declarations";
 import { bindConnector } from "../organizations/connector-policy";
-import { useText } from "../organizations/language";
+import { useDisplayLanguage, useText } from "../organizations/language";
 import { saveAccount } from "../organizations/policy";
 import { updateDirectory } from "../organizations/store";
 import type { Artifact } from "./author";
 
-type Receipt = {
-  id: string;
-  label: string;
-  organization: string;
-  service: string;
-  connector: string;
-};
+type Receipt = NativeCommandReplies["google_authorize"];
 type GoogleAccountProps = { item: Artifact; organization: string; onConnected?: () => void };
 
 export function GoogleAccount(props: GoogleAccountProps) {
@@ -27,21 +23,16 @@ export function GoogleAccount(props: GoogleAccountProps) {
 
 function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountProps) {
   const t = useText();
-  const [label, setLabel] = useState(item.bundle.manifest.name);
-  const isMail = item.bundle.manifest.provider === "googleGmail";
-  const permissionLabel = isMail
-    ? t("Gmail permissions", "Gmail 권한")
-    : t("Calendar permissions", "캘린더 권한");
-  const permissions = isMail
-    ? [
-        { value: "gmailEdit", label: t("Read, send, and delete mail", "메일 보기·발송·삭제") },
-        { value: "gmail", label: t("Read mail only", "메일 보기만") },
-      ]
-    : [
-        { value: "calendarEdit", label: t("Read and edit events", "일정 보기와 편집") },
-        { value: "calendarRead", label: t("Read events", "일정 보기") },
-      ];
-  const [service, setService] = useState(isMail ? "gmailEdit" : "calendarEdit");
+  const language = useDisplayLanguage();
+  const { manifest } = item.bundle;
+  const declaration = loopbackService(manifest.service ?? manifest.provider);
+
+  const [label, setLabel] = useState(manifest.name || declaration?.names[language] || "");
+  const permissionLabel = declaration?.auth.permissionLabel[language] ?? "";
+  const permissions =
+    declaration?.auth.permissions.map(({ value, label }) => ({ value, label: label[language] })) ??
+    [];
+  const [service, setService] = useState(permissions[0]?.value ?? "");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [session, setSession] = useState<string | null>(null);
@@ -50,7 +41,11 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
   useEffect(() => {
     mounted.current = true;
     let current = true;
-    invoke<Receipt[]>("google_receipts", { organization, connector: item.id, finished: null }).then(
+    invoke<NativeCommandReplies["google_receipts"]>("google_receipts", {
+      organization,
+      connector: item.id,
+      finished: null,
+    }).then(
       (values) => {
         if (current) setPending(values);
       },
@@ -65,7 +60,7 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
   }, [organization, item.id]);
   async function finish(receipt: Receipt) {
     const origin = item.bundle.manifest.baseUrl;
-    if (!origin || receipt.connector !== item.id || receipt.organization !== organization)
+    if (!origin || receipt.connector !== item.id || receipt.org !== organization)
       throw Error(
         t(
           "This sign-in belongs to another organization or connector.",
@@ -83,19 +78,21 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
       };
       return bindConnector(
         saveAccount(s, account),
-        { organization, connectorId: item.id, origin },
+        { org: organization, connectorId: item.id, origin },
         receipt.service,
         receipt.id,
       );
     });
-    const rest = await invoke<Receipt[]>("google_receipts", {
+    const rest = await invoke<NativeCommandReplies["google_receipts"]>("google_receipts", {
       organization,
       connector: item.id,
       finished: receipt.id,
     });
     if (mounted.current) {
       setPending(rest);
-      setNotice(t(`Connected ${receipt.label}.`, `${receipt.label} 계정을 연결했어요.`));
+      setNotice(
+        t("Connected {account}.", "{account} 계정을 연결했어요.", { account: receipt.label }),
+      );
       onConnected?.();
     }
   }
@@ -160,7 +157,7 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
           options={permissions}
         />
       </Label>
-      <Button disabled={!label.trim() || !!session} onClick={() => void signIn()}>
+      <Button disabled={!service || !label.trim() || !!session} onClick={() => void signIn()}>
         {t("Sign in with Google", "Google로 로그인")}
       </Button>
       {session && (
@@ -173,7 +170,7 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
       )}
       {pending.map((receipt) => (
         <Button key={receipt.id} onClick={() => void finish(receipt).catch((e) => setError(e))}>
-          {t(`Finish connecting ${receipt.label}`, `${receipt.label} 연결 마무리`)}
+          {t("Finish connecting {account}", "{account} 연결 마무리", { account: receipt.label })}
         </Button>
       ))}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}

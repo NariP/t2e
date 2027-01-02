@@ -17,10 +17,18 @@ type Pending = Arc<Mutex<HashMap<String, Sender<Result<Value>>>>>;
 
 const LINE: u64 = 1024 * 1024;
 const REPLY: Duration = Duration::from_secs(65);
+struct Patience {
+    ping: Duration,
+    exit_checks: u32,
+}
+const PATIENCE: Patience = Patience {
+    ping: Duration::from_secs(2),
+    exit_checks: 30,
+};
 const CLOSED: &str =
-    "브라우저 엔진이 종료됐어요. 보낸 변경은 다시 보내지 말고 결과를 먼저 확인하세요.";
-const SLOW: &str = "페이지 작업 시간이 지났지만 Chrome 연결은 유지했어요. 변경 요청은 다시 보내지 말고 새 화면에서 결과를 먼저 확인하세요.";
-const UNRESPONSIVE: &str = "브라우저 엔진이 응답하지 않아 다시 시작할 준비를 했어요. 변경 요청은 다시 보내지 말고 결과를 먼저 확인하세요.";
+    "The browser engine stopped.\nDo not resend the changes you sent.\nCheck the result first.";
+const SLOW: &str = "The page action timed out, but the Chrome connection is kept.\nDo not resend change requests.\nCheck the result on a fresh view first.";
+const UNRESPONSIVE: &str = "The browser engine stopped responding and will restart.\nDo not resend change requests.\nCheck the result first.";
 static ENGINE: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn use_engine(path: PathBuf) {
@@ -31,7 +39,9 @@ fn script() -> Result<&'static Path> {
         .get()
         .map(PathBuf::as_path)
         .filter(|path| path.is_file())
-        .ok_or_else(|| "브라우저 엔진이 앱에 없어요. 앱을 다시 설치해 주세요.".into())
+        .ok_or_else(|| {
+            "The browser engine is missing from the app. The app needs to be reinstalled.".into()
+        })
 }
 
 struct Worker {
@@ -39,6 +49,7 @@ struct Worker {
     input: Mutex<Option<ChildStdin>>,
     pending: Pending,
     alive: Arc<AtomicBool>,
+    patience: Patience,
 }
 
 fn workers() -> &'static Mutex<HashMap<String, Arc<Worker>>> {
@@ -47,7 +58,7 @@ fn workers() -> &'static Mutex<HashMap<String, Arc<Worker>>> {
 }
 
 impl Worker {
-    fn start(program: &Path, script: &Path) -> Result<Self> {
+    fn start(program: &Path, script: &Path, patience: Patience) -> Result<Self> {
         let mut child = Command::new(program)
             .arg(script)
             .env_remove("NODE_OPTIONS")
@@ -56,7 +67,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| "브라우저 엔진을 시작하지 못했어요.")?;
+            .map_err(|_| "Could not start the browser engine.")?;
         let input = child.stdin.take();
         let output = child.stdout.take().ok_or(CLOSED)?;
         let pending = Pending::default();
@@ -92,6 +103,7 @@ impl Worker {
             input: Mutex::new(input),
             pending,
             alive,
+            patience,
         })
     }
     fn exchange(&self, request: &Value, timeout: Duration) -> Result<Option<Value>> {
@@ -104,7 +116,7 @@ impl Worker {
             crate::workspace::tools::login_code::wipe(args);
         }
         if line.len() > 1_000_000 {
-            return Err("브라우저 요청이 너무 커요. 단계를 나눠 주세요.".into());
+            return Err("The browser request is too large. Split it into steps.".into());
         }
         line.push(b'\n');
         let (sender, receiver) = mpsc::channel();
@@ -130,7 +142,7 @@ impl Worker {
     }
     fn request(&self, request: &Value, timeout: Duration) -> Result<Value> {
         let Some(reply) = self.exchange(request, timeout)? else {
-            let ping = self.exchange(&json!({"control":"ping"}), Duration::from_secs(2));
+            let ping = self.exchange(&json!({"control":"ping"}), self.patience.ping);
             if matches!(ping, Ok(Some(_))) {
                 return Err(SLOW.into());
             }
@@ -142,7 +154,7 @@ impl Worker {
         }
         Err(reply["error"]
             .as_str()
-            .unwrap_or("브라우저 작업을 마치지 못했어요.")
+            .unwrap_or("The browser action did not finish.")
             .to_owned())
     }
     fn stop(&self) {
@@ -153,7 +165,7 @@ impl Worker {
         let Ok(mut child) = self.child.lock() else {
             return;
         };
-        for _ in 0..30 {
+        for _ in 0..self.patience.exit_checks {
             if child.try_wait().ok().flatten().is_some() {
                 return;
             }
@@ -175,8 +187,8 @@ fn worker(name: &str) -> Result<Arc<Worker>> {
         return Ok(worker.clone());
     }
     let node = crate::onboarding::find_program("node", &[])
-        .map_err(|_| "Node.js를 찾을 수 없어 브라우저 엔진을 시작하지 못했어요.")?;
-    let worker = Arc::new(Worker::start(&node, script()?)?);
+        .map_err(|_| "Could not start the browser engine because Node.js was not found.")?;
+    let worker = Arc::new(Worker::start(&node, script()?, PATIENCE)?);
     all.insert(name.to_owned(), worker.clone());
     Ok(worker)
 }
@@ -201,14 +213,21 @@ pub fn flush(org: &str, request: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     fn fake(body: &str) -> (tempfile::TempDir, Worker) {
+        let patience = Patience {
+            ping: crate::test_support::PATIENCE,
+            ..PATIENCE
+        };
+        impatient_fake(body, patience)
+    }
+    fn impatient_fake(body: &str, patience: Patience) -> (tempfile::TempDir, Worker) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("engine.sh");
         fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        let worker = Worker::start(Path::new("/bin/sh"), &path).unwrap();
+        let worker = Worker::start(Path::new("/bin/sh"), &path, patience).unwrap();
         (dir, worker)
     }
 
@@ -223,7 +242,7 @@ case "$line" in
 esac
 done"#,
         );
-        let wait = Duration::from_secs(5);
+        let wait = crate::test_support::PATIENCE;
         assert_eq!(
             worker.request(&json!({"args":{}}), wait).unwrap()["seen"],
             true
@@ -243,18 +262,24 @@ id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
 case "$line" in *ping*) printf '{"id":"%s","ok":true,"value":{}}\n' "$id";; esac
 done"#,
         );
-        let wait = Duration::from_millis(300);
-        let error = slow.request(&json!({"args":"write"}), wait).unwrap_err();
+        let no_wait = Duration::ZERO;
+        let error = slow.request(&json!({"args":"write"}), no_wait).unwrap_err();
         assert_eq!(error, SLOW);
         assert!(slow.alive.load(Ordering::SeqCst));
         assert_eq!(fs::read_to_string(dir.path().join("seen")).unwrap(), "xx");
-        let (_stuck, stuck) = fake("exec sleep 30");
-        let started = Instant::now();
+        let (_stuck, stuck) = impatient_fake(
+            "exec sleep 100",
+            Patience {
+                ping: no_wait,
+                exit_checks: 0,
+            },
+        );
         assert_eq!(
-            stuck.request(&json!({"args":"write"}), wait).unwrap_err(),
+            stuck
+                .request(&json!({"args":"write"}), no_wait)
+                .unwrap_err(),
             UNRESPONSIVE
         );
-        assert!(started.elapsed() < Duration::from_secs(12));
         assert!(!stuck.alive.load(Ordering::SeqCst));
     }
 
@@ -262,7 +287,7 @@ done"#,
     fn an_engine_that_exits_answers_every_caller_instead_of_waiting() {
         let (_dir, worker) = fake("IFS= read -r line\nexit 1");
         let error = worker
-            .request(&json!({"args":"write"}), Duration::from_secs(20))
+            .request(&json!({"args":"write"}), crate::test_support::PATIENCE)
             .unwrap_err();
         assert_eq!(error, CLOSED);
     }

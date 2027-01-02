@@ -1,20 +1,68 @@
 use super::{Context, Effect, Result, Scope};
+use crate::language::Language;
 use crate::renderer::terminals::Terminals;
-use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::workspace::{
+    model::decisions::{self, Opening, Settlement},
+    transitions::immediate,
+};
+use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     collections::HashMap,
-    sync::{mpsc, LazyLock, Mutex},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, LazyLock, Mutex,
+    },
     time::{Duration, Instant},
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const UNAVAILABLE: &str = "입력 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.";
-const INVALID: &str = "입력칸과 값의 길이를 확인해 주세요.";
-const FOREIGN: &str = "봇 대화에서는 이 대화가 연 내장 브라우저 탭에만 입력 카드를 열 수 있어요. 다른 화면은 bot_run으로 프로젝트에 맡기세요.";
+const UNAVAILABLE: &str = "This input request expired or its field changed. Request it again.";
+const INVALID: &str = "Check the input fields and the length of each value.";
+const FOREIGN: &str = "In a bot chat, open input cards only for in-app browser tabs this chat opened.\nHand other screens to a project with bot_run.\nTo reopen a card an assigned task opened, use ask_secret {again: <task sessionId>}.";
+const NO_CARD: &str = "There is no input card to reopen. Only cards opened by this chat or by tasks it assigned can be reopened.";
+const HANDED: &str = "The field was not found right away. The chat that opened the card was asked to find the field and open the card again.";
+
+#[derive(Clone, Copy)]
+enum FollowUp {
+    Filled,
+    Changed,
+    Retry,
+    Resend,
+}
+
+impl FollowUp {
+    fn said(self, language: Language) -> &'static str {
+        match self {
+            Self::Filled => language.text(
+                "The private input card was filled. Don't read the values; continue the remaining work on the same screen.",
+                "비공개 입력 카드가 채워졌어요. 값은 읽지 말고 같은 화면에서 남은 일을 이어서 진행해 주세요.",
+            ),
+            Self::Changed => language.text(
+                "A value was entered in the private input card, but the field changed, so it was not filled. Check the screen again and, if needed, open a new card with ask_secret.",
+                "비공개 입력 카드에 값이 들어왔지만 입력칸이 바뀌어 채우지 못했어요. 화면을 다시 확인하고 필요하면 ask_secret으로 카드를 새로 열어 주세요.",
+            ),
+            Self::Retry => language.text(
+                "Check the same field and open a one-time input card again with ask_secret.",
+                "같은 입력칸을 확인하고 ask_secret으로 일회용 입력 카드를 다시 열어 주세요.",
+            ),
+            Self::Resend => language.text(
+                "Request the verification code to be sent again once, then open a new verification code card with ask_secret. Do not approve payments or transfers.",
+                "인증번호 재전송을 한 번 요청한 뒤 ask_secret으로 새 인증번호 카드를 열어 주세요. 결제나 송금은 승인하지 않습니다.",
+            ),
+        }
+    }
+}
+const LAST_CARD: &str = "SELECT d.id,d.state,d.options,d.rowid FROM thread_decisions d JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id
+    WHERE d.thread_id=?1 AND d.kind='loginCode' AND t.archived=0 AND s.connected=1
+    AND (?1=?2 OR ?1 IN (SELECT child_thread_id FROM tasks WHERE parent_thread_id=?2
+        UNION SELECT g.child_thread_id FROM tasks g JOIN tasks p ON g.parent_thread_id=p.child_thread_id WHERE p.parent_thread_id=?2))
+    ORDER BY d.rowid DESC LIMIT 1";
+const OPENED: &str = "SELECT json_extract(options,'$.code.expiresAt') FROM thread_decisions WHERE thread_id=? AND kind='loginCode' AND state='pending' AND rowid>?";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -30,6 +78,8 @@ pub(super) struct Request {
     org: Option<String>,
     #[serde(default)]
     use_card: bool,
+    #[serde(skip)]
+    again: Option<Value>,
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -68,63 +118,262 @@ struct Pending {
     sender: mpsc::Sender<Option<Vec<Zeroizing<String>>>>,
 }
 static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Mutex::default);
+struct Waiter {
+    place: String,
+    thread: String,
+    left: Arc<AtomicBool>,
+}
+static WAITERS: LazyLock<Mutex<HashMap<String, Waiter>>> = LazyLock::new(Mutex::default);
+struct Waiting<'a>(&'a str);
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut waiters) = WAITERS.lock() {
+            waiters.remove(self.0);
+        }
+    }
+}
+fn place(db: &rusqlite::Connection) -> String {
+    db.path().unwrap_or_default().to_owned()
+}
+fn open_cards(db: &rusqlite::Connection, thread: &str, left: bool) -> Vec<String> {
+    let place = place(db);
+    let Ok(waiters) = WAITERS.lock() else {
+        return Vec::new();
+    };
+    waiters
+        .iter()
+        .filter(|(_, w)| w.place == place && w.thread == thread)
+        .map(|(id, w)| {
+            if left {
+                w.left.store(true, Ordering::Release);
+            }
+            id.clone()
+        })
+        .collect()
+}
+pub(crate) fn outlive(db: &rusqlite::Connection, thread: &str) -> Vec<String> {
+    open_cards(db, thread, true)
+}
+pub(crate) fn close(db: &rusqlite::Connection, thread: &str) -> bool {
+    let ids = open_cards(db, thread, false);
+    let Ok(mut pending) = PENDING.lock() else {
+        return false;
+    };
+    let mut closed = false;
+    for id in ids {
+        if let Some(card) = pending.remove(&id) {
+            closed |= card.sender.send(None).is_ok();
+        }
+    }
+    closed
+}
+type Opener = fn(&Context, &Value) -> Value;
+thread_local! {
+    static UNATTENDED: Cell<bool> = const { Cell::new(false) };
+}
+#[cfg(test)]
+thread_local! {
+    static FAKE_OPENER: Cell<Option<Opener>> = const { Cell::new(None) };
+}
+#[cfg(test)]
+pub(crate) fn open_with(opener: Opener) {
+    FAKE_OPENER.with(|fake| fake.set(Some(opener)));
+}
+fn opener() -> Opener {
+    #[cfg(test)]
+    if let Some(fake) = FAKE_OPENER.with(Cell::get) {
+        return fake;
+    }
+    |ctx, args| super::call(ctx, "ask_secret", args)
+}
+struct Again {
+    root: PathBuf,
+    thread: String,
+    args: Value,
+    resume: crate::workspace::Options,
+}
+fn remembered(db: &rusqlite::Connection, thread: &str, info: &Value) -> Option<Again> {
+    if info["code"]["kind"] != "secret" {
+        return None;
+    }
+    Some(Again {
+        root: Path::new(db.path()?).parent()?.to_owned(),
+        thread: thread.to_owned(),
+        args: info.get("again").filter(|args| args.is_object())?.clone(),
+        resume: serde_json::from_value(info["resume"].clone()).ok()?,
+    })
+}
+fn reopen(again: Again) -> mpsc::Receiver<()> {
+    let open = opener();
+    let (failed, heard) = mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok(db) = crate::workspace::model::database(&again.root) else {
+            return;
+        };
+        let ctx = Context {
+            db: &db,
+            root: &again.root,
+            thread: &again.thread,
+            options: &again.resume,
+            notify: &|_| {},
+            read_only: false,
+        };
+        UNATTENDED.with(|unattended| unattended.set(true));
+        if open(&ctx, &again.args).get("error").is_some() {
+            let _ = failed.send(());
+            restart(&ctx, FollowUp::Retry, again.resume.clone());
+        }
+    });
+    heard
+}
+fn refresh(ctx: &Context) {
+    (ctx.notify)(Effect::Routines);
+    if let Some(app) = crate::browser::app_handle() {
+        use tauri::Emitter;
+        let _ = app.emit("t2e:jobs", ());
+    }
+}
+fn again(ctx: &Context, args: &Value) -> Result<Value> {
+    let owner = args["again"]
+        .as_str()
+        .filter(|_| args.as_object().is_some_and(|given| given.len() == 1))
+        .ok_or(INVALID)?;
+    let last = ctx
+        .db
+        .query_row(LAST_CARD, params![owner, ctx.thread], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })
+        .optional()
+        .map_err(|_| UNAVAILABLE)?;
+    let Some((id, state, options, position)) = last else {
+        return Err(NO_CARD.into());
+    };
+    let info: Value = serde_json::from_str(&options).map_err(|_| UNAVAILABLE)?;
+    if state == "pending" {
+        return Ok(json!({"status":"open","expiresAt":info["code"]["expiresAt"]}));
+    }
+    let Some(card) = remembered(ctx.db, owner, &info) else {
+        return Err(NO_CARD.into());
+    };
+    immediate(ctx.db, |tx| {
+        decisions::settle(tx, Settlement::DenyLogin, [&id])
+    })
+    .map_err(|_| UNAVAILABLE)?;
+    let failed = reopen(card);
+    let until = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < until {
+        let waited = failed.recv_timeout(Duration::from_millis(100));
+        let opened: Option<i64> = ctx
+            .db
+            .query_row(OPENED, params![owner, position], |r| r.get(0))
+            .optional()
+            .map_err(|_| UNAVAILABLE)?;
+        if let Some(expires_at) = opened {
+            return Ok(json!({"status":"reopened","expiresAt":expires_at}));
+        }
+        match waited {
+            Ok(()) => return Ok(json!({"status":"handed","detail":HANDED})),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    Ok(json!({"status":"opening"}))
+}
+fn restart(ctx: &Context, follow_up: FollowUp, options: crate::workspace::Options) {
+    let prompt = follow_up.said(Language::read(ctx.root));
+    let queued = immediate(ctx.db, |tx| {
+        crate::jobs::cancel_waits(tx, ctx.thread)?;
+        crate::workspace::model::followups::add(tx, ctx.thread, prompt, options)
+    });
+    if queued.is_err() {
+        return;
+    }
+    crate::jobs::notify_wakes(ctx.root);
+    if let Some(app) = crate::browser::app_handle() {
+        crate::workspace::schedule_drain(&app, ctx.thread.to_owned());
+    }
+}
 
-pub(crate) fn answer(db: &Connection, thread: &str, id: &str, text: &str) -> Result<Value> {
+pub(crate) fn answer(
+    db: &rusqlite::Transaction<'_>,
+    thread: &str,
+    id: &str,
+    text: &str,
+) -> Result<Value> {
+    let language = Language::for_database(db);
+    let unavailable = language.text(
+        UNAVAILABLE,
+        "입력 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.",
+    );
+    let invalid = language.text(INVALID, "입력칸과 값의 길이를 확인해 주세요.");
     let (state, options): (String, String) = db
         .query_row(
             "SELECT d.state,d.options FROM thread_decisions d
-         JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space
-         WHERE d.id=? AND d.thread=? AND d.kind='loginCode' AND t.archived=0 AND s.connected=1",
+         JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id
+         WHERE d.id=? AND d.thread_id=? AND d.kind='loginCode' AND t.archived=0 AND s.connected=1",
             params![id, thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .map_err(|_| UNAVAILABLE)?;
-    if !matches!(state.as_str(), "pending" | "expired") {
-        return Err(UNAVAILABLE.into());
+        .map_err(|_| unavailable)?;
+    if !matches!(state.as_str(), "pending" | "expired" | "cancelled") {
+        return Err(unavailable.into());
     }
-    let mut waiting = PENDING.lock().map_err(|_| UNAVAILABLE)?;
+    let mut waiting = PENDING.lock().map_err(|_| unavailable)?;
     let active = waiting.get(id).filter(|p| p.until > Instant::now());
     if matches!(text, "@resend" | "@retry") || active.is_none() {
-        let mut info: Value = serde_json::from_str(&options).map_err(|_| UNAVAILABLE)?;
+        let mut info: Value = serde_json::from_str(&options).map_err(|_| unavailable)?;
         let secret = info["code"]["kind"] == "secret";
         let action = if secret { "@retry" } else { "@resend" };
         if active.is_some()
             || (state == "pending" && !waiting.contains_key(id))
             || (text != action && text != "@cancel")
         {
-            return Err(UNAVAILABLE.into());
+            return Err(unavailable.into());
+        }
+        let card = remembered(db, thread, &info);
+        if state == "cancelled" && card.is_none() {
+            return Err(unavailable.into());
         }
         drop(waiting);
-        let changed = db.execute(
-            "UPDATE thread_decisions SET state='denied' WHERE id=? AND state IN ('expired','pending')",
-            [id],
-        ).map_err(|_| UNAVAILABLE)?;
+        let changed =
+            decisions::settle(db, Settlement::DenyLogin, [id]).map_err(|_| unavailable)?;
         if changed != 1 {
-            return Err(UNAVAILABLE.into());
+            return Err(unavailable.into());
         }
-        if text == action {
-            let opts = serde_json::from_value(info["resume"].take()).map_err(|_| UNAVAILABLE)?;
+        if text != action {
+            return Ok(json!({"state":"expired"}));
+        }
+        if let Some(card) = card {
+            drop(reopen(card));
+        } else {
+            let opts = serde_json::from_value(info["resume"].take()).map_err(|_| unavailable)?;
             let prompt = if secret {
-                "같은 입력칸을 확인하고 ask_secret으로 일회용 입력 카드를 다시 열어 주세요."
+                FollowUp::Retry
             } else {
-                "인증번호 재전송을 한 번 요청한 뒤 ask_secret으로 새 인증번호 카드를 열어 주세요. 결제나 송금은 승인하지 않습니다."
-            };
+                FollowUp::Resend
+            }
+            .said(language);
             crate::workspace::model::followups::add(db, thread, prompt, opts)?;
         }
         return Ok(json!({"state":"expired"}));
     }
-    let entry = active.ok_or(UNAVAILABLE)?;
+    let entry = active.ok_or(unavailable)?;
     let code = if text == "@cancel" {
         None
     } else {
         let raw = if !entry.secret && !text.starts_with('[') && entry.lengths.len() == 1 {
             vec![text.to_owned()]
         } else {
-            serde_json::from_str::<Vec<String>>(text).map_err(|_| INVALID)?
+            serde_json::from_str::<Vec<String>>(text).map_err(|_| invalid)?
         };
         let mut values: Vec<_> = raw.into_iter().map(Zeroizing::new).collect();
         if values.len() != entry.lengths.len() {
-            return Err(INVALID.into());
+            return Err(invalid.into());
         }
         for (value, length) in values.iter_mut().zip(&entry.lengths) {
             if !entry.secret {
@@ -135,13 +384,13 @@ pub(crate) fn answer(db: &Connection, thread: &str, id: &str, text: &str) -> Res
                 || length.is_some_and(|len| len != n)
                 || value.chars().any(char::is_control)
             {
-                return Err(INVALID.into());
+                return Err(invalid.into());
             }
         }
         Some(values)
     };
-    let pending = waiting.remove(id).ok_or(UNAVAILABLE)?;
-    pending.sender.send(code).map_err(|_| UNAVAILABLE)?;
+    let pending = waiting.remove(id).ok_or(unavailable)?;
+    pending.sender.send(code).map_err(|_| unavailable)?;
     Ok(json!({"state":"received"}))
 }
 
@@ -183,29 +432,30 @@ pub(crate) fn wait_fields(
     let until = Instant::now() + Duration::from_secs(ttl);
     let mut resume = ctx.options.clone();
     resume.attachments.clear();
-    let expires_at = Utc::now().timestamp_millis() + ttl as i64 * 1000;
+    let expires_at = crate::clock::moment().timestamp_millis() + ttl as i64 * 1000;
     card["expiresAt"] = json!(expires_at);
-    let meta = json!({
+    let again = card.as_object_mut().and_then(|shown| shown.remove("again"));
+    let mut meta = json!({
         "code": card,
         "resume":resume
     });
+    if let Some(again) = again.filter(Value::is_object) {
+        meta["again"] = again;
+    }
     let run: String = ctx
         .db
         .query_row(
-            "SELECT request FROM thread_run_settings WHERE thread=?",
+            "SELECT request FROM thread_run_settings WHERE thread_id=?",
             [ctx.thread],
             |r| r.get(0),
         )
         .optional()
         .map_err(|_| UNAVAILABLE)?
         .unwrap_or_default();
-    ctx.db
-        .execute(
-            "UPDATE thread_decisions SET state='cancelled'
-         WHERE thread=? AND kind='loginCode' AND state='expired'",
-            [ctx.thread],
-        )
-        .map_err(|_| UNAVAILABLE)?;
+    immediate(ctx.db, |tx| {
+        decisions::settle(tx, Settlement::CloseExpiredLogin, [ctx.thread])
+    })
+    .map_err(|_| UNAVAILABLE)?;
     PENDING.lock().map_err(|_| UNAVAILABLE)?.insert(
         id.into(),
         Pending {
@@ -215,19 +465,32 @@ pub(crate) fn wait_fields(
             sender: tx,
         },
     );
-    let result = ctx.db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
-         SELECT ?1,?2,?1,?3,'loginCode',?4,'[]',?5 WHERE NOT EXISTS(
-            SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='loginCode' AND state='pending')",
-        params![id,ctx.thread,run,title,meta.to_string()],
+    let left = Arc::new(AtomicBool::new(UNATTENDED.with(Cell::get)));
+    WAITERS.lock().map_err(|_| UNAVAILABLE)?.insert(
+        id.into(),
+        Waiter {
+            place: place(ctx.db),
+            thread: ctx.thread.into(),
+            left: Arc::clone(&left),
+        },
     );
+    let _waiting = Waiting(id);
+    let result = immediate(ctx.db, |tx| {
+        decisions::open(
+            tx,
+            Opening::LoginCode,
+            params![id, ctx.thread, run, title, meta.to_string()],
+        )
+    });
     if !matches!(result, Ok(1)) {
         PENDING.lock().map_err(|_| UNAVAILABLE)?.remove(id);
         finish(None);
-        return Err("입력 요청을 열 수 없어요. 기존 카드가 있는지 확인하세요.".into());
+        return Err(
+            "Could not open the input request. Check whether a card is already open.".into(),
+        );
     }
     crate::jobs::awaiting_user(&run, true);
-    (ctx.notify)(Effect::Routines);
+    refresh(ctx);
     let still_pending = || {
         ctx.db
             .query_row(
@@ -273,13 +536,18 @@ pub(crate) fn wait_fields(
     };
     crate::jobs::awaiting_user(&run, false);
     PENDING.lock().map_err(|_| UNAVAILABLE)?.remove(id);
-    ctx.db
-        .execute(
-            "UPDATE thread_decisions SET state=? WHERE id=? AND state='pending'",
-            params![status, id],
-        )
-        .map_err(|_| UNAVAILABLE)?;
-    (ctx.notify)(Effect::Routines);
+    immediate(ctx.db, |tx| {
+        decisions::settle(tx, Settlement::FinishLogin, params![status, id])
+    })
+    .map_err(|_| UNAVAILABLE)?;
+    refresh(ctx);
+    if left.load(Ordering::Acquire) {
+        match status {
+            "filled" => restart(ctx, FollowUp::Filled, resume),
+            "changed" => restart(ctx, FollowUp::Changed, resume),
+            _ => {}
+        }
+    }
     Ok(json!({"status":status}))
 }
 
@@ -299,9 +567,13 @@ pub(crate) fn wipe(args: &mut Value) {
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
-        return Err("읽기 전용 대화에서는 로그인할 수 없어요.".into());
+        return Err("This chat is read-only; it cannot sign in.".into());
     }
-    let request: Request = serde_json::from_value(args.clone()).map_err(|_| INVALID)?;
+    if args.get("again").is_some() {
+        return again(ctx, args);
+    }
+    let mut request: Request = serde_json::from_value(args.clone()).map_err(|_| INVALID)?;
+    request.again = Some(args.clone());
     let mut names = std::collections::HashSet::new();
     let invalid_length = |length: Option<usize>| length.is_some_and(|n| !(1..=200).contains(&n));
     let invalid_fields = request.fields.len() > 20
@@ -378,7 +650,8 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             let target = terminals
                 .code_target(id, &scope.space, ctx.thread)
                 .map_err(|_| UNAVAILABLE)?;
-            let card = json!({"address":"터미널","kind":request.kind,"fields":[{"name":request.name,"label":target.prompt,"length":request.length}]});
+            let address = Language::read(ctx.root).text("Terminal", "터미널");
+            let card = json!({"address":address,"kind":request.kind,"fields":[{"name":request.name,"label":target.prompt,"length":request.length}],"again":request.again});
             return wait_fields(ctx, &ticket, &title, card, ttl, |values| {
                 values.is_some_and(|v| {
                     terminals
@@ -407,7 +680,7 @@ pub(super) fn browser(
     let ready = send(prepare).map_err(|_| UNAVAILABLE)?;
     if ready["status"] == "iframe" {
         return Err(
-            "다른 페이지가 삽입된 입력칸은 주소를 확인할 수 없어요. 사이트에서 직접 입력해 주세요."
+            "The address of a field inside an embedded page can't be checked. Ask the user to enter it on the site directly."
                 .into(),
         );
     }
@@ -441,7 +714,7 @@ pub(super) fn browser(
             .is_some_and(|l| !l.is_empty())
     {
         send(json!({"ticket":ticket,"action":"code_cancel"})).map_err(|_| UNAVAILABLE)?;
-        return Err("이 사이트에는 저장된 계정이 있어요. 먼저 login_accounts와 login_fill로 금고 로그인을 사용하세요. 저장된 비밀번호가 맞지 않거나 PIN처럼 다른 값이 필요하면 useCard:true로 다시 요청하세요.".into());
+        return Err("This site has a saved account. Use login_accounts and login_fill for the vault sign-in first. If the saved password fails or another value such as a PIN is needed, request again with useCard:true.".into());
     }
     let fields: Vec<_> = fields
         .iter()
@@ -462,6 +735,9 @@ pub(super) fn browser(
     if !frames.is_empty() {
         card["frames"] = json!(frames);
     }
+    if let Some(again) = &request.again {
+        card["again"] = again.clone();
+    }
     wait_fields(ctx, ticket, title, card, ttl, |values| {
         let mut args = json!({"ticket":ticket,"action":"code_cancel"});
         if let Some(values) = values {
@@ -478,6 +754,7 @@ pub(super) fn browser(
 }
 
 pub(super) fn advise(ctx: &Context, org: &str, target: Value, found: &Value) -> Option<Value> {
+    let language = Language::read(ctx.root);
     let fields = found["fields"].as_array().filter(|rows| !rows.is_empty())?;
     let address = url::Url::parse(found["address"].as_str()?).ok()?;
     let code = fields.iter().all(|field| field["kind"] == "code");
@@ -495,7 +772,8 @@ pub(super) fn advise(ctx: &Context, org: &str, target: Value, found: &Value) -> 
                 .take(80)
                 .collect();
             if name.trim().is_empty() {
-                name = format!("입력 {}", i + 1);
+                let n = i + 1;
+                name = language.fill("Input {n}", "입력 {n}", &[("n", &n)]);
             }
             if !names.insert(name.clone()) {
                 name = format!("{name} {}", i + 1);
@@ -525,7 +803,11 @@ pub(super) fn advise(ctx: &Context, org: &str, target: Value, found: &Value) -> 
         "next": next,
         "askSecret": {
             "service": address.host_str()?,
-            "name": if code { "인증번호" } else { "비공개 입력" },
+            "name": if code {
+                language.text("Verification code", "인증번호")
+            } else {
+                language.text("Private input", "비공개 입력")
+            },
             "kind": if code { "code" } else { "secret" },
             "org": org,
             "target": target,

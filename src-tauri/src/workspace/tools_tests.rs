@@ -72,7 +72,7 @@ fn fixture() -> Fixture {
         (&foreign, "user", "Keep this elsewhere"),
     ] {
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,?,?)",
             rusqlite::params![id, role, body],
         )
         .unwrap();
@@ -225,7 +225,7 @@ fn wait_for_parks_the_conversation_until_the_other_one_finishes() {
     let waiting: i64 = f
         .db
         .query_row(
-            "SELECT count(*) FROM run_jobs j JOIN wait_resumes w ON w.job=j.id WHERE j.thread=? AND json_extract(j.record,'$.state')='waiting'",
+            "SELECT count(*) FROM run_jobs j JOIN wait_resumes w ON w.job_id=j.id WHERE j.thread_id=? AND j.state='waiting'",
             [&f.thread],
             |r| r.get(0),
         )
@@ -319,14 +319,79 @@ fn a_routine_is_saved_for_this_project_and_listed_back() {
     assert_eq!(renamed["id"], json!(id));
     let listed = call(&f.db, &f.thread, "routines", &json!({}));
     assert_eq!(listed["routines"].as_array().unwrap().len(), 1);
-    assert_eq!(listed["routines"][0]["spec"]["thread"], json!(f.sibling));
+    assert_eq!(listed["routines"][0]["spec"]["sessionId"], json!(f.sibling));
+    let canonical = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":id,"name":"Evening check","prompt":"Check the build","nextRun":"2030-01-02T18:00:00+09:00","repeat":"once","enabled":false,"sessionId":f.sibling}),
+    );
+    assert_eq!(canonical["id"], json!(id));
     for refused in [
         json!({"id":"","name":"Bad time","prompt":"x","nextRun":"tomorrow","repeat":"daily","enabled":true}),
         json!({"id":"","name":"Elsewhere","prompt":"x","nextRun":"2030-01-02T09:00:00Z","repeat":"daily","enabled":true,"targetSessionId":f.foreign}),
+        json!({"id":"","name":"Conflicting session","nextRun":"2030-01-02T09:00:00Z","sessionId":null,"targetSessionId":f.sibling}),
         json!({"id":"","name":"Bad repeat","prompt":"x","nextRun":"2030-01-02T09:00:00Z","repeat":"hourly","enabled":true}),
     ] {
         assert!(call(&f.db, &f.thread, "routine_save", &refused)["error"].is_string());
     }
+}
+#[test]
+fn editing_a_routine_keeps_every_saved_value_the_edit_leaves_out() {
+    let f = fixture();
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","name":"Morning check","provider":"claude","prompt":"Check the build","nextRun":"2030-01-02T09:00:00+09:00","repeat":"daily","enabled":true,"sessionId":f.sibling,"whenBusy":"skip","precheck":{"command":"true","timeoutSecs":5}}),
+    );
+    let id = saved["id"].as_str().unwrap().to_owned();
+    f.db.execute(
+        "UPDATE routines SET enabled=0,definition=json_set(definition,'$.options.model','sonnet','$.options.effort','high') WHERE id=?",
+        [&id],
+    )
+    .unwrap();
+    let before = call(&f.db, &f.thread, "routines", &json!({}))["routines"][0].clone();
+    let renamed = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":id,"name":"Evening check"}),
+    );
+    assert_eq!(renamed["id"], json!(id), "{renamed}");
+    let after = call(&f.db, &f.thread, "routines", &json!({}))["routines"][0].clone();
+    assert_eq!(after["spec"]["name"], "Evening check");
+    assert_eq!(after["enabled"], false, "a paused routine stays paused");
+    for kept in [
+        "prompt",
+        "options",
+        "trigger",
+        "sessionId",
+        "whenBusy",
+        "precheck",
+    ] {
+        assert_eq!(after["spec"][kept], before["spec"][kept], "{kept}");
+    }
+    assert_eq!(after["spec"]["options"]["model"], "sonnet");
+    assert_eq!(after["spec"]["options"]["effort"], "high");
+    call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":id,"provider":"codex","sessionId":null,"precheck":null,"enabled":true}),
+    );
+    let moved = call(&f.db, &f.thread, "routines", &json!({}))["routines"][0].clone();
+    assert_eq!(moved["enabled"], true);
+    assert_eq!(moved["spec"]["options"]["runner"], "codex");
+    assert_eq!(
+        moved["spec"]["options"]["model"], "",
+        "a model belongs to its runner"
+    );
+    assert!(moved["spec"]["options"]["effort"].is_null());
+    assert!(moved["spec"]["sessionId"].is_null());
+    assert!(moved["spec"]["precheck"].is_null());
+    assert_eq!(moved["spec"]["name"], "Evening check");
+    assert_eq!(moved["spec"]["whenBusy"], "skip");
 }
 #[test]
 fn todos_are_saved_finished_and_removed_within_the_conversation_scope() {
@@ -483,7 +548,7 @@ fn bot_stop_ends_a_started_task_by_its_conversation_and_frees_its_place() {
         .unwrap()
         .to_owned();
     f.db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES('job-run',?,'Draft the notes','submitted')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES('job-run',?,'Draft the notes','submitted')",
         [&child],
     )
     .unwrap();
@@ -530,7 +595,7 @@ fn a_task_that_cannot_start_gives_its_place_back() {
     assert_eq!(state, "failed");
     let shown: String =
         f.db.query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='error'",
+            "SELECT body FROM messages WHERE thread_id=? AND role='error'",
             [&child],
             |r| r.get(0),
         )
@@ -634,12 +699,12 @@ fn a_background_command_this_conversation_started_can_be_stopped() {
     std::os::unix::process::CommandExt::process_group(&mut sleeper, 0);
     let mut child = sleeper.arg("30").spawn().unwrap();
     f.db.execute(
-        "INSERT INTO background_commands(id,thread,recipe,script,cwd,state,pid,started) VALUES('11111111-1111-4111-8111-111111111111',?,'render','node render.mjs','/tmp','running',?,unixepoch())",
+        "INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state,pid,started) VALUES('11111111-1111-4111-8111-111111111111',?,'render','node render.mjs','/tmp','running',?,unixepoch())",
         rusqlite::params![f.thread, child.id()],
     )
     .unwrap();
     f.db.execute(
-        "INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('22222222-2222-4222-8222-222222222222',?,'render','node render.mjs','/tmp','queued')",
+        "INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES('22222222-2222-4222-8222-222222222222',?,'render','node render.mjs','/tmp','queued')",
         [&f.thread],
     )
     .unwrap();
@@ -904,7 +969,36 @@ fn fake_desktop() -> std::sync::MutexGuard<'static, ()> {
         let path = dir.join("agent-desktop");
         std::fs::write(
             &path,
-            "#!/bin/sh\ncase \" $* \" in\n *' snapshot '*) printf '{\"ok\":true,\"data\":{\"ref_count\":1,\"tree\":{\"role\":\"window\",\"children\":[{\"role\":\"button\",\"name\":\"Go\",\"ref_id\":\"@s1:e1\"}]}}}' ;;\n *) printf '{\"ok\":true,\"data\":{\"argv\":\"%s\"}}' \"$*\" ;;\nesac\n",
+            r#"#!/bin/sh
+[ "$3" = daemon ] || exit 1
+mkdir -p "$AGENT_DESKTOP_HOME/sessions/$2"
+pending='[]'
+while IFS= read -r request; do
+  events="$pending"
+  pending='[]'
+  id=${request#*'"id":'}
+  id=${id%%,*}
+  case "$request" in
+    *'--app=Refused"'*)
+      result='{"ok":false,"error":{"code":"PERM_DENIED","message":"denied"}}'
+      ;;
+    *'"argv":["snapshot"'*)
+      result='{"ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"s1","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"@s1:e1"}]}}}'
+      ;;
+    *'"argv":["batch"'*)
+      case "$request" in
+        *'@s1:e1'*) next='@s2:e1' ;;
+        *'@s2:e1'*) next='@s3:e1' ;;
+        *) exit 1 ;;
+      esac
+      pending='[{"kind":"window-created","app":"Fixture","bundle_id":"example.fixture","title":"private"}]'
+      result=$(printf '{"ok":true,"data":{"results":[{"index":1,"execution":"completed","ok":true,"data":{"delivery":"delivered"}},{"index":2,"execution":"completed","ok":true,"data":{"surfaces":[]}},{"index":3,"execution":"completed","ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"%s","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"%s"}]}}}]}}' "${next%:e1}" "$next")
+      ;;
+    *) result='{"ok":true,"data":{"argv":"fixture status"}}' ;;
+  esac
+  printf '{"id":%s,"result":%s,"events":%s}\n' "$id" "$result" "$events"
+done
+"#,
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -914,7 +1008,41 @@ fn fake_desktop() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[test]
-fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
+fn a_mac_control_call_refused_for_accessibility_gives_a_chat_its_card_and_the_overlay_its_line() {
+    let _one = fake_desktop();
+    let _alone = crate::command_bar::permission::alone();
+    let mut f = fixture();
+    let refused = json!({"action":"snapshot","app":"Refused"});
+    let chat = call(&f.db, &f.thread, "desktop", &refused);
+    assert_eq!(chat["error"]["code"], "PERM_DENIED", "{chat}");
+    assert_eq!(
+        chat["card"],
+        "```t2e-permission\n{\"permission\":\"accessibility\"}\n```"
+    );
+    assert!(chat["instruction"]
+        .as_str()
+        .unwrap()
+        .starts_with("Put the card block in your reply exactly as given."));
+    assert!(!crate::command_bar::permission::shown(Some(&f.thread)));
+    let fine = call(&f.db, &f.thread, "desktop", &json!({"action":"status"}));
+    assert_eq!(fine["ok"], true, "{fine}");
+    assert!(fine.get("card").is_none() && fine.get("instruction").is_none());
+
+    let overlay = conversation(&mut f.db, crate::workspace::model::OVERLAY_SPACE, "Overlay");
+    f.db.execute(
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','Open the fixture')",
+        [&overlay],
+    )
+    .unwrap();
+    let line = call(&f.db, &overlay, "desktop", &refused);
+    assert_eq!(line["error"]["code"], "PERM_DENIED", "{line}");
+    assert!(line.get("card").is_none() && line.get("instruction").is_none());
+    assert!(crate::command_bar::permission::shown(Some(&overlay)));
+    crate::command_bar::permission::clear();
+}
+
+#[test]
+fn desktop_acts_on_fresh_refs_from_this_conversation_and_returns_the_next_snapshot() {
     let _one = fake_desktop();
     let f = fixture();
     let press = json!({"action":"click","ref":"@s1:e1"});
@@ -929,7 +1057,7 @@ fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
         &f.db,
         &f.thread,
         "desktop",
-        &json!({"action":"snapshot","app":"Notes"}),
+        &json!({"action":"snapshot","app":"Fixture"}),
     );
     assert_eq!(snapshot["data"]["tree"]["children"][0]["ref_id"], "@s1:e1");
     assert!(
@@ -937,17 +1065,32 @@ fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
         "another conversation cannot use this snapshot's refs"
     );
     let pressed = call(&f.db, &f.thread, "desktop", &press);
-    assert!(
-        pressed["data"]["argv"]
-            .as_str()
-            .unwrap()
-            .contains("click @s1:e1"),
-        "{pressed}"
+    assert_eq!(pressed["ok"], true, "{pressed}");
+    assert_eq!(pressed["actionExecuted"], true);
+    assert_eq!(
+        pressed["postObservation"]["tree"]["children"][0]["ref_id"],
+        "@s2:e1"
     );
     assert!(
         call(&f.db, &f.thread, "desktop", &press)["error"].is_string(),
-        "every action needs a fresh snapshot"
+        "a delivered action invalidates every older ref"
     );
+    let sibling = call(&f.db, &f.sibling, "desktop", &json!({"action":"status"}));
+    assert_eq!(sibling["eventsSinceLastCall"], json!([]));
+    let observed = call(&f.db, &f.thread, "desktop", &json!({"action":"status"}));
+    assert_eq!(
+        observed["eventsSinceLastCall"],
+        json!([{"kind":"window-created","app":"Fixture","bundle_id":"example.fixture"}])
+    );
+    let drained = call(&f.db, &f.thread, "desktop", &json!({"action":"status"}));
+    assert_eq!(drained["eventsSinceLastCall"], json!([]));
+    let next = call(
+        &f.db,
+        &f.thread,
+        "desktop",
+        &json!({"action":"click","ref":"@s2:e1"}),
+    );
+    assert_eq!(next["actionExecuted"], true, "{next}");
     assert!(call(
         &f.db,
         &f.thread,
@@ -958,11 +1101,40 @@ fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
 }
 
 #[test]
+fn archiving_a_conversation_removes_its_desktop_session() {
+    let _one = fake_desktop();
+    let mut f = fixture();
+    let look = json!({"action":"snapshot","app":"Fixture"});
+    assert_eq!(call(&f.db, &f.sibling, "desktop", &look)["ok"], true);
+    let sessions = f.profile.path().join("agent-desktop/sessions");
+    assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 1);
+    act(
+        &mut f.db,
+        json!({"kind":"archiveThread","id":f.sibling,"archived":true}),
+    );
+    assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 0);
+    act(
+        &mut f.db,
+        json!({"kind":"archiveThread","id":f.sibling,"archived":false}),
+    );
+    let old = call(
+        &f.db,
+        &f.sibling,
+        "desktop",
+        &json!({"action":"click","ref":"@s1:e1"}),
+    );
+    assert!(old["error"].is_string(), "{old}");
+}
+
+#[test]
 fn a_read_only_run_can_look_at_an_app_but_not_press() {
     let _one = fake_desktop();
     let f = fixture();
     let look = |args: Value| call_as(&f.db, &f.thread, "desktop", &args, &|_| {}, true);
-    assert_eq!(look(json!({"action":"snapshot","app":"Notes"}))["ok"], true);
+    assert_eq!(
+        look(json!({"action":"snapshot","app":"Fixture"}))["ok"],
+        true
+    );
     assert!(look(json!({"action":"click","ref":"@s1:e1"}))["error"].is_string());
 }
 
@@ -986,7 +1158,7 @@ fn briefing_reads_the_today_overview_only_within_the_conversations_organization(
     let elsewhere = new(&mut db, &theirs["id"], "Quarterly budget");
     let today = new(&mut db, &json!("today"), "Morning");
     for (thread, id) in [(&here, "ask1"), (&elsewhere, "ask2")] {
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?1,'approval','Review','[]','{}')",rusqlite::params![id,thread]).unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?1,'approval','Review','[]','{}')",rusqlite::params![id,thread]).unwrap();
     }
     let titles = |v: &Value| -> Vec<String> {
         v["cards"]
@@ -1144,6 +1316,11 @@ fn read_only_blocks_all_mutating_and_side_effect_tools() {
     let f = fixture();
     let cases = [
         ("github_connection", json!({"action":"connect"})),
+        ("overlay_settings", json!({"action":"set","remember":false})),
+        (
+            "overlay_settings",
+            json!({"action":"forget_request","all":true}),
+        ),
         ("memory_save", json!({"title":"t","content":"c"})),
         (
             "journal_save",
@@ -1331,6 +1508,152 @@ fn organization_scope_today_journal_empty_org_script_and_project_routines_are_en
         &json!({"panel":"todo","org":"secret"})
     )["error"]
         .is_string());
+}
+
+#[test]
+fn the_all_today_chat_lists_and_resumes_a_routine_by_organization() {
+    let mut f = fixture();
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","name":"Morning brief","provider":"claude","prompt":"Run","nextRun":"2030-01-02T08:00:00+09:00","repeat":"daily","enabled":false}),
+    );
+    let id = saved["id"].as_str().unwrap().to_owned();
+    let today = text(
+        &act(
+            &mut f.db,
+            json!({"kind":"newThread","space":"today","title":"Unified Today"}),
+        )["id"],
+    );
+
+    assert!(call(&f.db, &today, "routines", &json!({}))["error"].is_string());
+    let listed = call(&f.db, &today, "routines", &json!({"org":"personal"}));
+    assert_eq!(listed["routines"][0]["id"], json!(id), "{listed}");
+    assert_eq!(listed["routines"][0]["enabled"], false);
+
+    let resumed = call(
+        &f.db,
+        &today,
+        "routine_manage",
+        &json!({"id": id, "action": "resume", "org": "personal"}),
+    );
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(
+        call(&f.db, &today, "routines", &json!({"org":"personal"}))["routines"][0]["enabled"],
+        true
+    );
+}
+
+#[test]
+fn a_today_chat_saves_a_routine_for_a_project_or_shared_today() {
+    let mut f = fixture();
+    crate::profile::ProfileRoot(f.profile.path().to_path_buf())
+        .write(
+            "organizations",
+            &json!({
+                "organizations": [{"id": "personal", "name": "Personal", "color": "#487b69"},{"id":"work","name":"Work","color":"#224466"}],
+                "accounts": [],
+                "defaults": []
+            }),
+        )
+        .unwrap();
+    let project: String =
+        f.db.query_row(
+            "SELECT space_id FROM threads WHERE id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let today = text(
+        &act(
+            &mut f.db,
+            json!({"kind":"newThread","space":"today","title":"Unified Today"}),
+        )["id"],
+    );
+    let routine = |name: &str, extra: Value| {
+        let mut args = json!({"id":"","name":name,"provider":"claude","prompt":"Run","nextRun":"2030-01-02T08:00:00+09:00","repeat":"daily"});
+        for (key, value) in extra.as_object().unwrap() {
+            args[key] = value.clone();
+        }
+        args
+    };
+    let home = |id: &str| {
+        let listed = call(&f.db, &today, "routines", &json!({"org":"personal"}));
+        listed["routines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .map(|row| row["spec"].clone())
+            .unwrap()
+    };
+    let save = |args: Value| call(&f.db, &today, "routine_save", &args);
+
+    let defaulted = save(routine("Morning", json!({})));
+    assert_eq!(
+        home(defaulted["id"].as_str().expect("personal owner"))["spaceId"],
+        "today"
+    );
+    assert!(save(routine("No account", json!({"projectId":project})))["error"].is_string());
+    let mut scheduler = crate::workspace::model::database(f.profile.path()).unwrap();
+    let turn = crate::routines::model::claim(
+        &mut scheduler,
+        chrono::DateTime::parse_from_rfc3339("2030-01-02T08:00:00+09:00")
+            .unwrap()
+            .timestamp(),
+    )
+    .unwrap()
+    .unwrap()
+    .turn;
+    assert_eq!(
+        call(&f.db, &turn.id, "journal_list", &json!({"org":"work"}))["records"],
+        json!([])
+    );
+    let placed = save(routine(
+        "Project check",
+        json!({"org":"personal","projectId":project}),
+    ));
+    let placed = placed["id"]
+        .as_str()
+        .expect("saved for the project")
+        .to_owned();
+    assert_eq!(home(&placed)["spaceId"], json!(project));
+    let shared: String=f.db.query_row("SELECT json_extract(definition,'$.spaceId') FROM routines WHERE org='personal' AND id=?",[defaulted["id"].as_str().unwrap()],|r|r.get(0)).unwrap();
+    assert_eq!(shared, "today");
+    assert!(!f
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE org='personal' AND id='today:personal')",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+    let general = save(routine("Morning brief", json!({"org":"personal"})));
+    let general = general["id"].as_str().expect("saved for Today").to_owned();
+    assert_eq!(home(&general)["spaceId"], "today");
+
+    let renamed = save(json!({"id":placed,"org":"personal","name":"Renamed check"}));
+    assert_eq!(renamed["saved"], true, "{renamed}");
+    assert_eq!(home(&placed)["name"], "Renamed check");
+    assert_eq!(home(&placed)["spaceId"], json!(project));
+
+    for refused in [
+        routine(
+            "Unknown project",
+            json!({"org":"personal","projectId":"missing"}),
+        ),
+        routine("Unknown account", json!({"org":"nowhere"})),
+    ] {
+        assert!(save(refused)["error"].is_string());
+    }
+    let elsewhere = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &routine("Other project", json!({"projectId":f.other})),
+    );
+    assert!(elsewhere["error"].is_string(), "{elsewhere}");
 }
 
 #[test]
@@ -1534,7 +1857,7 @@ fn journal_retries_update_the_scoped_key_and_completion_needs_evidence() {
     assert!(rejected["error"].is_string());
     assert_eq!(call(&f.db, &f.thread, "journal_list", &json!({})), listed);
     f.db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'user','Another request')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','Another request')",
         [&f.thread],
     )
     .unwrap();
@@ -1567,16 +1890,6 @@ fn a_new_user_message_retires_the_parked_wait() {
 }
 
 #[test]
-fn workflows_checkpoint_in_the_workspace_database() {
-    let dir = tempdir().unwrap();
-    let db = database(dir.path()).unwrap();
-    let count: i64 = db
-        .query_row("SELECT count(*) FROM workflow_runs", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(count, 0);
-}
-
-#[test]
 fn workflows_are_scoped_and_auto_mode_requires_the_user() {
     let f = fixture();
     f.db.execute(
@@ -1586,7 +1899,7 @@ fn workflows_are_scoped_and_auto_mode_requires_the_user() {
     .unwrap();
     let org: String =
         f.db.query_row(
-            "SELECT org FROM spaces WHERE id=(SELECT space FROM threads WHERE id=?)",
+            "SELECT org FROM spaces WHERE id=(SELECT space_id AS space FROM threads WHERE id=?)",
             [&f.thread],
             |r| r.get(0),
         )
@@ -1613,7 +1926,7 @@ fn workflows_are_scoped_and_auto_mode_requires_the_user() {
     assert_eq!(direct["auto"], true);
     let say = |text: &str, request: Option<&str>| {
         f.db.execute(
-            "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
+            "INSERT INTO messages(thread_id,role,body,request) VALUES(?,'user',?,?)",
             rusqlite::params![f.thread, text, request],
         )
         .unwrap();
@@ -1630,7 +1943,7 @@ fn workflows_are_scoped_and_auto_mode_requires_the_user() {
     assert!(call(&f.db, &f.thread, "workflow_control", &on)["error"].is_string());
     say("Example 오토모드로 해줘", Some("delegated"));
     f.db.execute(
-        "INSERT INTO followups(thread,text,options,rank,state,request) VALUES(?,'x','{}',0,'running','delegated')",
+        "INSERT INTO followups(thread_id,text,options,rank,state,request) VALUES(?,'x','{}',0,'running','delegated')",
         [&f.thread],
     )
     .unwrap();
@@ -1671,7 +1984,7 @@ fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
     .unwrap());
     let body: String = db
         .query_row(
-            "SELECT body FROM workflow_runs WHERE thread=?",
+            "SELECT body FROM workflow_runs WHERE thread_id=?",
             [&f.thread],
             |r| r.get(0),
         )
@@ -1679,10 +1992,11 @@ fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
     let run: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(run["artifact"], json!(id));
     assert_eq!(run["auto"], true);
-    assert_eq!(run["status"], "running");
+    assert_eq!(run["sessionId"], f.thread);
+    assert_eq!(run["state"], "running");
     crate::routines::model::reconcile(&mut db, 1_800_000_000, true).unwrap();
     assert_eq!(
-        db.query_row("SELECT status FROM routine_runs", [], |r| r
+        db.query_row("SELECT state AS status FROM routine_runs", [], |r| r
             .get::<_, String>(0))
             .unwrap(),
         "waiting"
@@ -1691,9 +2005,411 @@ fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
         .unwrap();
     crate::routines::model::reconcile(&mut db, 1_800_000_000, false).unwrap();
     assert_eq!(
-        db.query_row("SELECT status FROM routine_runs", [], |r| r
+        db.query_row("SELECT state AS status FROM routine_runs", [], |r| r
             .get::<_, String>(0))
             .unwrap(),
         "succeeded"
+    );
+}
+
+#[test]
+fn s5_conversation_can_change_schedule_zones_only_with_write_access() {
+    let f = fixture();
+    let seed = json!({"name":"Daily","prompt":"Check in","cron":"0 9 * * *","tz":"UTC"});
+    let repeated = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({
+            "name":"New York", "prompt":"Check in", "nextRun":"2036-12-20T09:00:00-05:00", "repeat":"daily", "tz":"America/New_York"
+        }),
+    );
+    let repeated = repeated["id"].as_str().unwrap();
+    let timezone: String =
+        f.db.query_row(
+            "SELECT json_extract(definition,'$.trigger.tz') FROM routines WHERE id=?",
+            [repeated],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(timezone, "America/New_York");
+    let saved = call(&f.db, &f.thread, "routine_save", &seed);
+    let id = saved["id"].as_str().unwrap();
+    let change = json!({"tz":"America/New_York"});
+    let denied = call_as(
+        &f.db,
+        &f.thread,
+        "routine_set_timezone",
+        &change,
+        &|_| {},
+        true,
+    );
+    assert!(denied["error"].is_string());
+    let changed = call(&f.db, &f.thread, "routine_set_timezone", &change);
+    assert_eq!(changed["routines"], 1);
+    let zone: String =
+        f.db.query_row(
+            "SELECT json_extract(definition,'$.trigger.tz') FROM routines WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(zone, "America/New_York");
+}
+
+#[test]
+fn an_overlay_conversation_is_told_in_english_that_other_tools_are_unavailable() {
+    let (_profile, mut db) = profile_database();
+    let thread = conversation(&mut db, model::OVERLAY_SPACE, "Overlay");
+    assert_eq!(
+        call(&db, &thread, "sessions", &json!({}))["error"],
+        "sessions is not available in the Tii Overlay. Actions that work there: desktop, wait, help."
+    );
+}
+
+#[test]
+fn substring_messages() {
+    let f = fixture();
+    let search = |q: &str| {
+        call(
+            &f.db,
+            &f.thread,
+            "message_search",
+            &json!({"query":q,"limit":1}),
+        )
+    };
+    let body = format!("{}부분환불 hobby 프로필", "🙂".repeat(250));
+    f.db.execute(
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user',?)",
+        [&f.thread, &body],
+    )
+    .unwrap();
+    let id = f.db.last_insert_rowid();
+    let hits = search("환불");
+    assert_eq!(hits["total"], 1, "{hits}");
+    assert_eq!(hits["matches"][0]["sessionId"], f.thread);
+    assert!(hits["matches"][0]["snippet"]
+        .as_str()
+        .unwrap()
+        .contains("환불"));
+    assert_eq!(search("hobby 프로필")["total"], 1);
+    assert_eq!(search("elsewhere")["total"], 0);
+    assert_eq!(search("plan")["nextOffset"], 1);
+    f.db.execute("UPDATE messages SET body='changed' WHERE id=?", [id])
+        .unwrap();
+    assert_eq!(search("hobby")["total"], 0);
+    for internal in [1, 0] {
+        f.db.execute("UPDATE messages SET internal=? WHERE id=?", [internal, id])
+            .unwrap();
+        assert_eq!(search("changed")["total"], 1 - internal);
+    }
+    f.db.execute("UPDATE threads SET archived=1 WHERE id=?", [&f.thread])
+        .unwrap();
+    assert_eq!(search("changed")["total"], 0);
+    assert_eq!(
+        call(
+            &f.db,
+            &f.thread,
+            "message_search",
+            &json!({"query":"changed","includeArchived":true})
+        )["total"],
+        1
+    );
+    f.db.execute("DELETE FROM messages WHERE id=?", [id])
+        .unwrap();
+    assert_eq!(
+        f.db.query_row(
+            "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'changed'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn substring_visibility() {
+    let mut f = fixture();
+    f.db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('reader','bot','Reader','personal'),('private','bot','Private','personal'),('world','bot','World','other'),('hidden','bot','Hidden','hidden');
+INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','bot','Today','');").unwrap();
+    let other = call(
+        &f.db,
+        &f.thread,
+        "message_search",
+        &json!({"query":"elsewhere","sessionId":f.foreign}),
+    );
+    assert!(other["error"].is_string());
+    let bot = conversation(&mut f.db, "reader", "Reader");
+    let today = conversation(&mut f.db, "today", "Today");
+    for space in ["private", "world", "hidden"] {
+        let id = conversation(&mut f.db, space, space);
+        f.db.execute(
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','elsewhere')",
+            [id],
+        )
+        .unwrap();
+    }
+    let ov = conversation(&mut f.db, crate::workspace::model::OVERLAY_SPACE, "Overlay");
+    f.db.execute(
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','elsewhere')",
+        [&ov],
+    )
+    .unwrap();
+    let hidden_bot_thread: String =
+        f.db.query_row(
+            "SELECT id FROM threads WHERE space_id='private' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    crate::profile::ProfileRoot(f.profile.path().to_owned())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"bots":["private"],"organizations":["hidden"]}}),
+        )
+        .unwrap();
+    let hidden_bot_hits = call(
+        &f.db,
+        &hidden_bot_thread,
+        "message_search",
+        &json!({"query":"elsewhere"}),
+    );
+    assert_eq!(hidden_bot_hits["total"], 1, "{hidden_bot_hits}");
+    assert!(call(
+        &f.db,
+        &hidden_bot_thread,
+        "conversation_history",
+        &json!({"sessionId":f.foreign})
+    )["error"]
+        .is_string());
+    assert_eq!(
+        call(
+            &f.db,
+            &hidden_bot_thread,
+            "conversation_history",
+            &json!({"sessionId":hidden_bot_thread})
+        )["total"],
+        1
+    );
+    assert_eq!(
+        call(
+            &f.db,
+            &today,
+            "message_search",
+            &json!({"query":"elsewhere","projectId":"","sessionId":""})
+        )["total"],
+        2
+    );
+    let filtered = call(
+        &f.db,
+        &today,
+        "message_search",
+        &json!({"query":"elsewhere","projectId":"world"}),
+    );
+    assert_eq!(filtered["total"], 1, "{filtered}");
+    assert!(call(
+        &f.db,
+        &bot,
+        "message_search",
+        &json!({"query":"elsewhere","org":"other"})
+    )["error"]
+        .is_string());
+    for (caller, n) in [(&bot, 1), (&today, 2)] {
+        let result = call(
+            &f.db,
+            caller,
+            "message_search",
+            &json!({"query":"elsewhere"}),
+        );
+        assert_eq!(result["total"], n, "{result}");
+        assert_eq!(
+            call(
+                &f.db,
+                caller,
+                "conversation_history",
+                &json!({"sessionId":f.foreign})
+            )["total"],
+            1
+        );
+        assert_eq!(
+            call(&f.db, caller, "sessions", &json!({"query":"Private notes"}))["total"],
+            1
+        );
+    }
+    assert_eq!(
+        call(
+            &f.db,
+            &today,
+            "message_search",
+            &json!({"query":"elsewhere","org":"personal"})
+        )["total"],
+        1
+    );
+}
+
+#[test]
+fn code_graph_languages() {
+    let f = fixture();
+    let dir = f._folders[0].path();
+    for (path, source) in [
+        (
+            "a.rs",
+            "/* /* ghost */ ghost */ use crate::lib;\npub fn run(){let _=('…','가'); real(); let x=r#\"ghost\"#;}",
+        ),
+        (
+            "b.tsx",
+            "import { real } from './lib'; // ghost\nexport function run(){real(); `ghost`;}",
+        ),
+        (
+            "c.py",
+            "from lib import real # ghost\ndef run():\n    \"\"\"ghost\"\"\"\n    real()",
+        ),
+        (
+            "d.go",
+            "import \"lib\"\nfunc run(){real(); println(`ghost`)}",
+        ),
+        (
+            "lib.ts",
+            "export function real(){} export function ghost(){}",
+        ),
+        ("lib.rs", "fn real(){} fn ghost(){}"),
+        ("lib.py", "def real(): pass\ndef ghost(): pass"),
+        ("lib/l.go", "func real(){} func ghost(){}"),
+    ] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, source).unwrap();
+    }
+    let map = call(&f.db, &f.thread, "code_map", &json!({}));
+    assert_eq!(map["indexedFiles"], 8, "{map}");
+    for file in map["files"].as_array().unwrap() {
+        if file["path"].as_str().unwrap().len() <= 5
+            && !file["path"].as_str().unwrap().starts_with("lib")
+        {
+            assert_eq!(file["symbols"][0]["line"], 2, "{file}");
+            assert!(!file["imports"].as_array().unwrap().is_empty(), "{file}");
+        }
+    }
+    let impact = |symbol: &str| call(&f.db, &f.thread, "symbol_impact", &json!({"symbol":symbol}));
+    assert_eq!(impact("ghost")["summary"]["affectedFiles"], 0);
+    assert_eq!(impact("real")["summary"]["affectedFiles"], 4);
+}
+
+#[test]
+fn code_graph_overlay() {
+    let f = fixture();
+    let dir = f._folders[0].path();
+    let git = |args: &[&str]| {
+        assert!(crate::git_pool::command()
+            .current_dir(dir)
+            .args(args)
+            .status()
+            .unwrap()
+            .success())
+    };
+    git(&["init", "-q"]);
+    for name in ["keep", "edit", "remove"] {
+        std::fs::write(dir.join(format!("{name}.rs")), format!("fn {name}(){{}}")).unwrap();
+    }
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let map = || call(&f.db, &f.thread, "code_map", &json!({}));
+    assert_eq!(map()["indexedFiles"], 3);
+    let cache = f.profile.path().join("managed/cache");
+    let entry = std::fs::read_dir(cache)
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("code-graph-"))
+        .unwrap();
+    let original_inode = entry.metadata().unwrap().ino();
+    let linked = f._folders[1].path().join("linked");
+    git(&["worktree", "add", "--detach", linked.to_str().unwrap()]);
+    let other = || call(&f.db, &f.foreign, "code_map", &json!({}));
+    assert_eq!(other()["indexedFiles"], 3);
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(original_inode, entry.metadata().unwrap().ino());
+    assert!(crate::storage::report(f.profile.path())
+        .unwrap()
+        .items
+        .iter()
+        .any(|item| item.id == format!("cache/{}", entry.file_name().to_string_lossy())));
+    assert_eq!(
+        std::fs::read_dir(entry.path().parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("code-graph-"))
+            .count(),
+        1
+    );
+    std::fs::remove_file(linked.join("remove.rs")).unwrap();
+    for n in ["edit", "new"] {
+        std::fs::write(linked.join(format!("{n}.rs")), "fn changed(){}").unwrap();
+    }
+    let delta = other();
+    assert_eq!(delta["dirtyOverlayFiles"], 2);
+    assert_eq!(delta["files"][0]["dirty"], true);
+    assert!(!delta.to_string().contains("remove.rs"));
+    assert!(delta.to_string().contains("changed"));
+    assert_eq!(map()["dirtyOverlayFiles"], 0);
+    assert_eq!(other()["repositoryCount"], 1);
+    std::fs::write(linked.join("edit.rs"), "fn another(){}").unwrap();
+    assert!(other().to_string().contains("another"));
+}
+
+#[test]
+fn code_graph_batch() {
+    let f = fixture();
+    for (name, body) in [
+        ("api", "export function api(){}"),
+        ("mid", "import {api} from './api'; function mid(){api()}"),
+        ("app", "import {mid} from './mid'; function app(){mid()}"),
+        ("alone", "function alone(){}"),
+        ("api.test", "api()"),
+    ] {
+        std::fs::write(f._folders[0].path().join(format!("{name}.ts")), body).unwrap();
+    }
+    let run = |tool, args: Value| call(&f.db, &f.thread, tool, &args);
+    assert!(run("code_map", json!({"projectId":f.other}))["error"].is_string());
+    assert!(run("code_map", json!({"projectId":null,"org":null}))["files"].is_array());
+    assert!(run("code_map", json!({"projectId":"","org":""}))["files"].is_array());
+    let map = run("code_map", json!({}));
+    assert_eq!(map["files"][0]["path"], "api.ts", "{map}");
+    assert_eq!(
+        run("code_map", json!({"focusFiles":["alone.ts"]}))["files"][0]["path"],
+        "alone.ts"
+    );
+    let impact = |args| run("symbol_impact", args);
+    let direct = impact(json!({"symbol":"api","depth":1,"includeTests":false}));
+    assert_eq!(direct["summary"]["affectedFiles"], 1);
+    assert_eq!(direct["summary"]["relatedTestFiles"], 0);
+    let result = run(
+        "codemode_batch",
+        json!({"steps":[{"id":"map","tool":"code_map","args":{}},{"id":"impact","tool":"symbol_impact","args":{"symbol":"api"}}]}),
+    );
+    assert!(
+        result.to_string().contains("\"affectedFiles\":2"),
+        "{result}"
+    );
+    assert!(result.to_string().contains("\"relatedTestFiles\":1"));
+    std::fs::write(
+        f._folders[0].path().join("other.ts"),
+        "export function api(){}",
+    )
+    .unwrap();
+    let isolated = impact(json!({"symbol":"api","file":"other.ts"}));
+    assert_eq!(isolated["summary"]["totalDefinitions"], 1);
+    assert_eq!(isolated["summary"]["affectedFiles"], 0);
+    assert_eq!(
+        impact(json!({"symbol":"api","file":"api.ts"}))["summary"]["affectedFiles"],
+        2
     );
 }

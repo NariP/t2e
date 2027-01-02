@@ -1,4 +1,9 @@
 import { signals } from "../../../desktop-ui/src/lib/signals.ts";
+import lists from "./recognition.json" with { type: "json" };
+function terms(key: keyof typeof lists) {
+  const { ko, en } = lists[key];
+  return [...ko, ...en].join("|");
+}
 
 export const ADDON_KEY = "youtube-player";
 export type YoutubeRequest = {
@@ -16,22 +21,29 @@ export function takeYoutube(org: string) {
   pending.delete(org);
   return request;
 }
+const WAKE_NAMES = new RegExp(String.raw`^(?:${terms("wake_names")})[,\s]*`);
+const PLAYER_START = new RegExp(String.raw`^(${terms("player_names")})(?:\s|$)`, "i");
+const PLAYER_PREFIX = new RegExp(String.raw`^(${terms("player_names")})\s*`, "i");
+const PAUSE_COMMANDS = new RegExp(String.raw`^(?:${terms("pause_commands")})`);
+const NEXT_COMMANDS = new RegExp(String.raw`^(?:${terms("next_commands")})`);
+const MUTE_COMMANDS = new RegExp(String.raw`^(?:${terms("mute_commands")})`);
+const PLAY_COMMANDS = new RegExp(String.raw`^(?:${terms("play_commands")})$`);
+const SEARCH_SUFFIX = new RegExp(
+  String.raw`(?:${terms("object_particles")})?\s*(?:${terms("search_endings")})(?:\s*(?:${terms("request_endings")}))?[.!?]*$`,
+);
+const AUTOPLAY_WORDS = new RegExp(terms("autoplay_words"));
+
 export function parseYoutube(text: string): YoutubeRequest | null {
-  const raw = text.trim().replace(/^티투이(?:야)?[,\s]*/, "");
-  if (!/^(유튜브|youtube)(?:\s|$)/i.test(raw)) return null;
-  const query = raw.replace(/^(유튜브|youtube)\s*/i, "").trim();
-  if (/^(꺼|끄|멈춰|정지|일시정지)/.test(query)) return { action: "pause" };
-  if (/^(다음\s*(곡|영상)|넘겨)/.test(query)) return { action: "next" };
-  if (/^음소거/.test(query)) return { action: "mute" };
-  if (/^(재생|다시\s*틀어|켜줘|켜)$/.test(query)) return { action: "play" };
-  const cleaned = query
-    .replace(
-      /(?:을|를)?\s*(?:검색해서|찾아서|검색해|검색|틀어줘|틀어|켜줘|켜|재생해줘|재생해)(?:\s*(?:틀어줘|켜줘|해줘))?[.!?]*$/,
-      "",
-    )
-    .trim();
+  const raw = text.trim().replace(WAKE_NAMES, "");
+  if (!PLAYER_START.test(raw)) return null;
+  const query = raw.replace(PLAYER_PREFIX, "").trim();
+  if (PAUSE_COMMANDS.test(query)) return { action: "pause" };
+  if (NEXT_COMMANDS.test(query)) return { action: "next" };
+  if (MUTE_COMMANDS.test(query)) return { action: "mute" };
+  if (PLAY_COMMANDS.test(query)) return { action: "play" };
+  const cleaned = query.replace(SEARCH_SUFFIX, "").trim();
   return cleaned
-    ? { action: "search", query: cleaned, autoplay: /틀어|켜줘|재생/.test(query) }
+    ? { action: "search", query: cleaned, autoplay: AUTOPLAY_WORDS.test(query) }
     : { action: "open" };
 }
 export function claim(text: string, org: string) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fixedRules, offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
+import { offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
 import { taskOutcome } from "../../integrations/agent-bridge/task-outcome.ts";
 import { launch } from "./fixtures/scripted-run.mjs";
 
@@ -79,7 +79,7 @@ test("a partial report requires structured JSON lead and items and rejects prose
     assert.throws(() => taskOutcome(broken));
 });
 
-test("task_result help names the partial report and its structured JSON fields", () => {
+test("task_result help names the partial report's structured JSON fields, asks for direct evidence first and explains the inference label", () => {
   offer(["help", "wait", "task_result"], [], false);
   const help = toolHelp("task_result").instructions;
   for (const field of [
@@ -93,6 +93,8 @@ test("task_result help names the partial report and its structured JSON fields",
     "basis",
   ])
     assert.match(help, new RegExp(field));
+  assert.match(help, /directly records/);
+  assert.match(help, /labels as Inferred/);
 });
 
 test("an answer reported mid-run reaches the app at once and the run keeps going", async (t) => {
@@ -139,11 +141,4 @@ test("a completed report must say whether it rests on direct evidence or an infe
       .status,
     "incomplete",
   );
-});
-
-test("task_result help asks for direct evidence first and explains the inference label", () => {
-  offer(["help", "wait", "task_result"], [], false);
-  const help = toolHelp("task_result").instructions;
-  assert.match(help, /directly records/);
-  assert.match(help, /추정/);
 });

@@ -1,6 +1,6 @@
 use super::{scope, tab_label, web_url, ProfileRoot};
 use crate::organizations::vault;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -16,7 +16,6 @@ type Result<T> = std::result::Result<T, String>;
 fn err(_: impl std::fmt::Display) -> String {
     "Could not access the saved login".into()
 }
-const SCHEMA:&str="CREATE TABLE IF NOT EXISTS browser_logins(id TEXT PRIMARY KEY REFERENCES secrets(id),org TEXT NOT NULL,origin TEXT NOT NULL,label TEXT NOT NULL,UNIQUE(org,origin,label))";
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Credential {
@@ -50,9 +49,8 @@ fn save(
     let id = Uuid::new_v4();
     let bytes = Zeroizing::new(serde_json::to_vec(cred).map_err(err)?);
     vault::write_secrets_with(root, key, &[(&id.to_string(), &bytes)], |db| {
-        db.execute_batch(SCHEMA).map_err(err)?;
         db.execute(
-            "INSERT INTO browser_logins VALUES(?,?,?,?)",
+            "INSERT INTO browser_logins(id,org,origin,label) VALUES(?,?,?,?)",
             params![id.to_string(), org, origin, label.trim()],
         )
         .map_err(|_| "Choose a new account label for this site")?;
@@ -119,8 +117,7 @@ pub(crate) fn labels(root: &Path, org: &str, origin: &str) -> Result<Value> {
     if !path.is_file() {
         return Ok(json!([]));
     }
-    let db = Connection::open(path).map_err(err)?;
-    db.execute_batch(SCHEMA).map_err(err)?;
+    let db = crate::sqlite::vault(path)?;
     let mut q = db
         .prepare("SELECT id,label FROM browser_logins WHERE org=? AND origin=? ORDER BY label")
         .map_err(err)?;
@@ -151,8 +148,7 @@ fn read(
     id: Uuid,
     key: &impl vault::WrappingKey,
 ) -> Result<Credential> {
-    let db = Connection::open(root.join("vault.sqlite")).map_err(err)?;
-    db.execute_batch(SCHEMA).map_err(err)?;
+    let db = crate::sqlite::vault(root.join("vault.sqlite"))?;
     let bound: Option<i64> = db
         .query_row(
             "SELECT 1 FROM browser_logins WHERE id=? AND org=? AND origin=?",
@@ -179,9 +175,7 @@ fn read(
     })
 }
 fn forget(root: &Path, org: &str, origin: &str, id: Uuid) -> Result<()> {
-    let mut db = Connection::open(root.join("vault.sqlite")).map_err(err)?;
-    db.busy_timeout(std::time::Duration::from_secs(4))
-        .map_err(err)?;
+    let mut db = crate::sqlite::vault(root.join("vault.sqlite"))?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -374,16 +368,56 @@ pub(crate) fn fill_for_tab(
     )?;
     Ok(json!({"filled": true, "submitted": false}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LoginAccount {
+    id: String,
+    label: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginAccounts {
+    origin: String,
+    accounts: Vec<LoginAccount>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    ticket: Option<Uuid>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewLoginId {
+    id: Uuid,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginFilled {
+    filled: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum BrowserLoginReply {
+    Accounts(LoginAccounts),
+    Saved(NewLoginId),
+    Filled(LoginFilled),
+    Forgotten,
+}
+
 #[tauri::command]
 pub async fn browser_login(
     app: AppHandle,
     org: String,
     tab: Uuid,
     action: Action,
-) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || control(&app, org, tab, action))
+) -> Result<BrowserLoginReply> {
+    let value = tauri::async_runtime::spawn_blocking(move || control(&app, org, tab, action))
         .await
-        .map_err(err)?
+        .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }
 #[cfg(test)]
 mod tests;

@@ -69,13 +69,22 @@ fn install(
             "version": version,
         }));
     }
+    let language = crate::language::Language::read(ctx.root);
     approval::ask(
         ctx,
         approval::Ask {
             tool: "releases",
             call: &call_key,
-            title: format!("앱 업데이트 설치 · v{version}"),
-            details: format!("설치할 버전: {version}"),
+            title: language.fill(
+                "Install app update · v{version}",
+                "앱 업데이트 설치 · v{version}",
+                &[("version", &version)],
+            ),
+            details: language.fill(
+                "Version to install: {version}",
+                "설치할 버전: {version}",
+                &[("version", &version)],
+            ),
             operation: "update",
         },
         None,

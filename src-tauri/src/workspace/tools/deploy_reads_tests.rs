@@ -134,7 +134,7 @@ fn reads_refuse_other_organizations_wrong_services_and_missing_arguments_before_
     let f = fixture(true);
     let fake = Fake::default();
     for (action, args, expected) in [
-        ("cloud_releases", json!({"accountId":"site-b"}), "계정"),
+        ("cloud_releases", json!({"accountId":"site-b"}), "account"),
         (
             "github_actions",
             json!({"accountId":"site-a","repo":"owner/app"}),
@@ -217,6 +217,22 @@ fn reads_need_the_deployment_dashboard_and_never_reach_a_service_without_it() {
     )
     .unwrap_err();
     assert!(err.contains("Deployment dashboard"), "{err}");
+    assert!(
+        err.contains("CLI in the terminal"),
+        "a tool that cannot run names the next route: {err}"
+    );
+    let writing = Context {
+        read_only: false,
+        ..ctx
+    };
+    let asked = call(
+        &writing,
+        &scope,
+        "github_actions",
+        &json!({"accountId":"repo-bot","repo":"owner/name","request":{"repo":"owner/name","action":"dispatch","workflowId":"deploy.yml","reference":"main"}}),
+    )
+    .unwrap_err();
+    assert!(asked.contains("CLI in the terminal"), "{asked}");
 }
 
 #[test]
@@ -237,7 +253,7 @@ fn bot_chat_can_read_deployments_but_cannot_trigger_write_requests() {
     let f = fixture(true);
     f.db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot1','bot','DevBot','personal');
-         INSERT INTO threads(id,space,title) VALUES('bot-chat','bot1','Bot Chat');",
+         INSERT INTO threads(id,space_id,title) VALUES('bot-chat','bot1','Bot Chat');",
     )
     .unwrap();
     let options: crate::workspace::Options =

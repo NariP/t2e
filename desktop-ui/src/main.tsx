@@ -10,6 +10,9 @@ import { ScreenFallback } from "./components/ui/error-line";
 import { Toaster } from "./components/ui/toast";
 import { debugOn, setDebug, watchDebug } from "./lib/debug";
 import { startJankProbe } from "./lib/jank-probe";
+import { restorePhonePack } from "./lib/phone-pack";
+import { recoverPhone, reloadPhone } from "./lib/remote-visit";
+import { startInSystemLanguage } from "./lib/system-language";
 import { remoteWorkspace } from "./lib/workspace";
 import "./index.css";
 import "./dashboard.css";
@@ -19,10 +22,22 @@ import "./message-content.css";
 const DesktopPet = lazy(() =>
   import("./components/desktop-pet").then((m) => ({ default: m.DesktopPet })),
 );
+const CommandBar = lazy(() => import("./components/command-bar"));
 const RemoteApp = lazy(() => import("./components/remote-app"));
 
-const isPetWindow = new URLSearchParams(location.search).has("pet");
-const shouldTrackJank = isTauri() && !remoteWorkspace && !isPetWindow;
+if (remoteWorkspace) restorePhonePack();
+startInSystemLanguage();
+const query = new URLSearchParams(location.search);
+const isPetWindow = query.has("pet");
+const isCommandBar = isTauri() && query.get("bar") === "1";
+const isAuxiliary = isPetWindow || isCommandBar;
+const shouldTrackJank = isTauri() && !remoteWorkspace && !isAuxiliary;
+if (isCommandBar) {
+  document.documentElement.style.background = "transparent";
+  document.body.style.background = "transparent";
+  document.body.style.minWidth = "0";
+  document.body.style.overflow = "hidden";
+}
 
 if (shouldTrackJank) {
   let stop: (() => void) | undefined;
@@ -46,6 +61,12 @@ if (shouldTrackJank) {
   );
 }
 function renderWindow() {
+  if (isCommandBar)
+    return (
+      <Suspense fallback={null}>
+        <CommandBar />
+      </Suspense>
+    );
   if (isPetWindow)
     return (
       <Suspense fallback={null}>
@@ -54,9 +75,15 @@ function renderWindow() {
     );
   if (remoteWorkspace)
     return (
-      <Suspense fallback={null}>
-        <RemoteApp />
-      </Suspense>
+      <ScreenFallback
+        failed={{ ko: "화면을 그리지 못했어요.", en: "Couldn't draw this screen." }}
+        onError={recoverPhone}
+        onRetry={reloadPhone}
+      >
+        <Suspense fallback={null}>
+          <RemoteApp />
+        </Suspense>
+      </ScreenFallback>
     );
   return (
     <Timed id="app">
@@ -75,7 +102,7 @@ if (!root) throw Error("Missing #root");
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     {renderWindow()}
-    {!isPetWindow && <CapturePanelHost />}
-    {!isPetWindow && <Toaster />}
+    {!isAuxiliary && <CapturePanelHost />}
+    {!isAuxiliary && <Toaster />}
   </React.StrictMode>,
 );

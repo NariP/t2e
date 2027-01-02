@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { groupByOrg } from "@/lib/bot-org";
 import {
@@ -18,6 +19,7 @@ import { workspaceLoaded, workspaceStore } from "@/lib/workspace-store";
 import { FolderPlus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { pickFolder } from "../features/workspace/api";
+import { ArchiveDeletion } from "./archive-deletion";
 import { OrganizationTagSelect } from "./organization-tag-select";
 import { ProjectNavItem } from "./project-nav-item";
 import { type NavRow, NavSessionRow } from "./project-nav-row";
@@ -79,6 +81,7 @@ export function ProjectNavigator({
   onOpenProject: (id: string, name: string) => void;
   onProjects: (projects: Project[]) => void;
 }) {
+  const t = useText();
   const bots = useBots();
   const [selected, setSelected] = useState<string[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -95,7 +98,12 @@ export function ProjectNavigator({
         setRemoving(null);
       },
       (e) => {
-        setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("Couldn't finish the project action.", "프로젝트 작업을 마치지 못했어요."),
+          ),
+        );
       },
       () => setRemovingBusy(false),
     );
@@ -151,23 +159,28 @@ export function ProjectNavigator({
       ({ project, sessions }) =>
         !query || sessions.length || project.name.toLowerCase().includes(needle),
     );
-  const groups = groupByOrg(listedProjects, ({ project }) => project.org, organizations);
+  const groups = groupByOrg(listedProjects, ({ project }) => project.org, t, organizations);
   const selectSession = (id: string, on: boolean) =>
     setSelected((old) => (on ? [...old, id] : old.filter((x) => x !== id)));
-  async function deleteSelected() {
+  async function deleteSelected(ticket: string) {
     if (!selectedRows.length) return;
     setDeleting(true);
     setError("");
     const ids = selectedRows.map((s) => s.id);
     await attempt(
       async () => {
-        await call("delete_archived_sessions", { sessionIds: ids });
+        await call("delete_archived_sessions", { sessionIds: ids, ticket });
         setSelected([]);
         setDeleteOpen(false);
         await workspaceStore.refresh();
       },
       (e) => {
-        setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("Couldn't finish the project action.", "프로젝트 작업을 마치지 못했어요."),
+          ),
+        );
       },
       () => {
         setDeleting(false);
@@ -186,27 +199,32 @@ export function ProjectNavigator({
       async () => {
         const path = await pickFolder();
         if (typeof path !== "string") return;
-        const p = await call<{ id: string }>("connect_project", { path, org: target });
+        const p = await call("connect_project", { path, org: target });
         await workspaceStore.refresh();
-        onOpenProject(p.id, path.split("/").pop() || "프로젝트");
+        onOpenProject(p.id, path.split("/").pop() || t("Project", "프로젝트"));
       },
       (e) => {
-        setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("Couldn't finish the project action.", "프로젝트 작업을 마치지 못했어요."),
+          ),
+        );
       },
     );
   }
   return (
     <SideNavigator
-      title="프로젝트"
-      label="프로젝트와 대화"
+      title={t("Projects", "프로젝트")}
+      label={t("Projects and chats", "프로젝트와 대화")}
       storageKey="t2e.project-nav.collapsed"
       actions={
         <Button
           variant="ghost"
           size="icon-sm"
           disabled={!nativeWorkspace}
-          aria-label="프로젝트 추가"
-          title="프로젝트 추가"
+          aria-label={t("Add project", "프로젝트 추가")}
+          title={t("Add project", "프로젝트 추가")}
           onClick={() => (org === "all" ? setAdding(true) : void connect(org))}
         >
           <FolderPlus />
@@ -214,37 +232,14 @@ export function ProjectNavigator({
       }
       after={
         <>
-          <Dialog
+          <ArchiveDeletion
             open={deleteOpen}
-            onOpenChange={(v) => {
-              if (!deleting) setDeleteOpen(v);
-            }}
-          >
-            <DialogContent>
-              <DialogTitle>보관한 대화 삭제</DialogTitle>
-              <DialogDescription>
-                선택한 대화 {selectedRows.length}개를 티투이에서 삭제할까요? 삭제한 대화는 복원할 수
-                없어요. 프로젝트 파일·저장한 프로젝트 기억·원래 Claude와 Codex의 기록은 남아요.
-              </DialogDescription>
-              <ul className="archive-delete-list">
-                {selectedRows.map((s) => (
-                  <li key={s.id}>{s.title}</li>
-                ))}
-              </ul>
-              <ErrorLine>{error}</ErrorLine>
-              <div className="project-remove-actions">
-                <Button variant="outline" disabled={deleting} onClick={() => setDeleteOpen(false)}>
-                  취소
-                </Button>
-                <Button
-                  disabled={deleting || !selectedRows.length}
-                  onClick={() => void deleteSelected()}
-                >
-                  {deleting ? "삭제 중…" : `${selectedRows.length}개 삭제`}
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+            setOpen={setDeleteOpen}
+            rows={selectedRows}
+            deleting={deleting}
+            onDelete={deleteSelected}
+            error={error}
+          />
           <Dialog
             open={!!removing}
             onOpenChange={(v) => {
@@ -252,26 +247,31 @@ export function ProjectNavigator({
             }}
           >
             <DialogContent>
-              <DialogTitle>프로젝트 제거</DialogTitle>
+              <DialogTitle>{t("Remove project", "프로젝트 제거")}</DialogTitle>
               <DialogDescription>
-                {removing?.name}을 티투이 목록에서 제거할까요? 실제 폴더와 대화 기록은 남아요. 같은
-                폴더를 다시 연결하면 복원됩니다.
+                {t(
+                  "Remove {name} from the T2E list? The folder and chat history stay. Connect the same folder again to restore it.",
+                  "{name}을 티투이 목록에서 제거할까요? 실제 폴더와 대화 기록은 남아요. 같은 폴더를 다시 연결하면 복원됩니다.",
+                  { name: removing?.name ?? "" },
+                )}
               </DialogDescription>
               <ErrorLine>{error}</ErrorLine>
               <div className="project-remove-actions">
                 <Button variant="outline" disabled={removingBusy} onClick={() => setRemoving(null)}>
-                  취소
+                  {t("Cancel", "취소")}
                 </Button>
                 <Button disabled={removingBusy} onClick={() => void disconnect()}>
-                  {removingBusy ? "제거 중…" : "프로젝트 제거"}
+                  {removingBusy ? t("Removing…", "제거 중…") : t("Remove project", "프로젝트 제거")}
                 </Button>
               </div>
             </DialogContent>
           </Dialog>
           <Dialog open={adding} onOpenChange={setAdding}>
             <DialogContent>
-              <DialogTitle>프로젝트 추가</DialogTitle>
-              <DialogDescription>프로젝트에 붙일 태그를 선택하세요.</DialogDescription>
+              <DialogTitle>{t("Add project", "프로젝트 추가")}</DialogTitle>
+              <DialogDescription>
+                {t("Choose a tag for the project.", "프로젝트에 붙일 태그를 선택하세요.")}
+              </DialogDescription>
               <OrganizationTagSelect
                 allowCreate
                 value={tag}
@@ -279,7 +279,7 @@ export function ProjectNavigator({
                   if (value !== "all") setTag(value);
                 }}
               />
-              <Button onClick={() => void connect(tag)}>폴더 선택</Button>
+              <Button onClick={() => void connect(tag)}>{t("Choose folder", "폴더 선택")}</Button>
             </DialogContent>
           </Dialog>
         </>
@@ -289,8 +289,8 @@ export function ProjectNavigator({
         <Search size={14} />
         <Input
           bare
-          aria-label="프로젝트·대화 검색"
-          placeholder="검색"
+          aria-label={t("Search projects and chats", "프로젝트·대화 검색")}
+          placeholder={t("Search", "검색")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -305,7 +305,9 @@ export function ProjectNavigator({
               setSelected(selectedRows.length === eligible.length ? [] : eligible.map((s) => s.id))
             }
           >
-            {selectedRows.length === eligible.length && eligible.length ? "선택 해제" : "전체 선택"}
+            {selectedRows.length === eligible.length && eligible.length
+              ? t("Clear all", "선택 해제")
+              : t("Choose all", "전체 선택")}
           </Button>
           <Button
             variant="outline"
@@ -316,7 +318,9 @@ export function ProjectNavigator({
               setDeleteOpen(true);
             }}
           >
-            선택 삭제{selectedRows.length ? ` (${selectedRows.length})` : ""}
+            {selectedRows.length
+              ? t("Delete chosen ({count})", "선택 삭제 ({count})", { count: selectedRows.length })
+              : t("Delete chosen", "선택 삭제")}
           </Button>
         </div>
       )}
@@ -345,7 +349,7 @@ export function ProjectNavigator({
                     key={s.id}
                     row={s}
                     current={s.id === sessionId}
-                    path={projects.find((p) => p.id === s.projectId)?.path}
+                    path={projects.find((p) => p.id === s.projectId)?.path ?? undefined}
                     bot={
                       s.kind === "bot-task" && s.botId
                         ? bots.find((x) => x.id === s.botId)
@@ -368,13 +372,13 @@ export function ProjectNavigator({
       <ErrorLine>{error}</ErrorLine>
       <footer>
         <Button variant="ghost" size="xs" onClick={() => setArchived((v) => !v)}>
-          {archived ? "활성 대화 보기" : "보관한 대화"}
+          {archived ? t("Show active chats", "활성 대화 보기") : t("Archived chats", "보관한 대화")}
         </Button>
         <Button
           variant="ghost"
           size="icon-sm"
           disabled={!nativeWorkspace}
-          aria-label="프로젝트 연결"
+          aria-label={t("Connect project", "프로젝트 연결")}
           onClick={() => (org === "all" ? setAdding(true) : void connect(org))}
         >
           <FolderPlus />

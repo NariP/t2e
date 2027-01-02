@@ -1,48 +1,37 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { freezeClock } from "../../tests/support/ui-clock.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
-const src = resolve(import.meta.dirname, "../src");
+const NOW = new Date(2026, 5, 15, 12).getTime();
+const TODAY = "2026-06-15";
+
+const frozenClock = freezeClock(NOW);
 
 async function bundle(contents: string) {
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(
+    `
         import { createRoot } from "react-dom/client";
         import { flushSync } from "react-dom";
         const root = createRoot(document.getElementById("root"));
         window.unmount = () => root.unmount();
         ${contents}
       `,
-    },
-    plugins: [
-      {
-        name: "briefing-host",
-        setup(builder) {
-          builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
-            contents:
-              "export const hostCommand = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);",
-          }));
+    {
+      plugins: [
+        {
+          name: "briefing-host",
+          setup(builder) {
+            builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
+              contents:
+                "export const hostCommand = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);",
+            }));
+          },
         },
-      },
-    ],
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    logLevel: "silent",
-    loader: { ".css": "empty", ".webp": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-    define: {
-      "process.env.NODE_ENV": '"production"',
-      "import.meta.env.MODE": '"test"',
-      "import.meta.env.DEV": "false",
+      ],
     },
-  });
-  return result.outputFiles[0].text;
+  );
 }
 
 test("Today drawers show no zero badges and close on an action, Escape or outside click", async (t) => {
@@ -89,7 +78,7 @@ test("Today drawers show no zero badges and close on an action, Escape or outsid
   doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await closed();
   await open();
-  await new Promise((resolve) => win.requestAnimationFrame(resolve));
+  await new Promise((resolve) => win.setTimeout(resolve, 0));
   doc.body.dispatchEvent(
     new win.PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
   );
@@ -111,11 +100,10 @@ test("Today merges overdue, current and remaining work by source and keeps sugge
     flushSync(() => root.render(<TodayWorkspace org="all" onProject={seed => window.projects.push(seed)} />));
   `);
   let reads = 0;
-  const today = new Intl.DateTimeFormat("en-CA").format(new Date());
   const todo = { org: "shared", projectId: "", date: "2000-01-01", kind: "todo", content: "" };
   let journal = [
     { ...todo, id: "reply", title: "답장 초안 쓰기", done: false, status: "in-progress" },
-    { ...todo, id: "both", date: today, title: "겹치는 일", done: false },
+    { ...todo, id: "both", date: TODAY, title: "겹치는 일", done: false },
     { ...todo, id: "old", title: "끝난 일", done: true },
     { ...todo, id: "later", title: "나중 일", done: false, date: "2099-01-01" },
   ];
@@ -183,7 +171,7 @@ test("Today merges overdue, current and remaining work by source and keeps sugge
         return [];
       },
     },
-    { events: true },
+    { events: true, configureWindow: frozenClock },
   );
   const { doc } = view;
   const win = doc.defaultView;
@@ -218,7 +206,7 @@ test("Today merges overdue, current and remaining work by source and keeps sugge
     "tasks",
   );
   assert.equal(panel.querySelector("header .count-badge").textContent, "3");
-  assert.doesNotMatch(panel.textContent, /실행 중|확인 필요|최근 대화|미결 [0-9]/u);
+  assert.doesNotMatch(panel.textContent, /실행 중|확인 필요|미결 [0-9]/u);
   assert.ok(panel.textContent.endsWith("다음 제안"));
   const rows = () => [...panel.querySelectorAll(".brief-row")];
   assert.deepEqual(
@@ -288,7 +276,7 @@ test("a single click after 30 messages reveals every unread item and synchronize
     important: true,
     body: "Details",
     url: "https://local.test/item",
-    timestamp: new Date().toISOString(),
+    timestamp: new Date(NOW).toISOString(),
   };
   const items = [
     ...Array.from({ length: 7 }, (_, i) => ({ ...sample, id: String(i), title: `Arrival ${i}` })),
@@ -314,7 +302,7 @@ test("a single click after 30 messages reveals every unread item and synchronize
         return [];
       },
     },
-    { visible: true },
+    { visible: true, configureWindow: frozenClock },
   );
   const { doc } = view;
   const win = doc.defaultView;

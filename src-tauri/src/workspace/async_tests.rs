@@ -5,9 +5,10 @@ use tauri::{
     Manager,
 };
 
+type Release = Result<(), fn() -> String>;
 struct Runner {
     entered: mpsc::Sender<String>,
-    resume: Mutex<mpsc::Receiver<Result<(), String>>>,
+    resume: Mutex<mpsc::Receiver<Release>>,
 }
 impl TurnRuntime for MockRuntime {
     fn enabled() -> bool {
@@ -26,8 +27,9 @@ impl TurnRuntime for MockRuntime {
             .resume
             .lock()
             .unwrap()
-            .recv_timeout(Duration::from_secs(8))
-            .map_err(|e| e.to_string())??;
+            .recv_timeout(crate::test_support::PATIENCE)
+            .map_err(|e| e.to_string())?
+            .map_err(|fail| fail())?;
         Ok(format!("Handled {}", turn.text))
     }
     fn wake(_: &tauri::AppHandle<Self>, _: &Path) {}
@@ -83,6 +85,7 @@ async fn verify_command_queue(interrupted: bool) {
                 provider: None,
                 manual_runner: false,
                 attachments: vec![],
+                skills: vec![],
             },
         )
         .unwrap();
@@ -91,7 +94,7 @@ async fn verify_command_queue(interrupted: bool) {
         db.query_row("SELECT count(*) FROM followups", [], |r| r.get::<_, i64>(0))
             .unwrap()
     };
-    let limit = Duration::from_secs(3);
+    let limit = crate::test_support::PATIENCE;
     assert!(start(" ").await.is_err());
     let bad =
         serde_json::from_value(serde_json::json!({"runner":"codex","model":"bad model"})).unwrap();
@@ -121,8 +124,8 @@ async fn verify_command_queue(interrupted: bool) {
     assert_eq!(events.recv_timeout(limit).unwrap(), "first");
     assert!(start("collision").await.is_err());
     queue(&mut db, "second");
-    let first = if interrupted {
-        Err(crate::jobs::interruption::REASON.into())
+    let first: Release = if interrupted {
+        Err(|| crate::jobs::interruption::interrupted(crate::language::Language::English))
     } else {
         Ok(())
     };
@@ -136,11 +139,10 @@ async fn verify_command_queue(interrupted: bool) {
     release.send(Ok(())).unwrap();
     assert_eq!(events.recv_timeout(limit).unwrap(), "third");
     release.send(Ok(())).unwrap();
-    let until = Instant::now() + limit;
-    while unfinished(&db) > 0 {
-        assert!(Instant::now() < until);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::test_support::until_async("the queue to finish", || {
+        (unfinished(&db) == 0).then_some(())
+    })
+    .await;
     queue(&mut db, "fourth");
     tokio::time::timeout(limit, drain())
         .await
@@ -148,11 +150,10 @@ async fn verify_command_queue(interrupted: bool) {
         .unwrap();
     assert_eq!(events.recv_timeout(limit).unwrap(), "fourth");
     release.send(Ok(())).unwrap();
-    let until = Instant::now() + limit;
-    while unfinished(&db) > 0 {
-        assert!(Instant::now() < until);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::test_support::until_async("the queue to finish", || {
+        (unfinished(&db) == 0).then_some(())
+    })
+    .await;
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM deliveries WHERE state='done'",
@@ -164,11 +165,105 @@ async fn verify_command_queue(interrupted: bool) {
     );
     if interrupted {
         let count: i64 = db.query_row(
-            "SELECT count(*) FROM deliveries d JOIN run_jobs j ON d.request=j.id WHERE d.text='first' AND d.state='uncertain' AND json_extract(j.record,'$.state')='uncertain'",
+            "SELECT count(*) FROM deliveries d JOIN run_jobs j ON d.request=j.id WHERE d.text='first' AND d.state='uncertain' AND j.state='uncertain'",
             [],
             |r| r.get(0),
         ).unwrap();
         assert_eq!(count, 1);
     }
     assert!(events.try_recv().is_err());
+}
+
+#[test]
+fn s6_sending_one_message_keeps_the_connection_open_budget() {
+    let home = tempfile::tempdir().unwrap();
+    let db = database(home.path()).unwrap();
+    let thread = model::new_thread(&db, "today", "Synthetic").unwrap();
+    let (entered, events) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let app = mock_builder()
+        .manage(ProfileRoot(home.path().into()))
+        .manage(Runner {
+            entered,
+            resume: Mutex::new(resume),
+        })
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    release.send(Ok(())).unwrap();
+    let request = Turn {
+        id: thread,
+        request: "connection-contract".into(),
+        text: "Synthetic message".into(),
+    };
+    let opens = crate::sqlite::count_opens(|| {
+        run_locally(
+            app.handle(),
+            home.path(),
+            &request,
+            Options::builtin(crate::onboarding::RunnerId::Codex),
+            false,
+        )
+        .unwrap()
+    });
+    assert_eq!(events.try_recv().unwrap(), request.text);
+    println!("Opened {opens} SQLite connections while sending one message");
+    assert!((1..=2).contains(&opens));
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE thread_id=?",
+            [&request.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
+async fn a_task_started_from_a_screen_runs_in_its_own_folder_unless_a_tier_was_chosen() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    crate::organizations::project_git::tests::repository(source.path());
+    let db = database(home.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Project','one',?)",
+        [source.path().to_str().unwrap()],
+    )
+    .unwrap();
+    let parent = model::new_thread(&db, "today", "Today").unwrap();
+    let (entered, events) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let app = mock_builder()
+        .manage(ProfileRoot(home.path().into()))
+        .manage(Runner {
+            entered,
+            resume: Mutex::new(resume),
+        })
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let limit = crate::test_support::PATIENCE;
+    let trees = home.path().join("worktrees");
+    for (request, tier, isolated) in [("screen", None, true), ("tool", Some("review"), false)] {
+        let task = model::delegation::create(&db, &parent, "p", "Change", request).unwrap();
+        let child = task["id"].as_str().unwrap().to_owned();
+        let mut options = serde_json::json!({"runner":"codex","model":"fake"});
+        if let Some(tier) = tier {
+            options["tier"] = serde_json::json!(tier);
+        }
+        release.send(Ok(())).unwrap();
+        workspace_run(
+            app.handle().clone(),
+            app.state(),
+            Turn {
+                id: child.clone(),
+                request: request.into(),
+                text: "Change".into(),
+            },
+            serde_json::from_value(options).unwrap(),
+        )
+        .await
+        .unwrap();
+        let sent = events.recv_timeout(limit).unwrap();
+        assert_eq!(sent.contains("task_changes"), isolated, "{request}: {sent}");
+        assert_eq!(trees.join(&child).exists(), isolated, "{request}");
+    }
 }

@@ -1,5 +1,5 @@
-use super::{error, Draft, Env, Kind, Origin, Result, AGAIN};
-use crate::profile::ProfileRoot;
+use super::{error, Draft, Env, Kind, Origin, Result};
+use crate::{language::Language, profile::ProfileRoot};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -12,15 +12,15 @@ pub(super) const SHARE: Kind = Kind {
 };
 
 fn here(origin: &Origin) -> Value {
-    json!({"organization": origin.org, "project": origin.project.then(|| origin.space.clone())})
+    json!({"org": origin.org, "projectId": origin.project.then(|| origin.space.clone())})
 }
 
-fn kind_label(kind: &str) -> &'static str {
+fn kind_label(kind: &str, language: Language) -> &'static str {
     match kind {
-        "workflow" => "워크플로",
-        "script" => "스크립트",
-        "connector" => "커넥터",
-        _ => "제작물",
+        "workflow" => language.text("Workflow", "워크플로"),
+        "script" => language.text("Script", "스크립트"),
+        "connector" => language.text("Connector", "커넥터"),
+        _ => language.text("Creation", "제작물"),
     }
 }
 
@@ -79,14 +79,16 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
     let targets = args["targets"]
         .as_array()
         .filter(|t| !t.is_empty() && t.len() <= 20)
-        .ok_or("Give 1–20 targets as [{org, project?}].")?;
+        .ok_or("Give 1–20 targets as [{org, projectId?}].")?;
     let mut grants: Vec<Value> = item["grants"].as_array().cloned().unwrap_or_default();
+    let language = Language::read(root);
+    let name = manifest["name"].as_str().unwrap_or("");
     let mut rows = vec![
+        (language.text("Item", "항목").to_owned(), name.to_owned()),
         (
-            "항목".to_owned(),
-            manifest["name"].as_str().unwrap_or("").to_owned(),
+            language.text("Type", "종류").to_owned(),
+            kind_label(kind, language).to_owned(),
         ),
-        ("종류".to_owned(), kind_label(kind).to_owned()),
     ];
     let mut added = 0;
     for target in targets {
@@ -96,37 +98,51 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
             .iter()
             .find(|(o, _)| o == org)
             .ok_or_else(|| format!("Unknown organization “{org}”."))?;
-        let (grant, place) = match target["project"].as_str().filter(|p| !p.trim().is_empty()) {
+        let (grant, place) = match target
+            .get("projectId")
+            .or_else(|| target.get("project"))
+            .and_then(Value::as_str)
+            .filter(|p| !p.trim().is_empty())
+        {
             Some(wanted) => {
                 let (pid, pname) = project(db, org, wanted.trim())?;
                 (
-                    json!({"organization": org, "project": pid}),
+                    json!({"org": org, "projectId": pid}),
                     format!("{org_name} · {pname}"),
                 )
             }
             None => (
-                json!({"organization": org, "project": null}),
-                format!("{org_name} 전체"),
+                json!({"org": org, "projectId": null}),
+                language.fill(
+                    "All of {org_name}",
+                    "{org_name} 전체",
+                    &[("org_name", &org_name)],
+                ),
             ),
         };
         if grants.contains(&grant) {
             continue;
         }
         grants.push(grant);
-        rows.push(("공유 대상".to_owned(), place));
+        rows.push((language.text("Share with", "공유 대상").to_owned(), place));
         added += 1;
     }
     if added == 0 {
         return Err("It is already shared with every target given.".into());
     }
     Ok(Draft {
-        title: format!("‘{}’ 공유", manifest["name"].as_str().unwrap_or("")),
+        title: language.fill("Share ‘{name}’", "‘{name}’ 공유", &[("name", &name)]),
         summary: Some(
-            "공유 대상은 같은 원본을 그대로 쓰고 고칠 수 있어요. 복사본은 만들지 않아요.".into(),
+            language
+                .text(
+                    "Those you share with use and edit the same original. No copy is made.",
+                    "공유 대상은 같은 원본을 그대로 쓰고 고칠 수 있어요. 복사본은 만들지 않아요.",
+                )
+                .into(),
         ),
         rows,
         warnings: vec![],
-        confirm: "공유".into(),
+        confirm: language.text("Share", "공유").into(),
         danger: false,
         payload: json!({
             "id": id,
@@ -140,13 +156,24 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
 }
 
 fn check(env: &Env, _: &Connection, _: &Origin, payload: &Value) -> Result<()> {
+    let language = Language::read(env.root);
     let item = crate::artifacts::handle(
         env.root,
         json!({"op":"get","id":payload["id"],"context":payload["context"]}),
     )
-    .map_err(|_| format!("공유할 원본을 찾을 수 없어요. {AGAIN}"))?;
+    .map_err(|_| {
+        language.text(
+            "The original to share can't be found. Check again.",
+            "공유할 원본을 찾을 수 없어요. 다시 확인해 주세요.",
+        )
+    })?;
     if item["revision"] != payload["revision"] {
-        return Err(format!("그사이 원본이 바뀌었어요. {AGAIN}"));
+        return Err(language
+            .text(
+                "The original changed in the meantime. Check again.",
+                "그사이 원본이 바뀌었어요. 다시 확인해 주세요.",
+            )
+            .into());
     }
     Ok(())
 }
@@ -156,12 +183,24 @@ fn commit(env: &Env, _: &mut Connection, payload: &Value) -> Result<(String, Val
         env.root,
         json!({"op":"share","id":payload["id"],"revision":payload["revision"],"grants":payload["grants"],"context":payload["context"]}),
     )?;
+    let name = payload["name"].as_str().unwrap_or("");
+    let added = &payload["added"];
+    let language = Language::read(env.root);
+    let message = if added == 1 {
+        language.fill(
+            "Shared ‘{name}’ with 1 more place.",
+            "‘{name}’을(를) 1곳에 더 공유했어요.",
+            &[("name", &name)],
+        )
+    } else {
+        language.fill(
+            "Shared ‘{name}’ with {added} more places.",
+            "‘{name}’을(를) {added}곳에 더 공유했어요.",
+            &[("name", &name), ("added", &added)],
+        )
+    };
     Ok((
-        format!(
-            "‘{}’을(를) {}곳에 더 공유했어요.",
-            payload["name"].as_str().unwrap_or(""),
-            payload["added"]
-        ),
+        message,
         json!({"artifactId": payload["id"], "grants": shared["grants"], "revision": shared["revision"]}),
     ))
 }

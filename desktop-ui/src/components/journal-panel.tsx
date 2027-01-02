@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { openCapture } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
@@ -20,6 +21,22 @@ import { ExternalLink, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ChatLink } from "./chat-link";
 import { JournalCalendar } from "./journal-calendar";
+import {
+  type MemoryNamespace,
+  type MemoryScopeKind,
+  draftScope,
+  emptyColumn,
+  journalLayout,
+  journalTitle,
+  namespaceFilterOptions,
+  namespaceLabels,
+  namespaceOptions,
+  recordKindOptions,
+  scopeFilterOptions,
+  scopeLabels,
+  scopeOptions,
+  todoStatusOptions,
+} from "./journal-policy";
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
 import { Input, Textarea } from "./ui/input";
@@ -27,23 +44,11 @@ import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import "./journal-panel.css";
-export type MemoryScopeKind = "personal" | "org" | "project" | "person";
-export type MemoryNamespace = "fact" | "preference" | "do_not";
+export type { MemoryNamespace, MemoryScopeKind } from "./journal-policy";
 export type ScopedJournalEntry = Entry & {
   scopeKind?: MemoryScopeKind;
   namespace?: MemoryNamespace;
   sourceRef?: string;
-};
-const SCOPE_LABELS: Record<MemoryScopeKind, string> = {
-  personal: "개인",
-  org: "조직",
-  project: "프로젝트",
-  person: "인물",
-};
-const NAMESPACE_LABELS: Record<MemoryNamespace, string> = {
-  fact: "사실",
-  preference: "선호",
-  do_not: "금지",
 };
 const NAMESPACE_TONES: Record<MemoryNamespace, StatusTone> = {
   fact: "neutral",
@@ -97,17 +102,6 @@ export function filterEntriesByMemoryScope(
   );
 }
 
-const periodTitles: Record<JournalPeriod, string> = { day: "오늘", week: "주간", month: "월간" };
-
-function draftScope(project: string, org: string): MemoryScopeKind {
-  if (project) return "project";
-  return org === "personal" ? "personal" : "org";
-}
-
-function journalLayout(embedded: boolean, compact: boolean) {
-  if (embedded) return "journal-embedded";
-  return compact ? "today-todos" : "tool-pane journal-page";
-}
 export function JournalPanel({
   org,
   compact = false,
@@ -131,6 +125,7 @@ export function JournalPanel({
   embedded?: boolean;
   presentation?: "board" | "brief";
 }) {
+  const t = useText();
   const { projects } = useWorkspaceProjects("all");
   const [entries, setEntries] = useState<ScopedJournalEntry[]>([]);
   const [draft, setDraft] = useState<ScopedJournalEntry | null>(null);
@@ -161,7 +156,13 @@ export function JournalPanel({
           }
         })
         .catch((e) => {
-          if (alive) setError(errorMessage(e, "일지를 불러오지 못했어요."));
+          if (alive)
+            setError(
+              errorMessage(e, {
+                en: "Could not load the journal.",
+                ko: "일지를 불러오지 못했어요.",
+              }),
+            );
         });
     refresh();
     const unwatch = watchRecords("journal", refresh);
@@ -180,8 +181,8 @@ export function JournalPanel({
   }
   useEffect(() => {
     if (!removed) return;
-    const t = setTimeout(() => setRemoved(null), 8000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setRemoved(null), 8000);
+    return () => clearTimeout(timer);
   }, [removed]);
   async function persist(value: ScopedJournalEntry | null, expected: ScopedJournalEntry | null) {
     const id = value?.id || expected?.id;
@@ -197,7 +198,9 @@ export function JournalPanel({
         setDeleting(null);
       },
       async (e) => {
-        setError(errorMessage(e, "일지를 저장하지 못했어요."));
+        setError(
+          errorMessage(e, { en: "Could not save the journal.", ko: "일지를 저장하지 못했어요." }),
+        );
         setEntries(await readRecords<ScopedJournalEntry[]>("journal", []));
       },
       () => {
@@ -241,7 +244,9 @@ export function JournalPanel({
       projectId: draftProject,
       date,
       kind: "journal",
-      title: `${range.start}${range.start !== range.end ? ` ~ ${range.end}` : ""} 작업 일지`,
+      title: t("{range} work journal", "{range} 작업 일지", {
+        range: range.start !== range.end ? `${range.start} ~ ${range.end}` : range.start,
+      }),
       content:
         rows
           .map(
@@ -253,7 +258,8 @@ export function JournalPanel({
                   ?.text.slice(0, 1500) || ""
               }`,
           )
-          .join("\n\n") || "이 기간에 한 일을 적어 주세요.",
+          .join("\n\n") ||
+        t("Write down what you did in this period.", "이 기간에 한 일을 적어 주세요."),
       done: false,
       scopeKind: draftScopeKind,
       namespace: "fact",
@@ -267,12 +273,9 @@ export function JournalPanel({
     return matchesTag && inPeriod(entry, range) && matchesKind && matchesView;
   }
   const visible = filterEntriesByMemoryScope(entries, scopeKind, namespace).filter(isVisibleEntry);
-  const statuses: { value: TodoStatus; label: string }[] = [
-    { value: "todo", label: "할 일" },
-    { value: "in-progress", label: "진행 중" },
-    { value: "waiting", label: "대기" },
-    { value: "done", label: "완료" },
-  ];
+  const statuses = todoStatusOptions(t);
+  const SCOPE_LABELS = scopeLabels(t);
+  const NAMESPACE_LABELS = namespaceLabels(t);
   const completionForm = (e: ScopedJournalEntry) =>
     completing?.entry.id === e.id && (
       <form
@@ -283,19 +286,22 @@ export function JournalPanel({
         }}
       >
         <Input
-          aria-label="완료 근거"
+          aria-label={t("Completion evidence", "완료 근거")}
           maxLength={4000}
-          placeholder="완료 근거 (예: PR #12, 배포 확인)"
+          placeholder={t(
+            "Completion evidence (e.g. PR #12, deploy checked)",
+            "완료 근거 (예: PR #12, 배포 확인)",
+          )}
           value={completing.evidence}
           onChange={(ev) =>
             setCompleting((old) => (old ? { ...old, evidence: ev.target.value } : old))
           }
         />
         <Button type="submit" size="sm" disabled={busy}>
-          완료 확인
+          {t("Confirm done", "완료 확인")}
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => setCompleting(null)}>
-          취소
+          {t("Cancel", "취소")}
         </Button>
       </form>
     );
@@ -314,7 +320,7 @@ export function JournalPanel({
           <span
             className={compactLink ? "journal-brief-source" : "journal-source-ref"}
             data-icon-button={compactLink ? "small" : undefined}
-            aria-label="원문 열기"
+            aria-label={t("Open the original", "원문 열기")}
             title={sourceRef}
           >
             <ExternalLink size={14} />
@@ -328,8 +334,10 @@ export function JournalPanel({
         variant="ghost"
         size="xs"
         className="journal-source-ref"
-        aria-label={`출처 이동 ${sourceRef}`}
-        title={`원문 출처로 이동 (${sourceRef})`}
+        aria-label={t("Go to source {source}", "출처 이동 {source}", { source: sourceRef })}
+        title={t("Go to the original source ({source})", "원문 출처로 이동 ({source})", {
+          source: sourceRef,
+        })}
         onClick={() => openSourceReference(e, sourceRef)}
       >
         {sourceRef}
@@ -352,15 +360,15 @@ export function JournalPanel({
               {NAMESPACE_LABELS[entryNamespace]}
             </StatusBadge>
             <time>{e.date}</time>
-            {e.tentative && <span>미정</span>}
+            {e.tentative && <span>{t("Undecided", "미정")}</span>}
             {!readOnly && (
               <Button
                 variant="destructive"
                 size="icon"
                 className="journal-brief-remove"
                 disabled={busy}
-                aria-label={`${e.title} 지우기`}
-                title="지우기"
+                aria-label={t("Remove {title}", "{title} 지우기", { title: e.title })}
+                title={t("Remove", "지우기")}
                 onClick={() => {
                   void persist(null, e).then(() => setRemoved(e));
                 }}
@@ -387,7 +395,7 @@ export function JournalPanel({
                   else setCompleting({ entry: e, evidence: e.completion?.evidence ?? "" });
                 }}
               >
-                {e.done ? "완료 취소" : "완료했어요"}
+                {e.done ? t("Undo done", "완료 취소") : t("Mark done", "완료했어요")}
               </Button>
             )}
             <Button
@@ -397,7 +405,7 @@ export function JournalPanel({
                 openCapture({ view: e.kind === "todo" ? "todo" : "recent", id: e.id, readOnly })
               }
             >
-              상세 보기
+              {t("View details", "상세 보기")}
             </Button>
             {renderSourceControl(e, true)}
           </div>
@@ -417,22 +425,25 @@ export function JournalPanel({
           {renderSourceControl(e)}
         </div>
         <strong style={{ textDecoration: e.done ? "line-through" : undefined }}>{e.title}</strong>
-        {e.tentative && <small>미정</small>}
+        {e.tentative && <small>{t("Undecided", "미정")}</small>}
         {e.content && (
           <p>{e.sourceUrl ? e.content.replace(`\n\n원문: ${e.sourceUrl}`, "") : e.content}</p>
         )}
         {e.projectId && (
-          <small>{projects.find((p) => p.id === e.projectId)?.name || "연결된 프로젝트"}</small>
+          <small>
+            {projects.find((p) => p.id === e.projectId)?.name ||
+              t("Linked project", "연결된 프로젝트")}
+          </small>
         )}
         {e.done && e.completion && (
           <details>
-            <summary>완료 근거</summary>
+            <summary>{t("Completion evidence", "완료 근거")}</summary>
             <p>{e.completion.evidence}</p>
           </details>
         )}
         {e.kind === "todo" && (
           <Select
-            label={`${e.title} 상태`}
+            label={t("{title} status", "{title} 상태", { title: e.title })}
             value={completing?.entry.id === e.id ? "done" : todoStatus(e)}
             disabled={busy || readOnly}
             onValueChange={(status) => {
@@ -458,22 +469,22 @@ export function JournalPanel({
                   setDraft(e);
                 }}
               >
-                수정
+                {t("Edit", "수정")}
               </Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDeleting(e.id)}>
-                삭제
+                {t("Delete", "삭제")}
               </Button>
             </>
           )}
         </div>
         {deleting === e.id && (
           <div role="alert">
-            <span>이 기록을 삭제할까요?</span>
+            <span>{t("Delete this record?", "이 기록을 삭제할까요?")}</span>
             <Button variant="outline" disabled={busy} onClick={() => void persist(null, e)}>
-              삭제 확인
+              {t("Confirm delete", "삭제 확인")}
             </Button>
             <Button variant="ghost" onClick={() => setDeleting(null)}>
-              취소
+              {t("Cancel", "취소")}
             </Button>
           </div>
         )}
@@ -481,21 +492,22 @@ export function JournalPanel({
     );
   }
   const isBrief = presentation === "brief";
-  function panelTitle() {
-    if (isBrief) return `${periodTitles[period]} 할 일`;
-    if (readOnly) return "일지·투두";
-    if (compact) return "오늘 할 일";
-    return kind === "todo" ? "할 일" : "일지·투두";
-  }
+  const title = journalTitle(t, {
+    brief: isBrief,
+    period,
+    readOnly,
+    compact,
+    todoOnly: kind === "todo",
+  });
   const layout = journalLayout(embedded, compact);
   return (
     <div className={`journal-workspace ${isBrief ? "journal-brief" : ""} ${layout}`}>
       <div className="tool-controls">
-        <h2>{panelTitle()}</h2>
+        <h2>{title}</h2>
         {!readOnly && !embedded && (
           <>
             <Button variant="outline" disabled={!ready || busy} onClick={() => create("todo")}>
-              할 일 추가
+              {t("Add to-do", "할 일 추가")}
             </Button>
             {!compact && kind !== "todo" && (
               <>
@@ -504,10 +516,10 @@ export function JournalPanel({
                   disabled={!ready || busy}
                   onClick={() => create("journal")}
                 >
-                  일지 작성
+                  {t("Write journal", "일지 작성")}
                 </Button>
                 <Button variant="ghost" disabled={!ready || busy} onClick={summarize}>
-                  작업 기록으로 초안
+                  {t("Draft from work history", "작업 기록으로 초안")}
                 </Button>
               </>
             )}
@@ -516,7 +528,7 @@ export function JournalPanel({
       </div>
       {presentation !== "brief" && (
         <Button variant="ghost" onClick={() => openCapture({ view: "memo", readOnly, tag })}>
-          메모·알림 보기
+          {t("View memos & notifications", "메모·알림 보기")}
         </Button>
       )}
       {presentation === "brief" ? (
@@ -526,21 +538,24 @@ export function JournalPanel({
         </p>
       ) : (
         <p className="journal-live-note">
-          채팅·사이드패널과 연결된 최신 기록 · 이전의 미완료 할 일도 함께 표시해요.
+          {t(
+            "Latest records linked to chats and the side panel · Earlier unfinished to-dos show here too.",
+            "채팅·사이드패널과 연결된 최신 기록 · 이전의 미완료 할 일도 함께 표시해요.",
+          )}
         </p>
       )}
       {!compact && presentation !== "brief" && (
         <>
           <Tabs value={period} onValueChange={(value) => setPeriod(value as JournalPeriod)}>
-            <TabsList aria-label="기록 기간">
-              <TabsTrigger value="day">일간</TabsTrigger>
-              <TabsTrigger value="week">주간</TabsTrigger>
-              <TabsTrigger value="month">월간</TabsTrigger>
+            <TabsList aria-label={t("Record period", "기록 기간")}>
+              <TabsTrigger value="day">{t("Daily", "일간")}</TabsTrigger>
+              <TabsTrigger value="week">{t("Weekly", "주간")}</TabsTrigger>
+              <TabsTrigger value="month">{t("Monthly", "월간")}</TabsTrigger>
             </TabsList>
           </Tabs>
           <div className="tool-controls journal-filters">
             <DatePicker
-              label="일지 날짜"
+              label={t("Journal date", "일지 날짜")}
               value={date}
               onChange={(value) => {
                 setDate(value);
@@ -548,48 +563,33 @@ export function JournalPanel({
               }}
             />
             <Select
-              label="계정 태그 필터"
+              label={t("Account tag filter", "계정 태그 필터")}
               value={tag}
               onValueChange={setTag}
               options={SCOPES.map((value) => ({
                 value,
-                label: value === ALL ? "모든 태그" : tagLabel(value),
+                label: value === ALL ? t("All tags", "모든 태그") : tagLabel(value),
               }))}
             />
             {kind !== "todo" && (
               <Select
-                label="기록 종류"
+                label={t("Record kind", "기록 종류")}
                 value={view}
                 onValueChange={setView}
-                options={[
-                  { value: "all", label: "전체 기록" },
-                  { value: "todo", label: "할 일" },
-                  { value: "journal", label: "일지" },
-                ]}
+                options={recordKindOptions(t)}
               />
             )}
             <Select
-              label="기억 범위"
+              label={t("Memory scope", "기억 범위")}
               value={scopeKind}
               onValueChange={(v) => setScopeKind(v as "all" | MemoryScopeKind)}
-              options={[
-                { value: "all", label: "모든 범위" },
-                { value: "personal", label: "개인" },
-                { value: "org", label: "조직" },
-                { value: "project", label: "프로젝트" },
-                { value: "person", label: "인물" },
-              ]}
+              options={scopeFilterOptions(t)}
             />
             <Select
-              label="기억 분류"
+              label={t("Memory kind", "기억 분류")}
               value={namespace}
               onValueChange={(v) => setNamespace(v as "all" | MemoryNamespace)}
-              options={[
-                { value: "all", label: "모든 분류" },
-                { value: "fact", label: "사실" },
-                { value: "preference", label: "선호" },
-                { value: "do_not", label: "금지" },
-              ]}
+              options={namespaceFilterOptions(t)}
             />
           </div>
           <p className="journal-range">
@@ -609,15 +609,15 @@ export function JournalPanel({
           }}
         >
           <Input
-            aria-label="기록 제목"
+            aria-label={t("Record title", "기록 제목")}
             required
             maxLength={200}
             value={draft.title}
-            placeholder="제목"
+            placeholder={t("Title", "제목")}
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
           />
           <Select
-            label="계정 태그"
+            label={t("Account tag", "계정 태그")}
             value={draft.org}
             onValueChange={(nextOrg) => setDraft({ ...draft, org: nextOrg, projectId: "" })}
             options={[SHARED, ...ORGS.map((o) => o.id)].map((value) => ({
@@ -626,48 +626,39 @@ export function JournalPanel({
             }))}
           />
           <Select
-            label="기록 프로젝트"
+            label={t("Record project", "기록 프로젝트")}
             value={draft.projectId}
             onValueChange={(nextProjectId) => setDraft({ ...draft, projectId: nextProjectId })}
             options={[
-              { value: "", label: "프로젝트 없음" },
+              { value: "", label: t("No project", "프로젝트 없음") },
               ...projects
                 .filter((p) => p.org === draft.org || isShared(p.org))
                 .map((p) => ({ value: p.id, label: p.name })),
             ]}
           />
           <Select
-            label="기억 범위 지정"
+            label={t("Set memory scope", "기억 범위 지정")}
             value={resolveEntryScopeKind(draft)}
             onValueChange={(value) => setDraft({ ...draft, scopeKind: value as MemoryScopeKind })}
-            options={[
-              { value: "personal", label: "개인" },
-              { value: "org", label: "조직" },
-              { value: "project", label: "프로젝트" },
-              { value: "person", label: "인물" },
-            ]}
+            options={scopeOptions(t)}
           />
           <Select
-            label="기억 분류 지정"
+            label={t("Set memory kind", "기억 분류 지정")}
             value={resolveEntryNamespace(draft)}
             onValueChange={(value) => setDraft({ ...draft, namespace: value as MemoryNamespace })}
-            options={[
-              { value: "fact", label: "사실" },
-              { value: "preference", label: "선호" },
-              { value: "do_not", label: "금지" },
-            ]}
+            options={namespaceOptions(t)}
           />
           <Textarea
-            aria-label="기록 내용"
+            aria-label={t("Record content", "기록 내용")}
             maxLength={50000}
             value={draft.content}
             onChange={(e) => setDraft({ ...draft, content: e.target.value })}
           />
           {draft.kind === "todo" && draft.done && (
             <Input
-              aria-label="완료 근거"
+              aria-label={t("Completion evidence", "완료 근거")}
               maxLength={4000}
-              placeholder="완료 근거"
+              placeholder={t("Completion evidence", "완료 근거")}
               value={draft.completion?.evidence ?? ""}
               onChange={(e) =>
                 setDraft({
@@ -683,16 +674,16 @@ export function JournalPanel({
             />
           )}
           <div className="tool-controls">
-            <Button disabled={busy || !draft.title.trim()}>저장</Button>
+            <Button disabled={busy || !draft.title.trim()}>{t("Save", "저장")}</Button>
             <Button type="button" variant="ghost" onClick={() => setDraft(null)}>
-              취소
+              {t("Cancel", "취소")}
             </Button>
           </div>
         </form>
       )}
       {presentation === "brief" && removed && (
         <output data-block="div" className="journal-brief-confirm">
-          <span>"{removed.title}" 지웠어요.</span>
+          <span>{t('Removed "{title}".', '"{title}" 지웠어요.', { title: removed.title })}</span>
           <Button
             variant="ghost"
             size="sm"
@@ -703,12 +694,12 @@ export function JournalPanel({
               void persist(e, null);
             }}
           >
-            되돌리기
+            {t("Undo", "되돌리기")}
           </Button>
         </output>
       )}
       {!ready ? (
-        <output>기록을 불러오는 중…</output>
+        <output>{t("Loading records…", "기록을 불러오는 중…")}</output>
       ) : (
         <>
           {view !== "journal" && (
@@ -734,7 +725,9 @@ export function JournalPanel({
                       <span>{rows.length}</span>
                     </h3>
                     {rows.map(renderEntry)}
-                    {!rows.length && <p className="journal-empty">{status.label} 항목이 없어요.</p>}
+                    {!rows.length && (
+                      <p className="journal-empty">{emptyColumn(t, status.value)}</p>
+                    )}
                   </section>
                 );
               })}
@@ -742,7 +735,7 @@ export function JournalPanel({
           )}
           {visible.some((e) => e.kind === "journal") && (
             <section className="journal-notes">
-              <h3>일지</h3>
+              <h3>{t("Journal", "일지")}</h3>
               {visible
                 .filter((e) => e.kind === "journal")
                 .sort((a, b) => b.date.localeCompare(a.date))
@@ -751,7 +744,9 @@ export function JournalPanel({
           )}
         </>
       )}
-      {ready && !visible.length && !draft && <p className="muted">아직 기록이 없어요.</p>}
+      {ready && !visible.length && !draft && (
+        <p className="muted">{t("No records yet.", "아직 기록이 없어요.")}</p>
+      )}
     </div>
   );
 }

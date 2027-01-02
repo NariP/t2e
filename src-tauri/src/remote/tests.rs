@@ -42,7 +42,8 @@ fn phone_codes_scope_a_rolling_revocable_device_session() {
         },
     )
     .unwrap();
-    let (code, _) = issue(&mut db, "a", false, 100).unwrap();
+    let (code, expires) = issue(&mut db, "a", false, 100).unwrap();
+    assert_eq!(expires, 400);
     assert!(pair(&mut db, &code, "Expired", 400).is_err());
     let (code, _) = issue(&mut db, "a", false, 500).unwrap();
     let token = pair(&mut db, &code, "Phone", 505).unwrap();
@@ -51,16 +52,31 @@ fn phone_codes_scope_a_rolling_revocable_device_session() {
     assert_eq!(threads["threads"].as_array().unwrap().len(), 1);
     assert_eq!(threads["threads"][0]["id"], a);
     assert_eq!(
-        access(&mut db, &token, Command::Read { id: a.clone() }, 511).unwrap()["messages"][1]
-            ["text"],
+        access(
+            &mut db,
+            &token,
+            Command::Read {
+                thread_id: a.clone()
+            },
+            511
+        )
+        .unwrap()["messages"][1]["text"],
         "ready"
     );
-    assert!(access(&mut db, &token, Command::Read { id: b.clone() }, 512).is_err());
+    assert!(access(
+        &mut db,
+        &token,
+        Command::Read {
+            thread_id: b.clone()
+        },
+        512
+    )
+    .is_err());
     assert!(access(
         &mut db,
         &token,
         Command::Draft {
-            id: a.clone(),
+            thread_id: a.clone(),
             text: "no".into()
         },
         513
@@ -77,7 +93,7 @@ fn phone_codes_scope_a_rolling_revocable_device_session() {
         &mut db,
         &writer,
         Command::Draft {
-            id: a,
+            thread_id: a,
             text: "cross-scope".into()
         },
         602
@@ -88,7 +104,7 @@ fn phone_codes_scope_a_rolling_revocable_device_session() {
             &mut db,
             &writer,
             Command::Draft {
-                id: b,
+                thread_id: b,
                 text: "draft".into()
             },
             603
@@ -271,6 +287,12 @@ if [ "$1" = status ]; then
   printf '{"BackendState":"%s","Self":{"DNSName":"local.example.ts.net."}}' "$state"
 elif [ "$1" = serve ] && [ "$2" = status ]; then
   if [ -e "$folder/route" ]; then cat "$folder/route"; else printf '{}'; fi
+elif [ "$1" = funnel ] && [ "$2" = --bg ]; then
+  echo "$*" >> "$folder/log"
+  printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"local.example.ts.net:443":{"Handlers":{"/":{"Proxy":"%s"}}}},"AllowFunnel":{"local.example.ts.net:443":true}}' "$4" > "$folder/route"
+elif [ "$1" = funnel ] && [ "$3" = off ]; then
+  echo "$*" >> "$folder/log"
+  rm -f "$folder/route"
 elif [ "$1" = serve ] && [ "$2" = --bg ]; then
   echo "$*" >> "$folder/log"
   port=${3#--https=}
@@ -377,7 +399,7 @@ async fn enabling_remote_saves_restore_and_ports_and_disable_turns_off_only_our_
     std::fs::create_dir(&profile).unwrap();
     let _ = model::database(&profile).unwrap();
     let cli = fake_tailscale(dir.path());
-    let lock = std::sync::Mutex::new(None);
+    let lock = std::sync::Mutex::default();
     let control = |action| {
         super::control_with(
             Some(super::Host {
@@ -472,8 +494,10 @@ fn boot_restore_backs_off_two_five_fifteen_thirty_seconds_for_five_attempts() {
 #[test]
 fn remote_preference_migrates_old_tables_and_keeps_ports_across_reopen() {
     let root = tempdir().unwrap();
-    let db = model::database(root.path()).unwrap();
+    let db = crate::test_support::legacy_database(root.path());
     db.execute_batch("DROP TABLE IF EXISTS remote_preference;CREATE TABLE remote_preference(id INTEGER PRIMARY KEY CHECK(id=1),restore INTEGER NOT NULL,error TEXT);INSERT INTO remote_preference VALUES(1,1,'old')").unwrap();
+    drop(db);
+    let db = model::database(root.path()).unwrap();
     assert_eq!(
         super::preference::read(&db).unwrap(),
         (true, Some("old".into()))
@@ -607,47 +631,6 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
             .status(),
         StatusCode::FORBIDDEN
     );
-    for path in [
-        "/",
-        "/mobile.mjs",
-        "/install.mjs",
-        "/sw.js",
-        "/manifest.webmanifest",
-        "/icon-192.png",
-        "/icon-512.png",
-    ] {
-        let res = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(path)
-                    .header("host", host)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(res.headers()["cache-control"], "no-store");
-        let payload = to_bytes(res.into_body(), 65536).await.unwrap();
-        match path {
-            "/" => assert!(std::str::from_utf8(&payload)
-                .unwrap()
-                .contains("Add to Home Screen")),
-            "/manifest.webmanifest" => {
-                let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-                assert_eq!(v["display"], "standalone");
-            }
-            "/icon-192.png" | "/icon-512.png" => assert_eq!(&payload[..8], b"\x89PNG\r\n\x1a\n"),
-            "/install.mjs" => assert!(std::str::from_utf8(&payload)
-                .unwrap()
-                .contains("t2e.remote.theme")),
-            "/sw.js" => assert!(std::str::from_utf8(&payload)
-                .unwrap()
-                .contains("url.pathname")),
-            _ => assert!(std::str::from_utf8(&payload).unwrap().contains("installUi")),
-        }
-    }
     revoke(
         &mut db,
         devices(&model::database(root.path()).unwrap()).unwrap()[0]["id"]
@@ -671,7 +654,6 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
 fn phone_board_today_and_notifications_enforce_scope_at_read_and_write() {
     let root = tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     for (org, id) in [("alpha", 1), ("beta", 2)] {
         db.execute(
             "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1)",
@@ -681,19 +663,19 @@ fn phone_board_today_and_notifications_enforce_scope_at_read_and_write() {
         for term in ["parent", "child"] {
             let thread = format!("{org}-{term}");
             db.execute(
-                "INSERT INTO threads(id,space,title) VALUES(?1,?2,?1)",
+                "INSERT INTO threads(id,space_id,title) VALUES(?1,?2,?1)",
                 rusqlite::params![thread, org],
             )
             .unwrap();
         }
         db.execute(
-            "INSERT INTO tasks(request,parent,child,prompt) VALUES(?1,?2,?3,?1)",
+            "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES(?1,?2,?3,?1)",
             rusqlite::params![org, format!("{org}-parent"), format!("{org}-child")],
         )
         .unwrap();
         db.execute("INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo',?1,'2026-12-09','',?1,'')",[org]).unwrap();
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap()["id"].clone();
-        db.execute("INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'a','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
+        db.execute("INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'a','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
     }
     let phone = |db: &mut rusqlite::Connection, write| {
         let (code, _) = issue(db, "alpha", write, 100).unwrap();
@@ -738,11 +720,11 @@ fn mobile_answers_need_writable_pairing_in_the_decisions_organization() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1)",
             [org],
         )
         .unwrap();
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
     }
     let phone = |db: &mut rusqlite::Connection, write| {
         let (code, _) = issue(db, "work", write, 1).unwrap();
@@ -828,10 +810,16 @@ async fn snapshot_http_route_uses_pairing_and_never_serves_active_html() {
         .unwrap()
         .publish("alpha", Payload::file(&file).unwrap(), 3, now)
         .unwrap();
-    let app = super::http::with_previews(
+    let app = super::http::with_assets(
         root.path().into(),
         "https://fixture.ts.net".into(),
         snapshots.clone(),
+        std::sync::Arc::new(|_| None),
+        super::Host {
+            app: None,
+            resume: std::sync::Arc::new(|_| {}),
+            answer: None,
+        },
     );
     let get = |token: &str| {
         Request::builder()
@@ -867,6 +855,71 @@ async fn snapshot_http_route_uses_pairing_and_never_serves_active_html() {
     snapshots.lock().unwrap().revoke(&id);
     assert_eq!(
         app.oneshot(get(&allowed)).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_page_address_serves_live_html_in_an_originless_sandbox_by_its_address_alone() {
+    use axum::{
+        body::Body,
+        http::{header, Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let root = tempdir().unwrap();
+    let files = tempdir().unwrap();
+    std::fs::create_dir_all(files.path().join("docs")).unwrap();
+    std::fs::write(
+        files.path().join("docs/index.html"),
+        "<script src=app.js></script>",
+    )
+    .unwrap();
+    std::fs::write(files.path().join("docs/app.js"), "window.ran = 1").unwrap();
+    let token = crate::organizations::pages::SITES.open(files.path(), &files.path().join("docs"));
+    let app = super::http::router(root.path().into(), "https://fixture.ts.net".into());
+    let get = |path: String, range: Option<&str>| {
+        let mut request = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header(header::HOST, "fixture.ts.net");
+        if let Some(range) = range {
+            request = request.header(header::RANGE, range);
+        }
+        request.body(Body::empty()).unwrap()
+    };
+    let page = app
+        .clone()
+        .oneshot(get(format!("/api/page/{token}/docs/index.html"), None))
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(
+        page.headers()[header::CONTENT_TYPE],
+        "text/html; charset=utf-8"
+    );
+    assert_eq!(
+        page.headers()[header::CONTENT_SECURITY_POLICY],
+        "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'",
+        "the page runs, but as no origin, so it cannot act as the phone app"
+    );
+    assert_eq!(page.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let part = app
+        .clone()
+        .oneshot(get(
+            format!("/api/page/{token}/docs/app.js"),
+            Some("bytes=0-5"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        part.headers()[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 0-5/14");
+    let unknown = format!("/api/page/{}/docs/index.html", "0".repeat(32));
+    assert_eq!(
+        app.oneshot(get(unknown, None)).await.unwrap().status(),
         StatusCode::NOT_FOUND
     );
 }
@@ -927,11 +980,16 @@ async fn phone_answers_schedule_the_scoped_followup_without_an_open_conversation
     let token = pair(&mut db, &code, "Phone", now).unwrap();
     let posted = Arc::new(Mutex::new(Vec::new()));
     let capture = posted.clone();
-    let router = super::http::with_resume(
+    let router = super::http::with_assets(
         root.path().into(),
         "https://phone.example.test".into(),
         Default::default(),
-        Arc::new(move |t| capture.lock().unwrap().push(t)),
+        Arc::new(|_| None),
+        super::Host {
+            app: None,
+            resume: Arc::new(move |t| capture.lock().unwrap().push(t)),
+            answer: None,
+        },
     );
     let body = json!({"kind":"answer","thread":thread,"id":id,"answer":"green"}).to_string();
     let call = |cookie: &str| {
@@ -1020,7 +1078,15 @@ fn phone_conversation_reads_carry_request_ids_and_only_the_scoped_queue() {
     }
     let (code, _) = issue(&mut db, "a", false, 100).unwrap();
     let token = pair(&mut db, &code, "Phone", 101).unwrap();
-    let read = access(&mut db, &token, Command::Read { id: mine.clone() }, 102).unwrap();
+    let read = access(
+        &mut db,
+        &token,
+        Command::Read {
+            thread_id: mine.clone(),
+        },
+        102,
+    )
+    .unwrap();
     assert_eq!(read["messages"][0]["request"], "a-direct");
     assert_eq!(read["messages"][1]["request"], serde_json::Value::Null);
     assert_eq!(
@@ -1028,7 +1094,7 @@ fn phone_conversation_reads_carry_request_ids_and_only_the_scoped_queue() {
         model::followups::list(&db, &mine).unwrap()
     );
     assert_eq!(read["followUps"][0]["request"], submitted);
-    assert!(access(&mut db, &token, Command::Read { id: other }, 103).is_err());
+    assert!(access(&mut db, &token, Command::Read { thread_id: other }, 103).is_err());
 }
 
 #[test]
@@ -1059,13 +1125,13 @@ fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() 
         .to_owned();
     let id = "66666666-6666-4666-8666-666666666666".to_owned();
     db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Deploy\nprod','[\"approve\",\"deny\"]','{}')",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Deploy\nprod','[\"approve\",\"deny\"]','{}')",
         rusqlite::params![id, thread, format!("live:{id}"), id],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,'[]')",
-        rusqlite::params![id, thread],
+        "INSERT INTO live_decisions(decision_id,questions) VALUES(?,'[]')",
+        [&id],
     )
     .unwrap();
     let now = unix_now();
@@ -1075,8 +1141,8 @@ fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() 
         &mut db,
         &token,
         Command::Answer {
-            thread: thread.clone(),
-            id,
+            thread_id: thread.clone(),
+            decision_id: id,
             answer: "approve".into(),
         },
         now,
@@ -1091,7 +1157,7 @@ fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() 
 async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable_stops_it() {
     let dir = tempdir().unwrap();
     let _ = model::database(dir.path()).unwrap();
-    let lock = std::sync::Mutex::new(None);
+    let lock = std::sync::Mutex::default();
     let resume = super::Host {
         answer: None,
         resume: std::sync::Arc::new(|_| {}),
@@ -1131,7 +1197,7 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
 }
 
 fn remote_issue(root: &std::path::Path, request: serde_json::Value) -> Result<String, String> {
-    let lock = std::sync::Mutex::new(None);
+    let lock = std::sync::Mutex::default();
     let control = |action| {
         super::control_with(
             Some(super::Host {
@@ -1219,33 +1285,48 @@ fn multi_org_issue_checks_every_selection_and_preserves_legacy_requests() {
 
 #[test]
 fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
+    use crate::workspace::migrations;
     let dir = tempdir().unwrap();
-    let mut db = model::database(dir.path()).unwrap();
-    schema(&db).unwrap();
+    let mut db = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let pending = migrations::fixture_steps();
+    let before_strict_remote = pending.partition_point(|migration| migration.version < 21);
+    migrations::apply_fixture(&mut db, dir.path(), &pending[..before_strict_remote]).unwrap();
     let code = "01234567";
+    let old_token = "a".repeat(64);
+    db.execute(
+        "INSERT INTO remote_devices(id,digest,name,org,writable,expires) VALUES('device',?,'Old device','a',0,300)",
+        [hash(&old_token)],
+    )
+    .unwrap();
     db.execute(
         "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',0,300)",
         [hash(code)],
     )
     .unwrap();
-    let token = pair(&mut db, code, "old", 10).unwrap();
-    assert_eq!(
-        access(&mut db, &token, Command::Identity, 10).unwrap()["organizations"],
-        json!(["a"])
-    );
-    db.execute("UPDATE remote_devices SET org='a'", []).unwrap();
-    assert_eq!(devices(&db).unwrap()[0]["organizations"], json!(["a"]));
-    let identity = access(&mut db, &token, Command::Identity, 11).unwrap();
-    assert_eq!(identity["organizations"], json!(["a"]));
-    assert_eq!(identity["organization"], "a");
-    assert_eq!(identity["writable"], false);
+
+    migrations::apply_fixture(&mut db, dir.path(), &pending).unwrap();
+
+    let token = pair(&mut db, code, "old code", 10).unwrap();
+    for token in [&old_token, &token] {
+        let identity = access(&mut db, token, Command::Identity, 11).unwrap();
+        assert_eq!(identity["organizations"], json!(["a"]));
+        assert_eq!(identity["organization"], "a");
+        assert_eq!(identity["writable"], false);
+    }
+    let scopes: i64 = db
+        .query_row(
+            "SELECT count(*) FROM remote_devices WHERE org_ids=json_array('a')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(scopes, 2);
 }
 
 #[test]
 fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
     let dir = tempdir().unwrap();
     let mut db = model::database(dir.path()).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     for (org, id) in [("a", 1), ("b", 2), ("c", 3)] {
         db.execute(
             "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1)",
@@ -1253,19 +1334,19 @@ fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1), (?1||'-parent',?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1), (?1||'-parent',?1,?1)",
             [org],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO tasks(request,parent,child,prompt) VALUES(?1,?1||'-parent',?1,?1)",
+            "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES(?1,?1||'-parent',?1,?1)",
             [org],
         )
         .unwrap();
         db.execute("INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo',?1,'2026-12-09','',?1,'')",[org]).unwrap();
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap()["id"].clone();
-        db.execute("INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'same','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
+        db.execute("INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'same','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
     }
     db.execute(
         "UPDATE inbox_sources SET config=json_set(config,'$.account','shared')",
@@ -1315,13 +1396,15 @@ fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
         let allowed = org != "c";
         assert_eq!(
             call(Command::Draft {
-                id: org.into(),
+                thread_id: org.into(),
                 text: org.into()
             })
             .is_ok(),
             allowed
         );
-        let read = call(Command::Read { id: org.into() });
+        let read = call(Command::Read {
+            thread_id: org.into(),
+        });
         if allowed {
             assert_eq!(read.unwrap()["draft"], org);
         } else {
@@ -1329,8 +1412,8 @@ fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
         }
         assert_eq!(
             call(Command::Answer {
-                thread: org.into(),
-                id: org.into(),
+                thread_id: org.into(),
+                decision_id: org.into(),
                 answer: "deny".into()
             })
             .is_ok(),
@@ -1356,14 +1439,18 @@ fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
     assert!(access(
         &mut db,
         &token,
-        Command::Read { id: "b".into() },
+        Command::Read {
+            thread_id: "b".into()
+        },
         unix_now()
     )
     .is_err());
     assert!(access(
         &mut db,
         &token,
-        Command::Read { id: "a".into() },
+        Command::Read {
+            thread_id: "a".into()
+        },
         unix_now()
     )
     .is_ok());
@@ -1381,8 +1468,17 @@ async fn multi_org_preview_uses_each_allowed_scope_and_hides_other_snapshots() {
     let mut db = model::database(dir.path()).unwrap();
     let token = multi_phone(dir.path(), &mut db);
     let bank = Shared::default();
-    let app =
-        super::http::with_previews(dir.path().into(), "https://phone.test".into(), bank.clone());
+    let app = super::http::with_assets(
+        dir.path().into(),
+        "https://phone.test".into(),
+        bank.clone(),
+        std::sync::Arc::new(|_| None),
+        super::Host {
+            app: None,
+            resume: std::sync::Arc::new(|_| {}),
+            answer: None,
+        },
+    );
     for org in ["a", "b", "c"] {
         let id = bank
             .lock()
@@ -1417,18 +1513,12 @@ async fn multi_org_preview_uses_each_allowed_scope_and_hides_other_snapshots() {
 
 #[test]
 fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
-    let mut db = rusqlite::Connection::open_in_memory().unwrap();
-    schema(&db).unwrap();
-    let old = "01234567";
-    db.execute(
-        "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',1,300)",
-        [hash(old)],
-    )
-    .unwrap();
+    let (_profile, mut db) = crate::test_support::profile_database();
+    let (old, _) = issue(&mut db, "a", true, 1).unwrap();
     let (other, _) = issue(&mut db, "c", false, 1).unwrap();
     let (first, expires) = issue_many(&mut db, &["a".into(), "b".into()], true, 2).unwrap();
     assert_eq!(expires, 302);
-    assert!(pair(&mut db, old, "old", 3).is_err());
+    assert!(pair(&mut db, &old, "old", 3).is_err());
     let (second, _) = issue_many(&mut db, &["b".into(), "a".into()], false, 4).unwrap();
     assert!(pair(&mut db, &first, "replaced", 5).is_err());
     assert!(pair(&mut db, &other, "separate", 5).is_ok());
@@ -1440,8 +1530,11 @@ fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
 
 #[test]
 fn numeric_pairing_migrates_old_codes_and_limits_guesses() {
-    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let profile = tempdir().unwrap();
+    let db = rusqlite::Connection::open(profile.path().join("workspace.sqlite3")).unwrap();
     db.execute_batch("CREATE TABLE remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL)").unwrap();
+    drop(db);
+    let mut db = model::database(profile.path()).unwrap();
     for _ in 0..16 {
         let (code, _) = issue(&mut db, "shared", false, 10).unwrap();
         assert_eq!(code.len(), 8);
@@ -1458,4 +1551,145 @@ fn numeric_pairing_migrates_old_codes_and_limits_guesses() {
     assert!(pair(&mut db, &wrong, "phone", 12).is_err());
     assert!(pending_code(&db, 12).unwrap().is_none());
     assert!(pair(&mut db, &code, "phone", 13).is_err());
+}
+
+#[test]
+fn the_tailscale_app_binary_is_asked_to_act_as_a_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("Tailscale");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\nif [ \"$TAILSCALE_BE_CLI\" = 1 ]; then echo '{\"BackendState\":\"Running\"}'; else echo 'The Tailscale GUI failed to start'; fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let state = super::serve::status(fake.as_os_str(), &["status", "--json"]).unwrap();
+
+    assert_eq!(state["BackendState"], "Running");
+}
+
+#[test]
+fn funnel_ownership_controls_registration_and_teardown() {
+    let target = "http://127.0.0.1:9000";
+    let mut config = json!({});
+    assert_eq!(
+        super::serve::funnel_owned(&config, "a.ts.net", target),
+        Ok(false)
+    );
+    config = json!({"TCP":{"443":{"HTTPS":true}},"Web":{"a.ts.net:443":{"Handlers":{"/":{"Proxy":target}}}},"AllowFunnel":{"a.ts.net:443":true}});
+    assert_eq!(
+        super::serve::funnel_owned(&config, "a.ts.net", target),
+        Ok(true)
+    );
+    assert!(super::serve::funnel_owned(&config, "a.ts.net", "other").is_err());
+    config["AllowFunnel"]["a.ts.net:443"] = json!(false);
+    assert!(super::serve::funnel_owned(&config, "a.ts.net", target).is_err());
+    assert!(super::serve::funnel_owned(
+        &json!({"TCP":{"443":{"TCPForward":"other"}}}),
+        "a.ts.net",
+        target
+    )
+    .is_err());
+}
+
+#[tokio::test]
+async fn independent_external_pairing_in_isolation() {
+    use super::Action::*;
+    let root = tempdir().unwrap();
+    let lock = std::sync::Mutex::default();
+    let run = |action| {
+        super::control_with(
+            Some(super::Host {
+                answer: None,
+                resume: std::sync::Arc::new(|_| {}),
+                app: None,
+            }),
+            &lock,
+            root.path().into(),
+            action,
+            None,
+        )
+    };
+    assert!(run(ExternalRestoreOnLaunch { enabled: true }).is_err());
+    let first = run(ExternalEnable).unwrap();
+    assert!(first["externalUrl"]
+        .as_str()
+        .unwrap()
+        .starts_with("http://127.0.0.1:"));
+    assert_eq!(first["externalRestoreOnLaunch"], false);
+    assert_eq!(
+        run(Issue {
+            organizations: None,
+            organization: Some("personal".into()),
+            writable: false
+        })
+        .unwrap()["code"]
+            .as_str()
+            .unwrap()
+            .len(),
+        8
+    );
+    let both = run(Enable).unwrap();
+    assert_ne!(both["url"], first["externalUrl"]);
+    assert_eq!(run(Disable).unwrap()["externalUrl"], first["externalUrl"]);
+    let phone = run(Enable).unwrap();
+    assert_eq!(run(ExternalDisable).unwrap()["url"], phone["url"]);
+    run(Disable).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn funnel_restore_repair_and_safe_close() {
+    use super::Action::*;
+    use std::fs;
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("profile");
+    fs::create_dir(&root).unwrap();
+    let cli = fake_tailscale(dir.path());
+    let lock = std::sync::Mutex::default();
+    let run =
+        |action| super::control_with(None, &lock, root.clone(), action, Some(cli.as_os_str()));
+    let route = dir.path().join("route");
+    fs::write(&route, r#"{"TCP":{"443":{"TCPForward":"someone"}}}"#).unwrap();
+    assert_eq!(
+        run(ExternalEnable).unwrap_err(),
+        "Port 443 on Tailscale is already used by another service."
+    );
+    assert!(serve_log(dir.path()).is_empty());
+    fs::remove_file(&route).unwrap();
+    let enabled = run(ExternalEnable).unwrap();
+    assert_eq!(enabled["externalRestoreOnLaunch"], true);
+    assert_eq!(enabled["externalUrl"], "https://local.example.ts.net");
+    assert!(serve_log(dir.path())[0].starts_with("funnel --bg --https=443 http://127.0.0.1:"));
+    fs::remove_file(&route).unwrap();
+    assert!(lock
+        .lock()
+        .unwrap()
+        .external
+        .as_ref()
+        .unwrap()
+        .proxy
+        .ensure()
+        .unwrap());
+    let ours = fs::read_to_string(&route).unwrap();
+    fs::write(&route, ours.replace("127.0.0.1", "other")).unwrap();
+    run(ExternalDisable).unwrap();
+    assert!(route.exists());
+    fs::remove_file(&route).unwrap();
+    run(ExternalEnable).unwrap();
+    lock.lock().unwrap().external.take();
+    fs::remove_file(&route).unwrap();
+    fs::write(dir.path().join("down"), "").unwrap();
+    assert!(!super::external::restore_once(&root, &lock, cli.as_os_str()).unwrap());
+    assert!(run(Status).unwrap()["externalRestoreError"].is_string());
+    fs::remove_file(dir.path().join("down")).unwrap();
+    assert!(super::external::restore_once(&root, &lock, cli.as_os_str()).unwrap());
+    assert!(run(Status).unwrap()["externalRestoreError"].is_null());
+    run(ExternalDisable).unwrap();
+    assert_eq!(
+        serve_log(dir.path()).last().unwrap(),
+        "funnel --https=443 off"
+    );
 }

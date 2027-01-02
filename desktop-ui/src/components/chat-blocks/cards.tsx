@@ -1,6 +1,7 @@
 import { ChatAddonBlock } from "@/features/addons/ChatAddonBlock";
 import { ChromeImport } from "@/features/browser/ChromeImport";
 import { BrowserRequestCard } from "@/features/browser/RequestCard";
+import { useText } from "@/features/organizations/language";
 import { addonDraftId } from "@/lib/addon-draft";
 import {
   cardReference,
@@ -29,7 +30,7 @@ import { ChatFlow } from "./flow";
 import { ChatGit, gitCardSchema } from "./git";
 import { ChatHandoff } from "./handoff";
 import { ChatNext, nextSchema } from "./next";
-import { ChatPlan } from "./plan";
+import { ChatPermission, permissionSchema } from "./permission";
 import { ChatPrStack, prStackSchema } from "./pr-stack";
 import { RepeatSuggestion } from "./repeat-suggestion";
 import { ChatReview, reviewSchema } from "./review";
@@ -41,10 +42,7 @@ import { SavedWorkflow, WorkflowCard } from "./workflow";
 const ChatAgentUi = lazy(() => import("./agent-ui").then((m) => ({ default: m.ChatAgentUi })));
 const ChatDiagram = lazy(() => import("./diagram"));
 const handoffSchema = z.object({ botId: z.string().min(1).max(100) });
-const planSchema = z.object({
-  botId: z.string().min(1).max(100),
-  planId: z.string().min(1).max(100),
-});
+
 const telegramSchema = z.object({ org: z.enum(TAGS) });
 
 export type BlockContext = {
@@ -78,9 +76,20 @@ const workflowBlock = z.union([
   z.object({ flow: z.string().uuid(), org: z.string().min(1).max(200) }).strict(),
 ]);
 
+function Preparing({ what }: { what: "diagram" | "screen" }) {
+  const t = useText();
+  return (
+    <output>
+      {what === "diagram"
+        ? t("Preparing the diagram…", "도식 준비 중…")
+        : t("Preparing the screen…", "화면 준비 중…")}
+    </output>
+  );
+}
+
 export const CHAT_CARDS: readonly ChatCard[] = [
   card("mermaid", asText, (source) => (
-    <Suspense fallback={<output>도식 준비 중…</output>}>
+    <Suspense fallback={<Preparing what="diagram" />}>
       <ChatDiagram source={source} />
     </Suspense>
   )),
@@ -114,7 +123,7 @@ export const CHAT_CARDS: readonly ChatCard[] = [
     <ChatBot id={id} projectId={projectId} canExecute={canExecute} />
   )),
   card("t2e-ui", asText, (source, { projectId, sessionId, canExecute }) => (
-    <Suspense fallback={<output>화면 준비 중…</output>}>
+    <Suspense fallback={<Preparing what="screen" />}>
       <ChatAgentUi
         source={source}
         projectId={projectId}
@@ -163,19 +172,7 @@ export const CHAT_CARDS: readonly ChatCard[] = [
     (source) => parseBlock(telegramSchema, source).org,
     (org, { canExecute }) => <ChatTelegram org={org} canExecute={canExecute} />,
   ),
-  card(
-    "t2e-plan",
-    (source) => parseBlock(planSchema, source),
-    (plan, { sessionId, messageId, canExecute }) => (
-      <ChatPlan
-        botId={plan.botId}
-        planId={plan.planId}
-        sessionId={sessionId}
-        messageId={messageId}
-        canExecute={canExecute}
-      />
-    ),
-  ),
+
   card(
     "t2e-handoff",
     (source) => parseBlock(handoffSchema, source).botId,
@@ -197,14 +194,14 @@ export const CHAT_CARDS: readonly ChatCard[] = [
   ),
   card("t2e-addon", asText, (source) => <ChatAddonBlock source={source} />),
   card("t2e-chrome-import", asText, (_, { projectId, canExecute }) =>
-    canExecute ? <ChromeImport org={botOwner(projectId)} ko={displayLanguage() === "ko"} /> : null,
+    canExecute ? <ChromeImport org={botOwner(projectId)} language={displayLanguage()} /> : null,
   ),
   card("t2e-browser-request", asText, (source, { projectId, sessionId, canExecute }) =>
     canExecute ? (
       <BrowserRequestCard
         source={source}
         org={botOwner(projectId)}
-        ko={displayLanguage() === "ko"}
+        language={displayLanguage()}
         projectId={projectId}
         sessionId={sessionId}
       />
@@ -237,6 +234,11 @@ export const CHAT_CARDS: readonly ChatCard[] = [
   card("t2e-addon-draft", addonDraftId, (id, { canExecute }) => (
     <ChatAddonDraft id={id} canExecute={canExecute} />
   )),
+  card(
+    "t2e-permission",
+    (source) => parseBlock(permissionSchema, source),
+    () => <ChatPermission />,
+  ),
 ];
 
 const byLanguage = new Map(CHAT_CARDS.map((entry) => [entry.language, entry]));

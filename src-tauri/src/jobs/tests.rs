@@ -76,7 +76,6 @@ fn short_and_durable_waits_survive_restarts_and_deliver_only_once() {
     };
     let owner = thread("Owner");
     let target = thread("Target");
-    init(&db).unwrap();
     let run = Turn {
         id: owner.clone(),
         request: "run".into(),
@@ -172,7 +171,6 @@ fn idle_profiles_have_no_maintenance_deadline_and_timer_cancellation_removes_its
     let root = tempdir().unwrap();
     assert_eq!(next_due(root.path()).unwrap(), None);
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    init(&db).unwrap();
     assert_eq!(next_due(root.path()).unwrap(), None);
     let id = crate::workspace::model::mutate(
         &mut db,
@@ -272,24 +270,14 @@ fn worker_routes_persist_explicit_alias_and_scope_without_overwriting_mac_defaul
 
 #[test]
 fn generation_completion_restores_original_runner_settings_and_queues_one_scoped_resume() {
-    use crate::workspace::model::{self, followups, Mutation};
+    use crate::workspace::model::{self, followups};
     let root = tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();
-    let thread = model::mutate(
-        &mut db,
-        Mutation::NewThread {
-            space: "today:work".into(),
-            title: "Report".into(),
-        },
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    db.execute_batch("CREATE TABLE IF NOT EXISTS creative_jobs(id TEXT PRIMARY KEY,org TEXT,thread TEXT,state TEXT)").unwrap();
+    let space = crate::test_support::bot(&mut db, "work", "Reporter");
+    let thread = crate::test_support::conversation(&mut db, &space, "Report");
     let item = uuid::Uuid::new_v4().to_string();
     db.execute(
-        "INSERT INTO creative_jobs(id,org,thread,state)VALUES(?,'work',?,'polling')",
+        "INSERT INTO creative_jobs(id,org,thread_id,input,state,due,created_at)VALUES(?,'work',?,'{}','polling',0,0)",
         rusqlite::params![item, thread],
     )
     .unwrap();
@@ -333,43 +321,30 @@ fn generation_completion_restores_original_runner_settings_and_queues_one_scoped
 
 #[test]
 fn background_wait_observes_the_independent_project_worker_and_rejects_another_organization() {
-    use crate::workspace::model::{self, Mutation};
+    use crate::workspace::model;
     let root = tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();
     let make = |db: &mut rusqlite::Connection, org: &str| {
-        model::mutate(
-            db,
-            Mutation::NewThread {
-                space: format!("today:{org}"),
-                title: "Reports".into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
+        let space = crate::test_support::bot(db, org, "Reporter");
+        crate::test_support::conversation(db, &space, "Reports")
     };
     let thread = make(&mut db, "own");
     let other = make(&mut db, "other");
     let external = uuid::Uuid::new_v4().to_string();
-    db.execute("INSERT INTO background_commands(id,thread,recipe,code,output,state,script,cwd)VALUES(?,?,'build',0,'','running','build','.')",rusqlite::params![external,thread]).unwrap();
-    init(&db).unwrap();
+    db.execute("INSERT INTO background_commands(id,thread_id,recipe,code,output,state,script,cwd)VALUES(?,?,'build',0,'','running','build','.')",rusqlite::params![external,thread]).unwrap();
     let wait = WaitFor::Background {
         id: external.clone(),
     };
     assert!(register_watch(&mut db, other, &wait, None, now()).is_err());
     register_watch(&mut db, thread.clone(), &wait, None, now()).unwrap();
     assert!(next_due(root.path()).unwrap().unwrap() <= now() + 3);
-    db.execute(
-        "UPDATE background_commands SET state='complete',code=0,output='last log' WHERE id=?",
-        [&external],
-    )
-    .unwrap();
+    crate::organizations::background::finish(&mut db, &external, "complete", Some(0), "last log")
+        .unwrap();
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
     assert_eq!(wake(&mut db, now()).unwrap(), 0);
     let content: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? ORDER BY id DESC LIMIT 1",
+            "SELECT body FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 1",
             [thread],
             |r| r.get(0),
         )
@@ -386,7 +361,7 @@ fn short_chat_wait_holds_one_run_without_a_runner_and_rejects_excess_before_slee
     let thread = model::mutate(
         &mut db,
         Mutation::NewThread {
-            space: "today:work".into(),
+            space: "today".into(),
             title: "Wait".into(),
         },
     )
@@ -399,7 +374,12 @@ fn short_chat_wait_holds_one_run_without_a_runner_and_rejects_excess_before_slee
         request: "short-1".into(),
         text: "/wait 1".into(),
     };
-    with_slot(root.path(), &turn, Codex, false, || {
+    let paused = std::cell::RefCell::new(Vec::new());
+    let recorded = core::Pace {
+        queue_recheck: Duration::from_secs(5),
+        pause: &|time| paused.borrow_mut().push(time),
+    };
+    core::execute_bound(root.path(), &turn, Codex, None, false, &recorded, || {
         panic!("no AI for short wait")
     })
     .unwrap();
@@ -411,17 +391,25 @@ fn short_chat_wait_holds_one_run_without_a_runner_and_rejects_excess_before_slee
         )
         .unwrap();
     assert_eq!(elapsed, 1);
+    assert_eq!(*paused.borrow(), [Duration::from_secs(1)]);
     for (idx, text) in ["/wait 61 60", "/wait 1 1 1 1", "/wait invalid"]
         .iter()
         .enumerate()
     {
         turn.request = format!("short-invalid-{idx}");
         turn.text = text.to_string();
-        assert!(with_slot(root.path(), &turn, Codex, false, || panic!(
-            "no AI on invalid wait"
-        ))
+        assert!(core::execute_bound(
+            root.path(),
+            &turn,
+            Codex,
+            None,
+            false,
+            &recorded,
+            || panic!("no AI on invalid wait")
+        )
         .is_err());
     }
+    assert_eq!(*paused.borrow(), [Duration::from_secs(1)]);
 }
 
 #[test]
@@ -433,7 +421,7 @@ fn pending_approval_frees_the_runner_and_only_its_final_answer_wakes_the_watcher
         model::mutate(
             &mut db,
             Mutation::NewThread {
-                space: "today:work".into(),
+                space: "today".into(),
                 title: title.into(),
             },
         )
@@ -447,7 +435,6 @@ fn pending_approval_frees_the_runner_and_only_its_final_answer_wakes_the_watcher
     let opts =
         serde_json::from_value(json!({"runner":"codex","model":"fixture","effort":"low"})).unwrap();
     let target = WaitFor::Conversation { id: actor.clone() };
-    init(&db).unwrap();
     register_watch(&mut db, observer, &target, None, now()).unwrap();
     let run = Turn {
         id: actor.clone(),
@@ -489,25 +476,14 @@ fn pending_approval_frees_the_runner_and_only_its_final_answer_wakes_the_watcher
 
 #[test]
 fn watching_a_completed_delegated_job_delivers_once_and_preserves_organization_scope() {
-    use crate::workspace::model::{self, Mutation};
+    use crate::workspace::model;
     let root = tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();
-    let mut create = |org: &str| {
-        model::mutate(
-            &mut db,
-            Mutation::NewThread {
-                space: format!("today:{org}"),
-                title: "Job".into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let child = create("team");
-    let own = create("team");
-    let other = create("other");
+    let team = crate::test_support::bot(&mut db, "team", "Worker");
+    let outside = crate::test_support::bot(&mut db, "other", "Worker");
+    let child = crate::test_support::conversation(&mut db, &team, "Job");
+    let own = crate::test_support::conversation(&mut db, &team, "Job");
+    let other = crate::test_support::conversation(&mut db, &outside, "Job");
     let run = Turn {
         id: child,
         request: "finished-delegated".into(),
@@ -525,7 +501,6 @@ fn watching_a_completed_delegated_job_delivers_once_and_preserves_organization_s
 fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    init(&db).unwrap();
     let thread = crate::workspace::model::mutate(
         &mut db,
         crate::workspace::model::Mutation::NewThread {
@@ -586,37 +561,49 @@ fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
     assert_eq!(visible["messages"][0]["text"], "resumed");
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM messages WHERE internal=1 AND thread=?",
+            "SELECT count(*) FROM messages WHERE internal=1 AND thread_id=?",
             [&thread],
             |r| r.get::<_, i64>(0)
         )
         .unwrap(),
         2
     );
+    let legacy_root = tempdir().unwrap();
+    let legacy = crate::test_support::legacy_copy(
+        legacy_root.path(),
+        &db,
+        &["spaces", "threads", "messages", "deliveries", "run_jobs"],
+    );
     let copied = "0123456789abcdef0123456789abcdef";
-    db.execute(
-        "UPDATE messages SET internal=0 WHERE thread=? AND role='user'",
-        [&thread],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO deliveries VALUES(?,?,?,'done')",
-        rusqlite::params![copied, thread, queued[0]["text"].as_str()],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO renderer_queue_submissions VALUES(?,?,?,0)",
-        rusqlite::params![copied, thread, queued[0]["text"].as_str()],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
-        rusqlite::params![thread, queued[0]["text"].as_str(), copied],
-    )
-    .unwrap();
-    db.execute_batch("DROP TRIGGER bot_report_fallback; DROP TABLE bot_report_batches;")
+    legacy
+        .execute(
+            "UPDATE messages SET internal=0 WHERE thread=? AND role='user'",
+            [&thread],
+        )
         .unwrap();
-    crate::today::bots::autonomy::install(&db).unwrap();
+    legacy
+        .execute(
+            "INSERT INTO deliveries VALUES(?,?,?,'done')",
+            rusqlite::params![copied, thread, queued[0]["text"].as_str()],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO renderer_queue_submissions VALUES(?,?,?,0)",
+            rusqlite::params![copied, thread, queued[0]["text"].as_str()],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
+            rusqlite::params![thread, queued[0]["text"].as_str(), copied],
+        )
+        .unwrap();
+    legacy
+        .execute_batch("DROP TRIGGER IF EXISTS bot_report_fallback; DROP TABLE bot_report_batches;")
+        .unwrap();
+    drop(legacy);
+    let db = crate::workspace::model::database(legacy_root.path()).unwrap();
     let page = model::feed::page(&db, &thread, None, None, None).unwrap();
     assert_eq!(page["messages"].as_array().unwrap().len(), 2);
     assert_eq!(page["messages"][1]["text"], queued[0]["text"]);
@@ -693,6 +680,46 @@ fn a_run_waiting_for_the_user_gives_its_seat_to_the_next_task() {
 }
 
 #[test]
+fn a_queued_job_keeps_waiting_while_the_store_is_busy_and_starts_once_it_is_free() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let other = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::test_support::conversation(&mut db, "today", "Waiting task");
+    let turn = Turn {
+        id: thread,
+        request: "waiting".into(),
+        text: "Task".into(),
+    };
+    enroll(&mut db, &turn, Codex, true, 100).unwrap();
+    db.busy_timeout(std::time::Duration::ZERO).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    assert!(admit(&mut db, "waiting", 100).unwrap().is_none());
+
+    other.execute_batch("ROLLBACK").unwrap();
+    assert!(admit(&mut db, "waiting", 100).unwrap().is_some());
+}
+
+#[test]
+fn a_job_that_leaves_before_it_starts_is_not_left_queued() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::test_support::conversation(&mut db, "today", "Gave up waiting");
+    let turn = Turn {
+        id: thread,
+        request: "gave-up".into(),
+        text: "Task".into(),
+    };
+    enroll(&mut db, &turn, Codex, true, 100).unwrap();
+    assert_eq!(left_queued(&db).unwrap().len(), 1);
+
+    close_job_that_never_started(&mut db, "gave-up");
+
+    assert!(left_queued(&db).unwrap().is_empty());
+    assert_eq!(list(&db).unwrap()["jobs"][0]["state"], "cancelled");
+}
+
+#[test]
 fn reopening_the_app_closes_runs_left_from_the_last_session() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
@@ -715,7 +742,7 @@ fn reopening_the_app_closes_runs_left_from_the_last_session() {
     enroll(&mut db, &turn, Claude, false, now()).unwrap();
     admit(&mut db, "left-running", now()).unwrap().unwrap();
     db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES('left-running',?,'Long task','submitted')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES('left-running',?,'Long task','submitted')",
         [&thread],
     )
     .unwrap();
@@ -731,15 +758,21 @@ fn reopening_the_app_closes_runs_left_from_the_last_session() {
         )
         .unwrap();
     assert_eq!(delivery, "uncertain");
-    let notes: i64 = db
-        .query_row(
-            "SELECT count(*) FROM messages WHERE thread=? AND role='error'",
-            [&thread],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(notes, 1);
+    let notices = || {
+        db.prepare("SELECT role,body FROM messages WHERE thread_id=? AND role IN ('system','error') ORDER BY id")
+            .unwrap()
+            .query_map([&thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let expected = [(
+        "system".to_owned(),
+        super::interruption::notice(crate::language::Language::English).to_owned(),
+    )];
+    assert_eq!(notices(), expected);
     crate::workspace::model::recover_after_restart(root.path()).unwrap();
+    assert_eq!(notices(), expected);
     let empty = tempdir().unwrap();
     crate::workspace::model::recover_after_restart(empty.path()).unwrap();
     assert!(!empty.path().join("workspace.sqlite3").exists());
@@ -776,13 +809,10 @@ fn a_run_still_waiting_for_a_seat_can_be_stopped() {
     let stopper = {
         let waiting = waiting.clone();
         std::thread::spawn(move || {
-            for _ in 0..50 {
-                std::thread::sleep(Duration::from_millis(100));
-                if crate::workspace::cancel::stop_work(waiting.clone()).is_ok() {
-                    return true;
-                }
-            }
-            false
+            crate::test_support::until_true("the waiting run to be stoppable", || {
+                crate::workspace::cancel::stop_work(waiting.clone()).is_ok()
+            });
+            true
         })
     };
     let turn = Turn {
@@ -790,13 +820,28 @@ fn a_run_still_waiting_for_a_seat_can_be_stopped() {
         request: "stopped-four".into(),
         text: "Queued task".into(),
     };
-    let started = std::time::Instant::now();
-    let stopped = with_slot(root.path(), &turn, Claude, true, || {
-        panic!("a stopped run must not start its runner")
+    let profile = root.path().to_owned();
+    let run = std::thread::spawn(move || {
+        let a_recheck_this_test_never_waits_for = core::Pace {
+            queue_recheck: Duration::from_secs(100),
+            pause: &std::thread::sleep,
+        };
+        core::execute_bound(
+            &profile,
+            &turn,
+            Claude,
+            None,
+            true,
+            &a_recheck_this_test_never_waits_for,
+            || panic!("a stopped run must not start its runner"),
+        )
     });
     assert!(stopper.join().unwrap());
+    crate::test_support::until_true("the stopped run to end before its next recheck", || {
+        run.is_finished()
+    });
+    let stopped = run.join().unwrap();
     assert!(stopped.is_err());
-    assert!(started.elapsed() < Duration::from_secs(4));
     let state = list(&db).unwrap()["jobs"]
         .as_array()
         .unwrap()
@@ -811,7 +856,6 @@ fn a_run_still_waiting_for_a_seat_can_be_stopped() {
 fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    init(&db).unwrap();
     let thread = |db: &mut rusqlite::Connection, title: &str| {
         crate::workspace::model::mutate(
             db,
@@ -834,12 +878,12 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
         enroll(db, &turn, Codex, false, started).unwrap();
         admit(db, request, started).unwrap().unwrap();
         db.execute(
-            "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Work','submitted')",
+            "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,'Work','submitted')",
             rusqlite::params![request, id],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET request=excluded.request,settings=excluded.settings",
+            "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET request=excluded.request,settings=excluded.settings",
             rusqlite::params![id, request, json!({"runner":"codex","model":"gpt-test","effort":"high"}).to_string()],
         )
         .unwrap();
@@ -855,7 +899,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     db.execute("UPDATE threads SET archived=1 WHERE id=?", [&archived])
         .unwrap();
     db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES('stopped-run',?,'Work','failed')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES('stopped-run',?,'Work','failed')",
         [&stopped],
     )
     .unwrap();
@@ -864,10 +908,17 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     assert_eq!(resumed, vec![recent.clone()]);
     let db = crate::workspace::model::database(root.path()).unwrap();
     let queued = crate::workspace::model::followups::list(&db, &recent).unwrap();
-    assert_eq!(queued[0]["text"], crate::workspace::model::RESUME_PROMPT);
+    assert_eq!(
+        queued[0]["text"],
+        "The app restarted and the run was cut off. Don't repeat finished work. Check the chat history and the files, then continue what is left."
+    );
+    assert_eq!(
+        crate::workspace::model::resume_prompt(crate::language::Language::Korean),
+        "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요."
+    );
     let options: String = db
         .query_row(
-            "SELECT options FROM followups WHERE thread=?",
+            "SELECT options FROM followups WHERE thread_id=?",
             [&recent],
             |r| r.get(0),
         )
@@ -882,7 +933,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
         (Some("codex"), Some("gpt-test"), Some("high"))
     );
     let notes: Vec<String> = db
-        .prepare("SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id")
+        .prepare("SELECT body FROM messages WHERE thread_id=? AND role='system' ORDER BY id")
         .unwrap()
         .query_map([&recent], |r| r.get(0))
         .unwrap()
@@ -890,11 +941,14 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
         .unwrap();
     assert_eq!(
         notes,
-        vec!["앱을 다시 켜서 하던 일을 이어서 진행해요.".to_owned()]
+        vec![
+            super::interruption::notice(crate::language::Language::English).to_owned(),
+            "The app restarted, so the work continues where it left off.".to_owned(),
+        ]
     );
     let again: String = db
         .query_row(
-            "SELECT request FROM followups WHERE thread=?",
+            "SELECT request FROM followups WHERE thread_id=?",
             [&recent],
             |r| r.get(0),
         )
@@ -907,16 +961,24 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     assert!(crate::workspace::model::recover_after_restart(root.path())
         .unwrap()
         .is_empty());
-    crate::workspace::model::resume_failed(root.path(), &recent, "runner missing").unwrap();
-    let db = crate::workspace::model::database(root.path()).unwrap();
-    let last: String = db
-        .query_row(
-            "SELECT body FROM messages WHERE thread=? ORDER BY id DESC LIMIT 1",
+    let failed = |root: &std::path::Path| {
+        crate::workspace::model::resume_failed(root, &recent, "runner missing").unwrap();
+        let db = crate::workspace::model::database(root).unwrap();
+        db.query_row(
+            "SELECT body FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 1",
             [&recent],
-            |r| r.get(0),
+            |r| r.get::<_, String>(0),
         )
+        .unwrap()
+    };
+    assert_eq!(failed(root.path()), "Couldn't resume: runner missing");
+    crate::profile::ProfileRoot(root.path().into())
+        .write("onboarding", &json!({"language": "ko"}))
         .unwrap();
-    assert_eq!(last, "이어서 시작하지 못했어요: runner missing");
+    assert_eq!(
+        failed(root.path()),
+        "이어서 시작하지 못했어요: runner missing"
+    );
 }
 
 #[test]
@@ -950,7 +1012,7 @@ fn a_long_run_that_keeps_working_is_not_marked_stalled() {
         .unwrap();
     }
     db.execute(
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,'busy-long','Bash','build',?)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,'busy-long','Bash','build',?)",
         rusqlite::params![thread, at - 60],
     )
     .unwrap();
@@ -968,149 +1030,71 @@ fn a_long_run_that_keeps_working_is_not_marked_stalled() {
     assert_eq!(stalled("quiet-long"), true);
 }
 #[test]
-fn array_wait_all_settled_waits_for_every_target_and_wakes_with_summary() {
-    let root = tempdir().unwrap();
-    let mut db = crate::workspace::model::database(root.path()).unwrap();
-    let mut make_thread = |title: &str| {
-        crate::workspace::model::mutate(
-            &mut db,
-            crate::workspace::model::Mutation::NewThread {
-                space: "today".into(),
-                title: title.into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let owner = make_thread("Owner");
-    let first = make_thread("First");
-    let second = make_thread("Second");
-    init(&db).unwrap();
-    let options: crate::workspace::Options =
-        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
-    let group = WaitFor::Group {
-        policy: WaitPolicy::AllSettled,
-        targets: vec![
-            WaitFor::Conversation { id: first.clone() },
-            WaitFor::Conversation { id: second.clone() },
-        ],
-    };
-    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
-    signal(
-        &mut db,
-        &WaitFor::Conversation { id: first },
-        "First done",
-        110,
-    )
-    .unwrap();
-    assert_eq!(wake(&mut db, 111).unwrap(), 0);
-    signal(
-        &mut db,
-        &WaitFor::Conversation { id: second },
-        "Second done",
-        120,
-    )
-    .unwrap();
-    assert_eq!(wake(&mut db, 121).unwrap(), 1);
-    let wake_msg: String = db
-        .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id DESC LIMIT 1",
-            [&owner],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(wake_msg.contains("First done"));
-    assert!(wake_msg.contains("Second done"));
-}
-#[test]
-fn array_wait_fail_fast_wakes_immediately_on_first_failure() {
-    let root = tempdir().unwrap();
-    let mut db = crate::workspace::model::database(root.path()).unwrap();
-    let mut make_thread = |title: &str| {
-        crate::workspace::model::mutate(
-            &mut db,
-            crate::workspace::model::Mutation::NewThread {
-                space: "today".into(),
-                title: title.into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let owner = make_thread("Owner");
-    let first = make_thread("First");
-    let second = make_thread("Second");
-    init(&db).unwrap();
-    let options: crate::workspace::Options =
-        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
-    let group = WaitFor::Group {
-        policy: WaitPolicy::FailFast,
-        targets: vec![
-            WaitFor::Conversation { id: first.clone() },
-            WaitFor::Conversation { id: second },
-        ],
-    };
-    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
-    signal(
-        &mut db,
-        &WaitFor::Conversation { id: first },
-        "Conversation run failed",
-        110,
-    )
-    .unwrap();
-    assert_eq!(wake(&mut db, 111).unwrap(), 1);
-    let wake_msg: String = db
-        .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id DESC LIMIT 1",
-            [&owner],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(wake_msg.contains("failed"));
-}
-#[test]
-fn array_wait_any_wakes_on_first_completion() {
-    let root = tempdir().unwrap();
-    let mut db = crate::workspace::model::database(root.path()).unwrap();
-    let mut make_thread = |title: &str| {
-        crate::workspace::model::mutate(
-            &mut db,
-            crate::workspace::model::Mutation::NewThread {
-                space: "today".into(),
-                title: title.into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let owner = make_thread("Owner");
-    let first = make_thread("First");
-    let second = make_thread("Second");
-    init(&db).unwrap();
-    let options: crate::workspace::Options =
-        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
-    let group = WaitFor::Group {
-        policy: WaitPolicy::Any,
-        targets: vec![
-            WaitFor::Conversation { id: first.clone() },
-            WaitFor::Conversation { id: second },
-        ],
-    };
-    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
-    signal(
-        &mut db,
-        &WaitFor::Conversation { id: first },
-        "Winner branch ready",
-        110,
-    )
-    .unwrap();
-    assert_eq!(wake(&mut db, 111).unwrap(), 1);
+fn a_group_wait_wakes_when_its_policy_is_met_all_settled_fail_fast_or_any() {
+    for (policy, signals, summary) in [
+        (
+            WaitPolicy::AllSettled,
+            vec![("First done", 0), ("Second done", 1)],
+            vec!["First done", "Second done"],
+        ),
+        (
+            WaitPolicy::FailFast,
+            vec![("Conversation run failed", 1)],
+            vec!["failed"],
+        ),
+        (WaitPolicy::Any, vec![("Winner branch ready", 1)], vec![]),
+    ] {
+        let root = tempdir().unwrap();
+        let mut db = crate::workspace::model::database(root.path()).unwrap();
+        let mut make_thread = |title: &str| {
+            crate::workspace::model::mutate(
+                &mut db,
+                crate::workspace::model::Mutation::NewThread {
+                    space: "today".into(),
+                    title: title.into(),
+                },
+            )
+            .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let owner = make_thread("Owner");
+        let targets = [make_thread("First"), make_thread("Second")];
+        let options: crate::workspace::Options =
+            serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+        let group = WaitFor::Group {
+            policy,
+            targets: targets
+                .iter()
+                .map(|id| WaitFor::Conversation { id: id.clone() })
+                .collect(),
+        };
+        park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
+        for (index, (outcome, woken)) in signals.iter().enumerate() {
+            let at = 110 + 10 * index as i64;
+            signal(
+                &mut db,
+                &WaitFor::Conversation {
+                    id: targets[index].clone(),
+                },
+                outcome,
+                at,
+            )
+            .unwrap();
+            assert_eq!(wake(&mut db, at + 1).unwrap(), *woken, "{outcome}");
+        }
+        let wake_msg: String = db
+            .query_row(
+                "SELECT body FROM messages WHERE thread_id=? AND role='system' ORDER BY id DESC LIMIT 1",
+                [&owner],
+                |r| r.get(0),
+            )
+            .unwrap();
+        for part in summary {
+            assert!(wake_msg.contains(part), "{part}: {wake_msg}");
+        }
+    }
 }
 #[test]
 fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
@@ -1127,7 +1111,6 @@ fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
         .as_str()
         .unwrap()
         .to_owned();
-    init(&db).unwrap();
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let start = 1_000_000;
@@ -1170,39 +1153,6 @@ fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
     )
     .is_err());
 }
-#[test]
-fn interrupted_work_notice_lists_app_restarted_jobs_and_acknowledges_once() {
-    let root = tempdir().unwrap();
-    let mut db = crate::workspace::model::database(root.path()).unwrap();
-    let owner = crate::workspace::model::mutate(
-        &mut db,
-        crate::workspace::model::Mutation::NewThread {
-            space: "today".into(),
-            title: "Owner".into(),
-        },
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    init(&db).unwrap();
-    let turn = Turn {
-        id: owner.clone(),
-        request: "req-interrupted-1".into(),
-        text: "Run full verify".into(),
-    };
-    enroll(&mut db, &turn, Claude, true, 10).unwrap();
-    admit(&mut db, "req-interrupted-1", 10).unwrap().unwrap();
-    close_left_running(&db).unwrap();
-    let items = interrupted_work_for_thread(&db, &owner).unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].job_id, "req-interrupted-1");
-    let notice = format_interrupted_notice(&items).unwrap();
-    assert!(notice.contains("req-interrupted-1"));
-    assert!(notice.contains("app_restarted"));
-    acknowledge_interrupted_work(&db, &items).unwrap();
-    assert!(interrupted_work_for_thread(&db, &owner).unwrap().is_empty());
-}
 
 fn exercise_reused_followup(legacy: bool) {
     use crate::workspace::model::{self, followups, Mutation};
@@ -1225,12 +1175,12 @@ fn exercise_reused_followup(legacy: bool) {
     let target = WaitFor::Conversation {
         id: thread("Target"),
     };
-    init(&db).unwrap();
     if legacy {
         db.execute_batch("DROP TRIGGER IF EXISTS wait_resumes_clear_deleted_followup")
             .unwrap();
     }
     let mut dispatched = Vec::new();
+    let reopened = tempdir().unwrap();
     for (time, result) in [(1000, "first"), (1010, "second")] {
         let options =
             serde_json::from_value(json!({"runner":Gemini,"model":result,"effort":null})).unwrap();
@@ -1238,14 +1188,30 @@ fn exercise_reused_followup(legacy: bool) {
         if legacy && time == 1010 {
             assert_eq!(
                 db.query_row(
-                    "SELECT count(*) FROM wait_resumes WHERE followup=1",
+                    "SELECT count(*) FROM wait_resumes WHERE followup_id=1",
                     [],
                     |r| r.get::<_, i64>(0)
                 )
                 .unwrap(),
                 1
             );
-            init(&db).unwrap();
+            let old = crate::test_support::legacy_copy(
+                reopened.path(),
+                &db,
+                &[
+                    "spaces",
+                    "threads",
+                    "run_jobs",
+                    "run_origins",
+                    "wait_resumes",
+                    "wait_roots",
+                    "wait_group_items",
+                ],
+            );
+            old.execute_batch("DROP TRIGGER IF EXISTS wait_resumes_clear_deleted_followup")
+                .unwrap();
+            drop(old);
+            db = model::database(reopened.path()).unwrap();
         }
         signal(&mut db, &target, result, time + 1).unwrap();
         assert_eq!(wake(&mut db, time + 1).unwrap(), 1);
@@ -1294,8 +1260,8 @@ fn conversation_wakes_immediately_with_reason_only_after_pending_input_drains() 
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
-    INSERT INTO threads(id,space,title) VALUES('a','s','A'),('b','s','B');
-    INSERT INTO messages(thread,role,body) VALUES('b','assistant','Reviewed')",
+    INSERT INTO threads(id,space_id,title) VALUES('a','s','A'),('b','s','B');
+    INSERT INTO messages(thread_id,role,body) VALUES('b','assistant','Reviewed')",
     )
     .unwrap();
     let options: crate::workspace::Options =
@@ -1319,13 +1285,13 @@ fn conversation_wakes_immediately_with_reason_only_after_pending_input_drains() 
         assert_eq!(receipt["waiting"], true, "{receipt}");
         if pending {
             assert_eq!(wake(&mut db, now()).unwrap(), 0);
-            db.execute("DELETE FROM followups WHERE thread='b'", [])
+            db.execute("DELETE FROM followups WHERE thread_id='b'", [])
                 .unwrap();
         }
         assert_eq!(wake(&mut db, now()).unwrap(), 1);
         assert_eq!(wake(&mut db, now()).unwrap(), 0);
         let text: String = db
-            .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+            .query_row("SELECT text FROM followups WHERE thread_id='a'", [], |r| {
                 r.get(0)
             })
             .unwrap();
@@ -1344,9 +1310,9 @@ fn idle_background_deadline_is_scheduled_and_result_is_delivered_once_after_reop
     let root = tempdir().unwrap();
     let db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
-    INSERT INTO threads(id,space,title) VALUES('a','s','A');
+    INSERT INTO threads(id,space_id,title) VALUES('a','s','A');
     INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
-    INSERT INTO background_commands(id,thread,recipe,script,cwd,state,started) VALUES('build','a','build','build','.','running',unixepoch()-7201)").unwrap();
+    INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state,started) VALUES('build','a','build','build','.','running',unixepoch()-7201)").unwrap();
     drop(db);
     assert!(next_due(root.path()).unwrap().is_some_and(|at| at <= now()));
     let mut db = crate::workspace::model::database(root.path()).unwrap();
@@ -1358,7 +1324,7 @@ fn idle_background_deadline_is_scheduled_and_result_is_delivered_once_after_reop
         "failed"
     );
     wake(&mut db, now()).unwrap();
-    let receipt:String=db.query_row("SELECT text FROM followups WHERE thread='a' AND json_extract(options,'$.model')='selected'",[],|r|r.get(0)).unwrap();
+    let receipt:String=db.query_row("SELECT text FROM followups WHERE thread_id='a' AND json_extract(options,'$.model')='selected'",[],|r|r.get(0)).unwrap();
     assert!(
         receipt.contains("two hours") && receipt.contains("failed"),
         "{receipt}"
@@ -1374,19 +1340,19 @@ fn idle_background_deadline_is_scheduled_and_result_is_delivered_once_after_reop
 fn generation_terminal_transitions_return_each_result_to_its_origin_once() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    crate::storage::creative::prepare(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
-    INSERT INTO threads(id,space,title) VALUES('a','s','A');
-    INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
-    INSERT INTO creative_jobs(id,thread,org,input,state,due,created) VALUES('one','a','org','{}','polling',1,1),('two','a','org','{}','polling',1,1);
-    UPDATE creative_jobs SET state='done',outputs='[\"result.wav\"]' WHERE id='one';
-    UPDATE creative_jobs SET state='failed',error='provider error' WHERE id='two'").unwrap();
+    db.execute_batch(r#"INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
+    INSERT INTO threads(id,space_id,title) VALUES('a','s','A');
+    INSERT INTO thread_run_settings VALUES('a','first','{"runner":"codex","model":"selected"}');
+    INSERT INTO creative_jobs(id,thread_id,org,input,state,due,created_at,outputs)
+    VALUES('one','a','org','{}','polling',1,1,'["result.wav"]'),('two','a','org','{}','polling',1,1,'[]');"#).unwrap();
+    crate::storage::creative::set_test_state(&db, "one", "done", "").unwrap();
+    crate::storage::creative::set_test_state(&db, "two", "failed", "provider error").unwrap();
     for _ in 0..2 {
         wake(&mut db, now()).unwrap();
     }
     let (n, text): (i64, String) = db
         .query_row(
-            "SELECT count(*),coalesce(group_concat(text),'') FROM followups WHERE thread='a'",
+            "SELECT count(*),coalesce(group_concat(text),'') FROM followups WHERE thread_id='a'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1408,7 +1374,7 @@ fn stop_clears_both_parked_and_ready_wakes_without_dropping_unrelated_input() {
     };
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('watcher','today','Watch')")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('watcher','today','Watch')")
         .unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
     for ready in [false, true] {
@@ -1439,11 +1405,15 @@ fn stop_clears_both_parked_and_ready_wakes_without_dropping_unrelated_input() {
 #[test]
 fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgrade() {
     use crate::workspace::model::{database, followups};
-    let old = tempdir().unwrap();
-    let mut db = database(old.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a','today','Original');
+    let (_profile, mut db) = crate::test_support::profile_database();
+    db.execute(
+        "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','')",
+        [],
+    )
+    .unwrap();
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('a','today','Original');
     INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo','personal','2030-01-01','','Original','');
-    INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('check','a','check','check','.','running')").unwrap();
+    INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES('check','a','check','check','.','running')").unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
     let group = WaitFor::Group {
         policy: WaitPolicy::AllSettled,
@@ -1459,19 +1429,29 @@ fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgra
         now(),
     )
     .unwrap();
-    db.execute_batch("DROP TRIGGER background_receipt; DROP TABLE async_results; DROP TABLE journal_record_keys; PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
-    drop(db);
     let new = tempdir().unwrap();
-    std::fs::copy(
-        old.path().join("workspace.sqlite3"),
-        new.path().join("workspace.sqlite3"),
-    )
-    .unwrap();
+    let old = crate::test_support::legacy_copy(
+        new.path(),
+        &db,
+        &[
+            "spaces",
+            "threads",
+            "journal",
+            "background_commands",
+            "run_jobs",
+            "run_origins",
+            "wait_group_items",
+            "wait_resumes",
+            "wait_roots",
+        ],
+    );
+    old.execute_batch(
+        "DROP TRIGGER background_receipt; DROP TABLE async_results; DROP TABLE journal_record_keys;",
+    ).unwrap();
+    drop(old);
     let mut db = database(new.path()).unwrap();
-    db.execute_batch(
-        "UPDATE background_commands SET state='failed',code=7,output='log tail' WHERE id='check'",
-    )
-    .unwrap();
+    crate::organizations::background::finish(&mut db, "check", "failed", Some(7), "log tail")
+        .unwrap();
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
     assert_eq!(wake(&mut db, now()).unwrap(), 0);
     let rows = followups::list(&db, "a").unwrap();
@@ -1498,10 +1478,11 @@ fn one_automatic_success_is_not_replayed_after_the_receipt_is_drained() {
     use crate::workspace::model::{database, followups};
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a','today','Command');
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('a','today','Command');
         INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
-        INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('test','a','test','test','.','running');
-        UPDATE background_commands SET state='complete',code=0,output='passed'").unwrap();
+        INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES('test','a','test','test','.','running');").unwrap();
+    crate::organizations::background::finish(&mut db, "test", "complete", Some(0), "passed")
+        .unwrap();
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
     let claim = followups::claim(&mut db, "a").unwrap().unwrap();
     assert!(claim.text.contains("passed"));
@@ -1515,9 +1496,9 @@ fn an_early_timer_does_not_end_a_group_with_a_held_instruction() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(
-        "INSERT INTO threads(id,space,title) VALUES('a','today','A'),('b','today','B');
-    INSERT INTO messages(thread,role,body) VALUES('b','assistant','Earlier');
-    INSERT INTO followups(thread,text,options,rank,state) VALUES('b','Editing','{}',1,'held')",
+        "INSERT INTO threads(id,space_id,title) VALUES('a','today','A'),('b','today','B');
+    INSERT INTO messages(thread_id,role,body) VALUES('b','assistant','Earlier');
+    INSERT INTO followups(thread_id,text,options,rank,state) VALUES('b','Editing','{}',1,'held')",
     )
     .unwrap();
     let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
@@ -1530,10 +1511,10 @@ fn an_early_timer_does_not_end_a_group_with_a_held_instruction() {
     };
     park(&mut db, "a", &group, None, &options, 1).unwrap();
     assert_eq!(wake(&mut db, 10).unwrap(), 0);
-    db.execute_batch("DELETE FROM followups WHERE thread='b'; INSERT INTO messages(thread,role,body) VALUES('b','assistant','Later')").unwrap();
+    db.execute_batch("DELETE FROM followups WHERE thread_id='b'; INSERT INTO messages(thread_id,role,body) VALUES('b','assistant','Later')").unwrap();
     assert_eq!(wake(&mut db, 12).unwrap(), 1);
     let text: String = db
-        .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+        .query_row("SELECT text FROM followups WHERE thread_id='a'", [], |r| {
             r.get(0)
         })
         .unwrap();
@@ -1548,8 +1529,8 @@ fn f04_05_swarm_board_wait_parks_and_resumes_when_board_integrates() {
         "INSERT INTO spaces(id,kind,name,org,path) VALUES
          ('p1','project','Repo One','org_a','/tmp/r1'),
          ('p2','project','Repo Two','org_b','/tmp/r2');
-         INSERT INTO threads(id,space,title) VALUES('a','p1','Lead'),('foreign','p2','Other');
-         INSERT INTO swarm_boards(id,org_id,repo_root,title,created_at,project_id,lead_thread,staging_branch,state,updated_at) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES('a','p1','Lead'),('foreign','p2','Other');
+         INSERT INTO swarm_boards(id,org,repo_root,title,created_at,project_id,lead_thread_id,staging_branch,state,updated_at) VALUES
          ('b-team','org_a','/tmp/r1','Team','10','p1','a','team/b-team','active',10);",
     )
     .unwrap();
@@ -1569,7 +1550,7 @@ fn f04_05_swarm_board_wait_parks_and_resumes_when_board_integrates() {
     .unwrap();
     assert_eq!(wake(&mut db, 13).unwrap(), 1);
     let text: String = db
-        .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+        .query_row("SELECT text FROM followups WHERE thread_id='a'", [], |r| {
             r.get(0)
         })
         .unwrap();

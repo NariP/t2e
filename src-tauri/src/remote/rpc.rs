@@ -8,9 +8,13 @@ mod mobile;
 mod review;
 mod snapshot;
 mod transcript;
+
+pub(super) const BOT_SUGGESTIONS_NEED_EVERY_ORGANIZATION: &str =
+    "Bot suggestions need a device that shares every organization.";
 use super::{previews, store::Device, Host};
 use crate::renderer::replies::{progress, Replies};
 use crate::{
+    language::Language,
     profile::ProfileRoot,
     workspace::model::{self, Query, Result},
 };
@@ -78,6 +82,9 @@ pub(super) fn dispatch(
 }
 
 impl Rpc<'_> {
+    fn language(&self) -> Language {
+        Language::read(&self.root.0)
+    }
     fn write(&self) -> Result<()> {
         self.device
             .writable
@@ -119,9 +126,9 @@ impl Rpc<'_> {
     fn session(&self, id: &str) -> Result<String> {
         let (space,bot):(String,Option<String>)=self.db.query_row(
             "WITH RECURSIVE parents(id,space,org,kind,depth) AS (
-                SELECT t.id,t.space,s.org,s.kind,0 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=?1
+                SELECT t.id,t.space_id AS space,s.org,s.kind,0 FROM threads t JOIN spaces s ON t.space_id=s.id WHERE t.id=?1
                 UNION ALL
-                SELECT t.id,t.space,s.org,s.kind,p.depth+1 FROM parents p JOIN tasks a ON a.child=p.id JOIN threads t ON t.id=a.parent JOIN spaces s ON s.id=t.space
+                SELECT t.id,t.space_id AS space,s.org,s.kind,p.depth+1 FROM parents p JOIN tasks a ON a.child_thread_id=p.id JOIN threads t ON t.id=a.parent_thread_id JOIN spaces s ON s.id=t.space_id
                 WHERE p.depth<7 AND p.kind!='bot' AND (s.kind='bot' OR (s.org=p.org AND t.archived=0))
             ) SELECT space,(SELECT space FROM parents WHERE kind='bot' AND depth>0 LIMIT 1) FROM parents WHERE depth=0",
             [id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Unknown conversation")?;
@@ -172,16 +179,18 @@ impl Rpc<'_> {
                     self.session(id)?;
                 }
                 let replies = self.host.app.as_ref().map(|app| app.state::<Replies>());
-                progress(
+                let rows = progress(
                     self.db,
                     replies.as_deref().unwrap_or(&Replies::default()),
                     &ids,
-                )
+                )?;
+                serde_json::to_value(rows).map_err(crate::err)
             }
             "organizations" => self.organizations(),
             "today_overview" => self.today_drawer(),
             "bots" => Ok(self.snapshot(false, &Value::Null)?["bots"].take()),
-            "model_tiers" if args["operation"] == "get" => self.tiers(),
+            "model_tiers" if args["operation"] == "get" => self.tiers(args),
+            "tier_presets" if args["operation"] == "list" => self.tier_presets(),
             "model_catalog" => self.models(args),
             "session_servers" | "message_feedback" | "inquiry_progress" => {
                 self.transcript(cmd, args)
@@ -246,7 +255,8 @@ impl Rpc<'_> {
                 let id = field(args, "sessionId")?;
                 self.session(id)?;
                 let app = self.host.app.as_ref().ok_or("Desktop unavailable")?;
-                crate::renderer::replies::reply_snapshot(app.state(), id.into())
+                let snapshot = crate::renderer::replies::reply_snapshot(app.state(), id.into())?;
+                serde_json::to_value(snapshot).map_err(crate::err)
             }
             _ => {
                 self.write()?;
@@ -265,11 +275,26 @@ impl Rpc<'_> {
                 id,
                 field(args, "date")?,
             )?)),
-            "preview_list" => Ok(Value::Array(previews::list(self.previews, &org, id)?)),
-            "preview_open" => previews::open(self.previews, &org, id, parse(args["id"].clone())?),
+            "preview_list" => {
+                serde_json::to_value(previews::list(self.previews, &org, id)?).map_err(crate::err)
+            }
+            "preview_open" => serde_json::to_value(previews::open(
+                self.previews,
+                &org,
+                id,
+                parse(args["id"].clone())?,
+            )?)
+            .map_err(crate::err),
             "preview_create" => {
                 self.write()?;
-                previews::create(root, self.previews, self.origin, id, field(args, "path")?)
+                serde_json::to_value(previews::create(
+                    root,
+                    self.previews,
+                    self.origin,
+                    id,
+                    field(args, "path")?,
+                )?)
+                .map_err(crate::err)
             }
             "artifact_preview" => {
                 let session = args["sessionId"].as_str();
@@ -371,7 +396,10 @@ impl Rpc<'_> {
                         .and_then(|r| r["name"].as_str())
                         .map(str::trim)
                         .filter(|name| !name.is_empty() && uuid::Uuid::parse_str(name).is_err())
-                        .unwrap_or("알 수 없는 조직");
+                        .unwrap_or(
+                            self.language()
+                                .text("Unknown organization", "알 수 없는 조직"),
+                        );
                     json!({"id":org,"name":name})
                 })
                 .collect(),

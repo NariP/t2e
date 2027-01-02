@@ -75,6 +75,12 @@ fn a_new_addon_draft_is_saved_once_only_when_the_user_presses_save() {
     assert_eq!(made["draft"]["files"], json!(["views/main.json"]));
     assert!(saved(&f).is_empty());
     let shown = review(f.profile.path(), &id).unwrap();
+    let reply: AddonDraftReply = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        shown,
+        "addon_draft_review"
+    );
     assert_eq!(shown["state"], "draft");
     assert!(shown.get("base").is_none());
     assert_eq!(
@@ -90,6 +96,12 @@ fn a_new_addon_draft_is_saved_once_only_when_the_user_presses_save() {
     )
     .is_err());
     let done = decide(f.profile.path(), &id, "save", &context).unwrap();
+    let reply: AddonDraftReply = serde_json::from_value(done.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        done,
+        "addon_draft_decide"
+    );
     assert_eq!(done["state"], "saved");
     let artifact = done["artifactId"].as_str().unwrap().to_owned();
     let again = decide(f.profile.path(), &id, "save", &context).unwrap();
@@ -148,7 +160,23 @@ fn revising_by_name_edits_the_same_original_and_refuses_a_stale_draft() {
         &context,
     )
     .unwrap_err();
-    assert!(stale.contains("바뀌었"), "{stale}");
+    assert_eq!(
+        stale,
+        "The original changed in the meantime. Make the draft again from the latest original."
+    );
+    crate::language::pretend_system_language(crate::language::Language::Korean);
+    let stale = decide(
+        f.profile.path(),
+        two["draft"]["id"].as_str().unwrap(),
+        "save",
+        &context,
+    )
+    .unwrap_err();
+    assert_eq!(
+        stale,
+        "그사이 원본이 바뀌었어요. 최신 원본으로 초안을 다시 만들어 주세요."
+    );
+    crate::language::pretend_system_language(crate::language::Language::English);
     assert_eq!(saved(&f)[0]["revision"], 2);
     let report = json!({"manifest":{"schemaVersion":1,"packageId":"weekly","name":"Weekly report","version":"1.0.0","kind":"workflow","steps":["Collect","Summarize"]}});
     let flow = draft(&f, &f.thread, report.clone()).unwrap();

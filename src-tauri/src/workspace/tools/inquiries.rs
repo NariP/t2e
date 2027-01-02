@@ -13,7 +13,7 @@ fn message_body(db: &Connection, thread: &str, value: &Value) -> Result<Option<S
         .ok_or("Provide a real user message ID from this conversation.")?;
     let body: Option<String> = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND id=? AND internal=0 AND role='user'",
+            "SELECT body FROM messages WHERE thread_id=? AND id=? AND internal=0 AND role='user'",
             params![thread, id],
             |r| r.get(0),
         )
@@ -90,7 +90,7 @@ fn send(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> Result<Valu
         let target_bot: Option<String> = ctx
             .db
             .query_row(
-                "SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='bot'",
+                "SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.kind='bot'",
                 [target],
                 |r| r.get(0),
             )

@@ -1,4 +1,5 @@
 use super::{clip, json, Value};
+use crate::language::words;
 
 fn decision(text: &str) -> Option<&'static str> {
     match text
@@ -6,8 +7,8 @@ fn decision(text: &str) -> Option<&'static str> {
         .to_ascii_lowercase()
         .as_str()
     {
-        "pass" | "passed" | "통과" | "문제 없음" | "이상 없음" => Some("pass"),
-        "fix" | "needs_fix" | "수정 필요" | "수정" | "보완 필요" => Some("fix"),
+        word if words("review_pass").contains(&word) => Some("pass"),
+        word if words("review_fix").contains(&word) => Some("fix"),
         _ => None,
     }
 }
@@ -21,7 +22,7 @@ fn plain(text: &str) -> Option<Value> {
             .to_ascii_lowercase()
             .as_str()
         {
-            "verdict" | "판정" | "점검 결과" | "결과" | "결론" => value,
+            word if words("verdict_labels").contains(&word) => value,
             _ => return None,
         }
     } else {

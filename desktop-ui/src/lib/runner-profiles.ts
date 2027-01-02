@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { ignoreOptional, isMissingCommand, optionalRead } from "@/lib/error-text";
 import { type HideSettings, hidesOrg } from "@/lib/hide-mode";
@@ -35,10 +36,11 @@ export function filterVisibleProfiles(
 export function displayProfileMeta(
   profile: Pick<RunnerProfile, "label" | "accountHint" | "orgId">,
   hide: HideSettings,
+  t: Text,
 ): { label: string; accountHint: string; orgId: string | null; masked: boolean } {
   const masked = isHiddenProfile(profile, hide);
   return {
-    label: masked ? "프로필" : profile.label,
+    label: masked ? t("Profile", "프로필") : profile.label,
     accountHint: masked ? "" : profile.accountHint,
     orgId: masked ? null : profile.orgId,
     masked,

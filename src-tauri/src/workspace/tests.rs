@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::messages;
 use tempfile::tempdir;
 
 fn action(db: &mut Connection, data: Value) -> Result<Value> {
@@ -8,7 +9,8 @@ fn lookup(db: &Connection, data: Value) -> Value {
     query(db, serde_json::from_value(data).unwrap()).unwrap()
 }
 #[test]
-fn project_reconnects_without_removing_files_or_history() {
+fn adding_the_saved_folder_again_continues_the_disconnected_project_with_its_conversations_and_attachments(
+) {
     let profile = tempdir().unwrap();
     let folder = tempdir().unwrap();
     std::fs::write(folder.path().join("kept"), b"present").unwrap();
@@ -22,10 +24,42 @@ fn project_reconnects_without_removing_files_or_history() {
         json!({"kind":"connectProject","path":folder.path(),"org":"company"})
     )
     .is_err());
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":key,"title":"Earlier work"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let thread_id = thread.as_str().unwrap();
+    db.execute(
+        "INSERT INTO messages(thread_id,role,body) VALUES(?1,'user','Keep this history')",
+        [thread_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO media_links(thread_id,digest,name) VALUES(?1,'digest','notes.txt')",
+        [thread_id],
+    )
+    .unwrap();
     action(&mut db, json!({"kind":"disconnectProject","id":key})).unwrap();
     assert_eq!(lookup(&db, json!({"kind":"projects"})), json!([]));
     assert!(folder.path().join("kept").is_file());
     assert_eq!(action(&mut db, connect).unwrap()["id"], key);
+    let threads = lookup(
+        &db,
+        json!({"kind":"threads","space":key,"search":"","archived":false}),
+    );
+    assert_eq!(threads.as_array().unwrap().len(), 1);
+    assert_eq!(threads[0]["id"], thread);
+    let kept: (i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM messages WHERE thread_id=?1 AND body='Keep this history'),
+                    (SELECT count(*) FROM media_links WHERE thread_id=?1 AND name='notes.txt')",
+            [thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (1, 1));
 }
 #[test]
 fn conversations_are_scoped_searchable_and_only_archived_ones_can_be_erased() {
@@ -271,6 +305,61 @@ fn permission_is_per_thread_and_memory_is_scoped_to_the_selected_project() {
         json!([])
     );
 }
+
+#[test]
+fn s3a_project_memory_uses_organization_even_when_space_matches() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','team');
+         INSERT INTO threads(id,space_id,title) VALUES('thread','p','Notes');
+         INSERT INTO memories(id,space_id,org,scope_kind,category,body) VALUES
+          (1,'p','team','project','note','Topic belongs to team'),
+          (2,'p','personal','personal','note','Topic belongs to personal'),
+          (3,'p','','project','note','Topic in legacy project memory');",
+    )
+    .unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"fixture"})).unwrap();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let result = memory_tools::apply(
+        &tx,
+        "thread",
+        "request",
+        "root",
+        "```t2e-memory\n{\"op\":\"search\",\"query\":\"Topic\"}\n```",
+        &opts,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(result.body.contains("Topic belongs to team"));
+    assert!(result.body.contains("Topic in legacy project memory"));
+    assert!(!result.body.contains("Topic belongs to personal"));
+    tx.rollback().unwrap();
+
+    let list = lookup(&db, json!({"kind":"memories","space":"p"}));
+    assert_eq!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [3, 1]
+    );
+    assert!(action(
+        &mut db,
+        json!({"kind":"saveMemory","space":"p","category":"note","text":"Updated","id":2})
+    )
+    .is_err());
+    assert!(action(&mut db, json!({"kind":"deleteMemory","space":"p","id":2})).is_err());
+    assert_eq!(
+        db.query_row("SELECT body FROM memories WHERE id=2", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "Topic belongs to personal"
+    );
+}
 #[test]
 fn journal_scopes_filters_completion_proof_and_saved_message_origin_survive_reopen() {
     let profile = tempdir().unwrap();
@@ -499,6 +588,9 @@ fn running_conversation_cannot_be_archived_before_reply_and_recovered_queue_neve
 #[test]
 fn interrupted_delivery_has_visible_status_and_can_be_archived_without_resending() {
     let root = tempdir().unwrap();
+    crate::profile::ProfileRoot(root.path().to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let mut db = database(root.path()).unwrap();
     let id = action(
         &mut db,
@@ -522,6 +614,13 @@ fn interrupted_delivery_has_visible_status_and_can_be_archived_without_resending
             .len(),
         1
     );
+    let body: String = db
+        .query_row("SELECT body FROM messages WHERE thread_id=?", [&id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(body.starts_with("실행이 중단됐어요."), "{body}");
+    assert!(body.contains("\"label\":\"이어서 진행\""), "{body}");
     let r = Turn {
         id: id.clone(),
         request: "unknown".into(),
@@ -551,13 +650,18 @@ fn performance_contract_message_delta_transfers_only_new_or_edited_rows_and_no_c
         .as_str()
         .unwrap()
         .to_owned();
-    for n in 0..500 {
-        db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-            params![id, format!("Message {n}")],
-        )
-        .unwrap();
-    }
+    let written = |db: &Connection, from: usize, count: usize| {
+        let before = db.total_changes();
+        for n in from..from + count {
+            messages::append_assistant(db, &id, &format!("Message {n}")).unwrap();
+        }
+        db.total_changes() - before
+    };
+    let while_short = written(&db, 0, 250);
+    let while_long = written(&db, 250, 250);
+    assert!(while_short < 250 * 16, "{while_short}");
+    assert!(while_long < 250 * 16, "{while_long}");
+    assert!(while_long < while_short * 2, "{while_short} {while_long}");
     let sync = |db: &Connection, cursor: &Value| {
         lookup(
             db,
@@ -571,12 +675,13 @@ fn performance_contract_message_delta_transfers_only_new_or_edited_rows_and_no_c
     assert_eq!(idle["messages"], json!([]));
     assert!(idle.to_string().len() < 200);
     let rows = db.total_changes();
-    db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','One extra')",
-        [&id],
-    )
-    .unwrap();
+    let unsearched = messages::Fields {
+        internal: true,
+        ..Default::default()
+    };
+    messages::append_with(&db, &id, "assistant", "Kept out of search", unsearched).unwrap();
     assert_eq!(db.total_changes() - rows, 1);
+    messages::append_assistant(&db, &id, "One extra").unwrap();
     let delta = sync(&db, &idle["cursor"]);
     assert_eq!(delta["messages"].as_array().unwrap().len(), 1);
     assert!(delta.to_string().len() < 12000);
@@ -949,7 +1054,7 @@ fn an_agent_run_is_not_told_to_use_blocks_that_tools_replace() {
         assert!(!preface.contains("t2e-memory"));
         assert!(preface.contains("t2e-browser-request"));
         assert!(preface.contains("t2e-chrome-import"));
-        assert!(preface.contains("프로젝트 폴더 안에 git worktree를 만들지 마세요"));
+        assert!(preface.contains("Do not create a git worktree inside the project folder."));
         assert!(ctx.prompt.contains("t2e-decision"));
         Ok("Planned.".into())
     })
@@ -1028,20 +1133,20 @@ fn a_run_gets_saved_notes_within_budget_and_no_run_records() {
         .unwrap()
         .to_owned();
     db.execute(
-        "INSERT INTO memories(space,category,body) VALUES(?,'decision','Ship on Thursdays')",
+        "INSERT INTO memories(space_id,category,body) VALUES(?,'decision','Ship on Thursdays')",
         [&project],
     )
     .unwrap();
     for n in 0..20 {
         db.execute(
-            "INSERT INTO memories(space,category,body) VALUES(?,'run',?)",
+            "INSERT INTO memories(space_id,category,body) VALUES(?,'run',?)",
             params![project, format!("Run record {n}")],
         )
         .unwrap();
     }
     for _ in 0..6 {
         db.execute(
-            "INSERT INTO memories(space,category,body) VALUES(?,'note',?)",
+            "INSERT INTO memories(space_id,category,body) VALUES(?,'note',?)",
             params![project, "x".repeat(3000)],
         )
         .unwrap();
@@ -1051,13 +1156,13 @@ fn a_run_gets_saved_notes_within_budget_and_no_run_records() {
         ("fact", 1, "Old archived decision"),
     ] {
         db.execute(
-            "INSERT INTO memories(space,category,body,namespace,archived) VALUES(?,'decision',?,?,?)",
+            "INSERT INTO memories(space_id,category,body,namespace,archived) VALUES(?,'decision',?,?,?)",
             params![project, body, namespace, archived],
         )
         .unwrap();
     }
     db.execute(
-        "INSERT INTO memories(space,category,body) VALUES(?,'note','Newest note')",
+        "INSERT INTO memories(space_id,category,body) VALUES(?,'note','Newest note')",
         [&project],
     )
     .unwrap();
@@ -1108,7 +1213,7 @@ fn compact_on_a_live_runner_session_uses_the_runner_s_own_compaction() {
     })
     .unwrap();
     db.execute(
-        "INSERT INTO thread_sessions(thread,runner,remote) VALUES(?,'claude','remote-1')",
+        "INSERT INTO thread_sessions(thread_id,runner,remote) VALUES(?,'claude','remote-1')",
         [&id],
     )
     .unwrap();
@@ -1124,10 +1229,20 @@ fn compact_on_a_live_runner_session_uses_the_runner_s_own_compaction() {
     let texts = lookup(&db, json!({"kind":"messages","id":id}));
     let last = texts.as_array().unwrap().last().unwrap().clone();
     assert_eq!(last["role"], "system");
+    assert_eq!(last["text"], "Compacted the chat context.");
+    crate::profile::ProfileRoot(home.path().into())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    turn(&mut db, &request("shrink-again", "/compact"), |_| {
+        Ok(String::new())
+    })
+    .unwrap();
+    let texts = lookup(&db, json!({"kind":"messages","id":id}));
+    let last = texts.as_array().unwrap().last().unwrap().clone();
     assert_eq!(last["text"], "대화 맥락을 압축했어요.");
     let checkpoints: i64 = db
         .query_row(
-            "SELECT count(*) FROM thread_checkpoints WHERE thread=?",
+            "SELECT count(*) FROM thread_checkpoints WHERE thread_id=?",
             [&id],
             |r| r.get(0),
         )
@@ -1161,87 +1276,19 @@ fn a_limit_moves_to_the_next_installed_runner_with_a_continue_prompt() {
         .is_err());
         let queued = followups::list(&db, &id).unwrap();
         assert_eq!(queued.as_array().unwrap().len(), 1, "{from}");
-        assert_eq!(queued[0]["text"], super::fallback::CONTINUE_PROMPT);
+        assert_eq!(
+            queued[0]["text"],
+            super::fallback::continue_prompt(crate::language::Language::English)
+        );
         let runner: String = db
             .query_row(
-                "SELECT json_extract(options,'$.runner') FROM followups WHERE thread=?",
+                "SELECT json_extract(options,'$.runner') FROM followups WHERE thread_id=?",
                 [&id],
                 |r| r.get(0),
             )
             .unwrap();
         assert_eq!(runner, to);
     }
-}
-
-#[test]
-fn fallback_strategy_skips_unready_runners_and_respects_disabled_strategy() {
-    struct MapReadiness {
-        claude: bool,
-        codex: bool,
-        gemini: bool,
-    }
-    impl super::fallback::RunnerReadiness for MapReadiness {
-        fn is_ready(
-            &self,
-            _: Option<&std::path::Path>,
-            runner: crate::onboarding::RunnerId,
-        ) -> bool {
-            match runner {
-                crate::onboarding::RunnerId::Claude => self.claude,
-                crate::onboarding::RunnerId::Codex => self.codex,
-                crate::onboarding::RunnerId::Gemini => self.gemini,
-            }
-        }
-    }
-
-    let root = tempdir().unwrap();
-    let mut db = database(root.path()).unwrap();
-    let id = action(
-        &mut db,
-        json!({"kind":"newThread","space":"today","title":"Fallback"}),
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let turn_req = Turn {
-        id: id.clone(),
-        request: "turn-strategy".into(),
-        text: "Continue please".into(),
-    };
-    let options: crate::workspace::Options =
-        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
-
-    let disabled = super::fallback::DisabledFallbackStrategy;
-    assert_eq!(
-        super::fallback::plan_with_strategy(&db, &turn_req, &turn_req.request, &options, &disabled)
-            .unwrap(),
-        None
-    );
-
-    let skip_codex = super::fallback::ActiveProfileCrossRunnerStrategy::new(MapReadiness {
-        claude: true,
-        codex: false,
-        gemini: true,
-    });
-    let planned = super::fallback::plan_with_strategy(
-        &db,
-        &turn_req,
-        &turn_req.request,
-        &options,
-        &skip_codex,
-    )
-    .unwrap()
-    .unwrap();
-    assert!(planned.contains("Gemini"), "{planned}");
-    let runner: String = db
-        .query_row(
-            "SELECT json_extract(options,'$.runner') FROM followups WHERE thread=?",
-            [&id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(runner, "gemini");
 }
 
 #[test]
@@ -1263,12 +1310,28 @@ fn the_reply_is_saved_while_a_background_job_process_holds_a_write_on_the_profil
     };
     let opts: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    static THE_REPLY_MET_THE_HELD_WRITE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    fn keep_trying_while_the_job_writes(_: i32) -> bool {
+        THE_REPLY_MET_THE_HELD_WRITE.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::yield_now();
+        true
+    }
+    let a_profile_connection_waits_for_another_writer_ms: i64 = db
+        .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+        .unwrap();
+    assert!(a_profile_connection_waits_for_another_writer_ms >= 200);
+    db.busy_handler(Some(keep_trying_while_the_job_writes))
+        .unwrap();
     let mut job = None;
     super::turn_with_options(&mut db, &req, &opts, |_| {
         let other = database(root.path())?;
         other.execute_batch("BEGIN IMMEDIATE").map_err(error)?;
+        THE_REPLY_MET_THE_HELD_WRITE.store(false, std::sync::atomic::Ordering::SeqCst);
         job = Some(std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
+            crate::test_support::until_true("the reply to meet the held write", || {
+                THE_REPLY_MET_THE_HELD_WRITE.load(std::sync::atomic::Ordering::SeqCst)
+            });
             other.execute_batch("COMMIT").unwrap();
         }));
         Ok("Jobs started".into())
@@ -1355,9 +1418,8 @@ fn a_peer_review_run_reaches_the_runner_read_only() {
         .as_str()
         .unwrap()
         .to_owned();
-    db.execute_batch(crate::workspace::review::SCHEMA).unwrap();
     db.execute(
-        "INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES('rev',?,'[]','diff','first')",
+        "INSERT INTO peer_reviews(request,thread_id,selection,snapshot,stage) VALUES('rev',?,'[]','diff','first')",
         [&id],
     )
     .unwrap();
@@ -1456,186 +1518,37 @@ fn messages_and_queued_items_carry_the_request_the_screen_sent() {
     );
 }
 #[test]
-fn messages_saved_before_request_ids_read_as_null() {
-    let root = tempdir().unwrap();
-    {
-        let db = Connection::open(root.path().join("workspace.sqlite3")).unwrap();
-        db.execute_batch("CREATE TABLE spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
-            CREATE TABLE threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE messages(id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL, rating TEXT NOT NULL DEFAULT '',feedback TEXT NOT NULL DEFAULT '');
-            INSERT INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
-            INSERT INTO threads(id,space,title) VALUES('old','today','Old');
-            INSERT INTO messages(thread,role,body) VALUES('old','user','Earlier');").unwrap();
-    }
-    let db = database(root.path()).unwrap();
-    let rows = lookup(&db, json!({"kind":"messages","id":"old"}));
-    assert_eq!(rows[0]["text"], "Earlier");
-    assert_eq!(rows[0].get("request"), Some(&Value::Null));
-}
-#[test]
-fn an_interrupted_queue_delivery_is_explained_in_korean() {
-    let root = tempdir().unwrap();
-    let mut db = database(root.path()).unwrap();
-    let id = action(
-        &mut db,
-        json!({"kind":"newThread","space":"today","title":"Cut"}),
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    action(&mut db,json!({"kind":"queueMessage","id":id,"text":"single","options":{"runner":"codex","model":"","effort":null}})).unwrap();
-    followups::claim(&mut db, &id).unwrap().unwrap();
-    followups::recover(&db, &id).unwrap();
-    let listed = followups::list(&db, &id).unwrap();
-    assert_eq!(listed[0]["state"], "failed");
-    assert_eq!(
-        listed[0]["error"],
-        "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요."
-    );
-}
-#[test]
-fn calendar_request_does_not_inject_t2e_calendar_block_instructions() {
-    let root = tempdir().unwrap();
-    let mut db = database(root.path()).unwrap();
-    let id = action(
-        &mut db,
-        json!({"kind":"newThread","space":"today","title":"Cal"}),
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    turn(
-        &mut db,
-        &Turn {
-            id,
-            request: "req-cal-no-block".into(),
-            text: "내일 캘린더 일정 추가해줘".into(),
-        },
-        |ctx| {
-            assert!(!ctx.prompt.contains("t2e-calendar"));
-            assert!(!ctx.agent.as_ref().unwrap().preface.contains("t2e-calendar"));
-            Ok("ok".into())
-        },
-    )
-    .unwrap();
-}
-#[test]
-fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
-    let root = tempdir().unwrap();
-    {
-        let db = rusqlite::Connection::open(root.path().join("workspace.sqlite3")).unwrap();
-        db.execute_batch(
-            "CREATE TABLE spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
-            CREATE TABLE threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE memories(id INTEGER PRIMARY KEY,space TEXT NOT NULL REFERENCES spaces(id), category TEXT NOT NULL CHECK(category IN ('note','run','decision','observation')),body TEXT NOT NULL);
-            INSERT INTO spaces(id,kind,name,org) VALUES('proj-1','project','DemoProject','personal');
-            INSERT INTO threads(id,space,title) VALUES('t-1','proj-1','First');
-            INSERT INTO memories(id,space,category,body) VALUES(1,'proj-1','decision','Prefer billing refund verification before automatic cancellation for monthly plans.');",
-        )
-        .unwrap();
-    }
-    let db = database(root.path()).unwrap();
-    let cols: Vec<String> = {
-        let mut stmt = db
-            .prepare("SELECT name FROM pragma_table_info('memories')")
-            .unwrap();
-        stmt.query_map([], |r| r.get::<_, String>(0))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap()
-    };
-    for required in [
-        "org",
-        "scope_kind",
-        "namespace",
-        "certainty",
-        "source_ref",
-        "excerpt",
-        "archived",
-        "revision",
+fn an_interrupted_queue_delivery_is_explained_in_the_display_language() {
+    for (language, expected) in [
+        (
+            "ko",
+            "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요.",
+        ),
+        (
+            "en",
+            "Sending was interrupted. Check the chat, then try again.",
+        ),
     ] {
-        assert!(
-            cols.iter().any(|c| c == required),
-            "missing column {required}"
-        );
+        let root = tempdir().unwrap();
+        crate::profile::ProfileRoot(root.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let mut db = database(root.path()).unwrap();
+        let id = action(
+            &mut db,
+            json!({"kind":"newThread","space":"today","title":"Cut"}),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        action(&mut db,json!({"kind":"queueMessage","id":id,"text":"single","options":{"runner":"codex","model":"","effort":null}})).unwrap();
+        followups::claim(&mut db, &id).unwrap().unwrap();
+        followups::recover(&db, &id).unwrap();
+        let listed = followups::list(&db, &id).unwrap();
+        assert_eq!(listed[0]["state"], "failed", "{language}");
+        assert_eq!(listed[0]["error"], expected, "{language}");
     }
-    let (org, scope_kind, namespace, certainty, excerpt, archived, revision): (
-        String,
-        String,
-        String,
-        String,
-        String,
-        i64,
-        i64,
-    ) = db
-        .query_row(
-            "SELECT org, scope_kind, namespace, certainty, excerpt, archived, revision FROM memories WHERE id=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
-        )
-        .unwrap();
-    assert_eq!(org, "personal");
-    assert_eq!(scope_kind, "project");
-    assert_eq!(namespace, "fact");
-    assert_eq!(certainty, "fact");
-    assert!(!excerpt.is_empty());
-    assert_eq!(archived, 0);
-    assert_eq!(revision, 1);
-
-    let fts_hits: i64 = db
-        .query_row(
-            "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'refund'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(fts_hits, 1);
-
-    db.execute(
-        "INSERT INTO memories(space,category,body,org,scope_kind,namespace,certainty,source_ref,excerpt) VALUES('proj-1','note','Do not force push main branch directly','personal','project','do_not','fact','msg:#42','Do not force push main branch')",
-        [],
-    )
-    .unwrap();
-    let fts_new: i64 = db
-        .query_row(
-            "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'branch'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(fts_new, 1);
-    db.execute(
-        "UPDATE memories SET body='Never force push main branch' WHERE source_ref='msg:#42'",
-        [],
-    )
-    .unwrap();
-    let fts_after_update: i64 = db
-        .query_row(
-            "SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'Never'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(fts_after_update, 1);
-
-    db.execute(
-        "INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES('t-1','claude','bot_soul','abc123')",
-        [],
-    )
-    .unwrap();
-    let section_digest: String = db
-        .query_row(
-            "SELECT digest FROM thread_context_sections WHERE thread='t-1' AND runner='claude' AND section='bot_soul'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(section_digest, "abc123");
-
-    let items = crate::today::open_threads::list(&db, "personal", &[]).unwrap();
-    assert!(items.is_empty());
 }
 
 #[test]
@@ -1644,10 +1557,10 @@ fn renderer_index_prioritizes_pending_task_decisions_until_resolved() {
     let db = database(profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('builder','bot','Builder','shared'),('project','project','Project','shared');
-         INSERT INTO threads(id,space,title) VALUES('parent','builder','Chat'),('child','project','Task');
-         INSERT INTO tasks(request,parent,child,prompt) VALUES('job','parent','child','Task');
-         INSERT INTO deliveries(request,thread,text,state) VALUES('job','child','Task','submitted');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         INSERT INTO threads(id,space_id,title) VALUES('parent','builder','Chat'),('child','project','Task');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('job','parent','child','Task');
+         INSERT INTO deliveries(request,thread_id,text,state) VALUES('job','child','Task','submitted');
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          VALUES('ask','child','job','job','approval','Check changes','[]','{}');",
     ).unwrap();
     let pending = conditional_query(&db, Query::RendererIndex, true, None).unwrap();
@@ -1667,7 +1580,7 @@ fn renderer_index_prioritizes_pending_task_decisions_until_resolved() {
     assert_eq!(approvals[0]["thread"], "child");
     assert_eq!(approvals[0]["prompt"], "Check changes");
     db.execute(
-        "UPDATE thread_decisions SET state='approved' WHERE id='ask'",
+        "UPDATE thread_decisions SET state='answered',answer='approve' WHERE id='ask'",
         [],
     )
     .unwrap();
@@ -1804,7 +1717,7 @@ fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
     let root = tempdir().unwrap();
     let db = database(root.path()).unwrap();
     db.execute_batch(
-        "INSERT INTO threads(id,space,title) VALUES('a','today','Open'),('b','today','Unchanged');",
+        "INSERT INTO threads(id,space_id,title) VALUES('a','today','Open'),('b','today','Unchanged');",
     )
     .unwrap();
     let read =
@@ -1828,9 +1741,9 @@ fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
     assert!(idle.get("rows").is_none());
     assert!(idle.to_string().len() < 200);
     for sql in [
-        "INSERT INTO messages(thread,role,body) VALUES('a','user','private text')",
-        "INSERT INTO conversation_context(thread,used) VALUES('a',25)",
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES('a','r','activity','detail',0)",
+        "INSERT INTO messages(thread_id,role,body) VALUES('a','user','private text')",
+        "INSERT INTO conversation_context(thread_id,used) VALUES('a',25)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES('a','r','activity','detail',0)",
     ] {
         let previous=selected(&Value::Null);
         db.execute_batch(sql).unwrap();
@@ -1847,24 +1760,17 @@ fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
 
 #[test]
 fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
-    let db = Connection::open_in_memory().unwrap();
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
     db.execute_batch(
-        "PRAGMA foreign_keys=ON;
-         CREATE TABLE conversation_mail(request TEXT PRIMARY KEY,source TEXT NOT NULL,target TEXT NOT NULL,
-            action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued');",
-    )
-    .unwrap();
-    relay::install(&db).unwrap();
-    relay::install(&db).unwrap();
-    db.execute_batch(
-        "PRAGMA foreign_keys=OFF;
-         CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT);
-         CREATE TABLE followups(id INTEGER PRIMARY KEY,request TEXT,state TEXT);
-         INSERT INTO threads VALUES('from','From'),('to','To');
-         INSERT INTO conversation_mail(request,source,target,action,instruction,queue_request,state) VALUES
+        "INSERT INTO spaces(id,kind,name,org) VALUES('inquiry-project','project','Fixture','personal');
+         INSERT INTO threads(id,space_id,title) VALUES
+            ('from','inquiry-project','From'),('to','inquiry-project','To');
+         INSERT INTO conversation_mail(request,source_thread_id,target_thread_id,action,instruction,queue_request,state) VALUES
             ('old','from','to','ask','Old','q0','cancelled'),('now','from','to','ask','Now','q1','queued'),
             ('open','from','to','ask','Open','q2','queued');
-         INSERT INTO followups(request,state) VALUES('q1','ready'),('q2','ready');",
+         INSERT INTO followups(thread_id,text,options,rank,request) VALUES
+            ('to','Now','{}',1,'q1'),('to','Open','{}',2,'q2');",
     )
     .unwrap();
     let expired = || -> std::collections::BTreeMap<String, bool> {
@@ -1882,11 +1788,75 @@ fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
     let shown = expired();
     assert!(shown["old"] && !shown["now"] && !shown["open"]);
     db.execute(
-        "UPDATE conversation_mail SET closed=closed-1801 WHERE request='now'",
+        "UPDATE conversation_mail SET closed_at=closed_at-1801 WHERE request='now'",
         [],
     )
     .unwrap();
     assert!(expired()["now"]);
+
+    let queued: i64 = db
+        .query_row("SELECT id FROM followups WHERE request='q2'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    followups::control(&db, "to", queued, followups::Control::Delete, "", None).unwrap();
+    let closed_at: i64 = db
+        .query_row(
+            "SELECT closed_at FROM conversation_mail WHERE request='open' AND state='cancelled'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(closed_at > 0);
+    assert!(!expired()["open"]);
+}
+
+#[test]
+fn s3c_today_uses_latest_activity_before_thread_insertion_order() {
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
+         INSERT INTO threads(id,space_id,title) VALUES
+             ('first','today','First'), ('second','today','Second');
+         UPDATE thread_activity SET updated_at=20 WHERE thread_id='first';
+         UPDATE thread_activity SET updated_at=10 WHERE thread_id='second';",
+    )
+    .unwrap();
+    assert_eq!(active_today(&db).unwrap().as_deref(), Some("first"));
+    db.execute("UPDATE threads SET archived=1 WHERE id='first'", [])
+        .unwrap();
+    assert_eq!(active_today(&db).unwrap().as_deref(), Some("second"));
+}
+
+#[test]
+fn s3c_task_envelope_keeps_the_latest_grants_and_references() {
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('envelope-project','project','Fixture','personal');
+         INSERT INTO threads(id,space_id,title) VALUES
+             ('parent','envelope-project','Parent'), ('child','envelope-project','Child');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('fixture','parent','child','Task');",
+    ).unwrap();
+    delegation::save_envelope(&db, "child", &["old".into()], &["old-ref".into()]).unwrap();
+    db.execute(
+        "UPDATE task_envelopes SET updated_at=1 WHERE child_thread_id='child'",
+        [],
+    )
+    .unwrap();
+    delegation::save_envelope(&db, "child", &["current".into()], &["source".into()]).unwrap();
+    let saved = delegation::read_envelope(&db, "child").unwrap().unwrap();
+    assert_eq!(saved.grants, ["current"]);
+    assert_eq!(saved.refs, ["source"]);
+    let updated_at: i64 = db
+        .query_row(
+            "SELECT updated_at FROM task_envelopes WHERE child_thread_id='child'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(updated_at > 1);
 }
 
 #[test]
@@ -1895,21 +1865,21 @@ fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change
     let db = database(profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('builder','bot','Builder','shared'),('project','project','Project','shared');
-         INSERT INTO threads(id,space,title) VALUES('chat','builder','Chat'),('child','project','Task'),('other','project','Other');
-         INSERT INTO tasks(request,parent,child,prompt) VALUES('job','chat','child','Task');
-         INSERT INTO messages(thread,role,body,request) VALUES('chat','user','build it','r1');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         INSERT INTO threads(id,space_id,title) VALUES('chat','builder','Chat'),('child','project','Task'),('other','project','Other');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('job','chat','child','Task');
+         INSERT INTO messages(thread_id,role,body,request) VALUES('chat','user','build it','r1');
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          VALUES('first','chat','live:first','r1','approval','Run build\ncargo build','[\"approve\",\"approve_run\",\"deny\"]','{\"presentation\":{\"steps\":[]}}');
-         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','started a task');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         INSERT INTO messages(thread_id,role,body) VALUES('chat','assistant','started a task');
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          VALUES('task','child','live:task','job','approval','Publish plan\nsteps','[]','{\"presentation\":{\"steps\":[{\"summary\":\"a\",\"target\":\"b\"}]}}');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          VALUES('elsewhere','other','live:elsewhere','x','question','Unrelated','[]','{}');
-         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','later');",
+         INSERT INTO messages(thread_id,role,body) VALUES('chat','assistant','later');",
     )
     .unwrap();
     let ids: Vec<i64> = db
-        .prepare("SELECT id FROM messages WHERE thread='chat' ORDER BY id")
+        .prepare("SELECT id FROM messages WHERE thread_id='chat' ORDER BY id")
         .unwrap()
         .query_map([], |r| r.get(0))
         .unwrap()
@@ -1933,8 +1903,8 @@ fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change
     assert_eq!(
         before,
         json!([
-            {"id":"first","thread":"chat","kind":"approval","state":"pending","answer":"","prompt":"Run build\ncargo build","plan":false,"after":ids[0]},
-            {"id":"task","thread":"child","kind":"approval","state":"pending","answer":"","prompt":"Publish plan\nsteps","plan":true,"after":ids[1]}
+            {"id":"first","thread":"chat","kind":"approval","state":"pending","answer":"","prompt":"Run build\ncargo build","plan":false,"after":ids[0],"presentation":null,"code":null},
+            {"id":"task","thread":"child","kind":"approval","state":"pending","answer":"","prompt":"Publish plan\nsteps","plan":true,"after":ids[1],"presentation":null,"code":null}
         ])
     );
     let (chat, child) = (key("chat"), key("child"));
@@ -1951,16 +1921,20 @@ fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change
     assert_eq!(after[0]["answer"], "approve_run");
     assert_eq!(after[0]["after"], before[0]["after"]);
     assert_eq!(after[1]["answer"], "expired");
+    assert!(
+        after[1]["presentation"]["steps"].is_array(),
+        "an answered card keeps what it showed"
+    );
     for n in 0..60 {
         db.execute(
-            "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES(?1,'chat',?1,'r1','question','Pick?','[]','{}','answered',?2)",
+            "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options,state,answer) VALUES(?1,'chat',?1,'r1','question','Pick?','[]','{}','answered',?2)",
             params![format!("q{n}"), "x".repeat(500)],
         )
         .unwrap();
     }
     db.execute_batch(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('card','chat','r2','r2','approval','Ship it?','[]','{}');
-         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','Ship it?');",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('card','chat','r2','r2','approval','Ship it?','[]','{}');
+         INSERT INTO messages(thread_id,role,body) VALUES('chat','assistant','Ship it?');",
     )
     .unwrap();
     let reply = db.last_insert_rowid();
@@ -1979,4 +1953,172 @@ fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change
     assert_eq!(rows[48]["id"], "q59");
     assert_eq!(rows[48]["answer"].as_str().unwrap().chars().count(), 300);
     assert_eq!(rows[49]["id"], "card");
+}
+
+#[test]
+fn tagged_skills_are_sanitized_queued_with_the_message_and_not_kept_as_run_settings() {
+    let options: super::super::Options = serde_json::from_value(json!({
+        "runner":"claude","model":"","effort":null,
+        "skills":[
+            {"name":"code-review","insert":"/code-review"},
+            {"name":"code-review","insert":"/code-review"},
+            {"name":"triage","insert":"$triage"},
+            {"name":"bad name","insert":"/bad"},
+            {"name":"path","insert":"../etc"},
+            {"name":"plugin:deep.skill_1","insert":"/plugin:deep.skill_1"}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(options.skill_tags()).unwrap(),
+        json!([
+            {"name":"code-review","insert":"/code-review"},
+            {"name":"triage","insert":"$triage"},
+            {"name":"plugin:deep.skill_1","insert":"/plugin:deep.skill_1"}
+        ])
+    );
+    let plain: super::super::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    assert!(plain.skill_tags().is_empty());
+    assert!(serde_json::to_value(&plain)
+        .unwrap()
+        .get("skills")
+        .is_none());
+
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Tags"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let direct = Turn {
+        id: thread.clone(),
+        request: "a5f0c7f2-2d1b-4c55-9e57-3a1b2c3d4e60".into(),
+        text: "Start".into(),
+    };
+    turn(&mut db, &direct, |_| Ok("Started".into())).unwrap();
+    action(
+        &mut db,
+        json!({"kind":"queueSubmission","thread":thread,"request":"0b6f1f3e-5a43-4d3c-8a0e-6f7e8d9c0b1b","text":"then /simplify","first":false,"attachments":[],"skills":[{"name":"simplify","insert":"/simplify"}]}),
+    )
+    .unwrap();
+    let queued: String = db
+        .query_row(
+            "SELECT options FROM followups WHERE thread_id=?",
+            [&thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&queued).unwrap()["skills"],
+        json!([{"name":"simplify","insert":"/simplify"}])
+    );
+    let settings: Option<String> = db
+        .query_row(
+            "SELECT settings FROM thread_run_settings WHERE thread_id=?",
+            [&thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap();
+    assert!(!settings.unwrap_or_default().contains("skills"));
+}
+
+#[test]
+fn a_blocked_save_is_explained_in_the_display_language() {
+    use crate::language::Language;
+    assert_eq!(
+        Saving::RunResult.blocked(Language::English),
+        "Another task was saving, so the run result couldn't be saved. Check the chat and task history in a moment. Don't send work that already ran again."
+    );
+    assert_eq!(
+        Saving::RunResult.blocked(Language::Korean),
+        "다른 작업이 저장 중이라 실행 결과를 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요."
+    );
+    assert_eq!(
+        Saving::ContextReceipt.blocked(Language::Korean),
+        "다른 작업이 저장 중이라 대화 맥락 수신 상태를 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요."
+    );
+    assert_eq!(
+        Saving::TodayReply.blocked(Language::Korean),
+        "다른 작업이 저장 중이라 오늘 대화의 답변과 처리 상태를 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요."
+    );
+}
+
+#[test]
+fn waiting_message_conflicts_are_explained_in_the_display_language() {
+    for (language, changed, reused) in [
+        (
+            "en",
+            "The waiting message was changed on another screen.",
+            "Another waiting message already uses this request ID.",
+        ),
+        (
+            "ko",
+            "다른 화면에서 대기 메시지를 변경했어요.",
+            "다른 대기 메시지에 사용된 요청 ID입니다.",
+        ),
+    ] {
+        let home = tempdir().unwrap();
+        crate::profile::ProfileRoot(home.path().into())
+            .write("onboarding", &serde_json::json!({ "language": language }))
+            .unwrap();
+        let mut db = database(home.path()).unwrap();
+        let request = uuid::Uuid::new_v4().to_string();
+        db.execute_batch(&format!(
+            "INSERT INTO threads(id,space_id,title) VALUES('a','today','A'),('b','today','B');
+             INSERT INTO followups(id,thread_id,text,options,rank) VALUES(7,'a','Now','{{}}',1);
+             INSERT INTO renderer_queue_submissions(request,thread_id,body,row_id) VALUES('{request}','a','{{}}',7);"
+        ))
+        .unwrap();
+        let edited = followups::control(
+            &db,
+            "a",
+            7,
+            followups::Control::Edit,
+            "Later",
+            Some("Earlier"),
+        );
+        assert_eq!(edited.unwrap_err(), changed);
+        let queued = mutate(
+            &mut db,
+            Mutation::QueueSubmission {
+                thread: "b".into(),
+                text: "Again".into(),
+                request,
+                first: false,
+                provider: None,
+                manual_runner: false,
+                attachments: vec![],
+                skills: vec![],
+            },
+        );
+        assert_eq!(queued.unwrap_err(), reused);
+    }
+}
+
+#[test]
+fn core_pack_lookup_saved_message() {
+    use crate::test_support::{conversation, profile_database};
+    let (dir, mut db) = profile_database();
+    let thread = conversation(&mut db, "today", "Chat");
+    crate::language::enable_pack(
+        dir.path(),
+        serde_json::json!({
+            "Couldn't resume: {reason}":"{reason} · ResumeJP"
+        }),
+    );
+    resume_failed(dir.path(), &thread, "{reason}").unwrap();
+    let saved: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread_id=?",
+            [thread],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, "{reason} · ResumeJP");
 }

@@ -368,3 +368,41 @@ test("answered decisions are sent only when they change and survive summary and 
   const hidden = (await client.read([])).sessions[0];
   assert.equal(hidden.decisions, answered.decisions);
 });
+
+test("stream sync preserves unchanged usage, bots and suggestions", async () => {
+  let n = 0;
+  const client = createWorkspaceSync(
+    async () =>
+      ({
+        ...response(n++),
+        reset: n === 1,
+        sessions: [
+          {
+            ...summary("a"),
+            activities: [],
+            settingsHistory: [],
+            approvals: [],
+            updatedAt: String(n),
+            usage: { used: 45 },
+          },
+        ],
+        bots: [
+          { id: "a", name: "A" },
+          { id: "b", name: String(n) },
+        ],
+        suggestions: [{ id: "x" }],
+        botsRevision: n,
+      }) as unknown as SyncResponse,
+  );
+  const a = await client.read();
+  const b = await client.read();
+  assert.deepEqual(
+    [
+      a.sessions[0].usage === b.sessions[0].usage,
+      a.bots?.[0] === b.bots?.[0],
+      a.bots?.[1] === b.bots?.[1],
+      a.suggestions === b.suggestions,
+    ],
+    [true, true, false, true],
+  );
+});

@@ -13,6 +13,7 @@ body:
     id: feature
     attributes:
       label: 화면 또는 기능 ID
+      description: 기능 ID는 SPEC.md에 있어요. 모르면 화면 이름만 적어도 돼요.
       placeholder: "예: 오늘 화면의 캘린더 / F05-05"
     validations:
       required: true

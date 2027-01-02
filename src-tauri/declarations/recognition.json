@@ -1,0 +1,513 @@
+{
+  "open_suggestion": {
+    "ko": [
+      "제안 보기"
+    ],
+    "en": [
+      "open suggestion"
+    ]
+  },
+  "daily_briefing": {
+    "ko": [
+      "오늘 브리핑",
+      "데일리 브리핑"
+    ],
+    "en": [
+      "daily briefing"
+    ]
+  },
+  "rule_markers": {
+    "ko": [
+      "금지",
+      "지 말",
+      "말 것",
+      "않는다",
+      "항상",
+      "반드시",
+      "절대",
+      "제한",
+      "규칙",
+      "원칙",
+      "교훈",
+      "주의",
+      "안 한다",
+      "않기",
+      "무조건",
+      "다음부터"
+    ],
+    "en": []
+  },
+  "template_markers": {
+    "ko": [
+      "형식",
+      "템플릿",
+      "예시",
+      "양식",
+      "서식"
+    ],
+    "en": []
+  },
+  "soft_markers": {
+    "ko": [
+      "말기",
+      "선호",
+      "피드백",
+      "싫어",
+      "원한다",
+      "기본값"
+    ],
+    "en": []
+  },
+  "rule_words": {
+    "ko": [],
+    "en": [
+      "never",
+      "always",
+      "must",
+      "lesson",
+      "lessons",
+      "rule",
+      "rules",
+      "template",
+      "example",
+      "format"
+    ]
+  },
+  "rule_phrases": {
+    "ko": [],
+    "en": [
+      "do not",
+      "don't"
+    ]
+  },
+  "completion_markers": {
+    "ko": [
+      "완료",
+      "머지됨",
+      "배포됨",
+      "반영됨",
+      "끝남",
+      "진행 중",
+      "진행중",
+      "대기 중",
+      "대기중",
+      "보류"
+    ],
+    "en": [
+      "in progress",
+      "blocked"
+    ]
+  },
+  "completion_words": {
+    "ko": [],
+    "en": [
+      "done",
+      "merged",
+      "shipped",
+      "deployed",
+      "blocked"
+    ]
+  },
+  "strong_markers": {
+    "ko": [
+      "완료",
+      "머지",
+      "배포",
+      "발송",
+      "제출",
+      "끝냄",
+      "출시",
+      "진행 중",
+      "진행중",
+      "미완"
+    ],
+    "en": []
+  },
+  "weak_markers": {
+    "ko": [
+      "확인",
+      "저장",
+      "보고",
+      "대기",
+      "확정",
+      "반영",
+      "종료",
+      "마감"
+    ],
+    "en": []
+  },
+  "status_words": {
+    "ko": [],
+    "en": [
+      "done",
+      "merged",
+      "deployed",
+      "shipped",
+      "released",
+      "completed",
+      "finished",
+      "submitted",
+      "reported",
+      "pending",
+      "fixed",
+      "verified"
+    ]
+  },
+  "status_starts": {
+    "ko": [
+      "남은 일",
+      "미완",
+      "결정 대기",
+      "진행 중",
+      "다음 할 일"
+    ],
+    "en": [
+      "todo"
+    ]
+  },
+  "month_units": {
+    "ko": [
+      "월"
+    ],
+    "en": []
+  },
+  "day_units": {
+    "ko": [
+      "일"
+    ],
+    "en": []
+  },
+  "stale_markers": {
+    "ko": [
+      "남음:",
+      "남은 일:",
+      "로컬 미커밋",
+      "기존 실패 테스트"
+    ],
+    "en": [
+      "pr #"
+    ]
+  },
+  "prohibitions": {
+    "ko": [
+      "금지",
+      "말 것",
+      "하지 말",
+      "않는다"
+    ],
+    "en": [
+      "don't",
+      "never "
+    ]
+  },
+  "review_pass": {
+    "ko": [
+      "통과",
+      "문제 없음",
+      "이상 없음"
+    ],
+    "en": [
+      "pass",
+      "passed"
+    ]
+  },
+  "review_fix": {
+    "ko": [
+      "수정 필요",
+      "수정",
+      "보완 필요"
+    ],
+    "en": [
+      "fix",
+      "needs_fix"
+    ]
+  },
+  "verdict_labels": {
+    "ko": [
+      "판정",
+      "점검 결과",
+      "결과",
+      "결론"
+    ],
+    "en": [
+      "verdict"
+    ]
+  },
+  "design_requests": {
+    "ko": [
+      "설계"
+    ],
+    "en": [
+      "design"
+    ]
+  },
+  "output_words": {
+    "ko": [
+      "저장",
+      "출력",
+      "제작",
+      "결과",
+      "생성",
+      "만들",
+      "작성",
+      "수정",
+      "내보",
+      "옮겨",
+      "작업 폴더",
+      "작업 경로"
+    ],
+    "en": [
+      "write",
+      "save",
+      "output",
+      "export",
+      "create",
+      "render",
+      "generate",
+      "edit",
+      "modify",
+      "mkdir",
+      "touch",
+      "copy to",
+      "move to",
+      " >",
+      "-o "
+    ]
+  },
+  "input_words": {
+    "ko": [
+      "참고",
+      "참조",
+      "읽",
+      "입력",
+      "원본",
+      "확인",
+      "분석",
+      "비교"
+    ],
+    "en": [
+      "read",
+      "input",
+      "reference",
+      "from ",
+      "inspect",
+      "analy",
+      "compare"
+    ]
+  },
+  "destination_particles": {
+    "ko": [
+      "에",
+      "로",
+      "으로",
+      "을",
+      "를"
+    ],
+    "en": []
+  },
+  "path_particles": {
+    "ko": [
+      "에서",
+      "으로",
+      "에",
+      "로",
+      "을",
+      "를",
+      "은",
+      "는"
+    ],
+    "en": []
+  },
+  "connection_requests": {
+    "ko": [
+      "깃허브연결해줘",
+      "github연결해줘",
+      "깃허브연결",
+      "github연결",
+      "깃허브연결해주세요",
+      "github연결해주세요"
+    ],
+    "en": [
+      "connectgithub"
+    ]
+  },
+  "auto_names": {
+    "ko": [
+      "오토모드",
+      "자동모드"
+    ],
+    "en": [
+      "automode"
+    ]
+  },
+  "auto_refusals": {
+    "ko": [
+      "끄",
+      "꺼",
+      "해제",
+      "말고",
+      "하지마"
+    ],
+    "en": [
+      "off",
+      "don't",
+      "?"
+    ]
+  },
+  "auto_requests": {
+    "ko": [
+      "켜",
+      "해줘",
+      "로해",
+      "바꿔",
+      "돌려"
+    ],
+    "en": [
+      "turnon",
+      "enable"
+    ]
+  },
+  "html_placeholders": {
+    "ko": [
+      "html 지원",
+      "html 형식"
+    ],
+    "en": [
+      "supports html",
+      "html version",
+      "html only",
+      "html-formatted",
+      "html rendering"
+    ]
+  },
+  "recruiting_terms": {
+    "ko": [
+      "채용",
+      "구인",
+      "공고",
+      "포지션",
+      "리크루터",
+      "면접",
+      "지원서"
+    ],
+    "en": [
+      "hiring",
+      "recruiter",
+      "job alert",
+      "job opening",
+      "job offer"
+    ]
+  },
+  "secret_apps": {
+    "ko": [
+      "키체인 접근",
+      "암호"
+    ],
+    "en": [
+      "securityagent",
+      "keychain access",
+      "passwords"
+    ]
+  },
+  "own_apps": {
+    "ko": [
+      "티투이"
+    ],
+    "en": [
+      "t2e"
+    ]
+  },
+  "secret_bundle_ids": {
+    "ko": [],
+    "en": [
+      "com.apple.securityagent",
+      "com.apple.keychainaccess",
+      "com.apple.passwords"
+    ]
+  },
+  "development_apps": {
+    "ko": [],
+    "en": [
+      "t2e.dev"
+    ]
+  },
+  "setting_on": {
+    "ko": [
+      "켜기",
+      "켜",
+      "켬",
+      "켜짐"
+    ],
+    "en": [
+      "on",
+      "true",
+      "yes"
+    ]
+  },
+  "setting_off": {
+    "ko": [
+      "끄기",
+      "꺼",
+      "끔",
+      "꺼짐"
+    ],
+    "en": [
+      "off",
+      "false",
+      "no"
+    ]
+  },
+  "setting_none": {
+    "ko": [
+      "없음"
+    ],
+    "en": [
+      "none"
+    ]
+  },
+  "sleep_off": {
+    "ko": [
+      "끄기",
+      "없음"
+    ],
+    "en": [
+      "off"
+    ]
+  },
+  "preset_delete": {
+    "ko": [
+      "삭제"
+    ],
+    "en": [
+      "delete"
+    ]
+  },
+  "intent_particles": {
+    "ko": [
+      "에서",
+      "으로",
+      "에게",
+      "까지",
+      "부터",
+      "을",
+      "를",
+      "이",
+      "가",
+      "은",
+      "는",
+      "로",
+      "에",
+      "도"
+    ],
+    "en": []
+  },
+  "setting_auto": {
+    "ko": [
+      "자동",
+      "기본값"
+    ],
+    "en": [
+      "default"
+    ]
+  }
+}

@@ -2,9 +2,11 @@
 mod conversation_file_tests;
 pub mod creative;
 mod disk;
+pub(crate) mod health;
 pub(crate) mod made_media;
 pub(crate) mod maintenance;
 pub(crate) mod media;
+pub(crate) mod media_database;
 pub mod media_host;
 #[cfg(test)]
 mod media_tests;
@@ -21,7 +23,7 @@ mod tauri_update;
 mod tests;
 
 use crate::profile::ProfileRoot;
-use chrono::{Local, Timelike};
+use chrono::Timelike;
 use disk::{Report, Result};
 use power::{Mode, SleepSettings};
 use serde::Serialize;
@@ -30,7 +32,7 @@ use std::{
     sync::{Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 pub struct Maintenance {
@@ -77,8 +79,8 @@ impl PowerState {
             .map(|(mode, _)| mode)
             .unwrap_or_else(|| self.settings.mode(minute, self.jobs))
     }
-    fn update(&mut self, isolated: bool) -> Result<()> {
-        let now = Local::now();
+    fn update(&mut self, root: &std::path::Path, isolated: bool) -> Result<()> {
+        let now = crate::clock::moment().with_timezone(&crate::clock::user_zone(root));
         self.apply_at(
             (now.hour() * 60 + now.minute()) as u16,
             Instant::now(),
@@ -141,18 +143,34 @@ pub fn start_power_schedule(app: &AppHandle) {
     if isolated() {
         return;
     }
+    let opened = Instant::now();
     std::thread::spawn(move || loop {
         let state = app.state::<Maintenance>();
         let root = app.state::<ProfileRoot>();
+        if let Err(error) = crate::clock::refresh_user_zone(&root.0) {
+            eprintln!("Could not update the profile time zone: {error}");
+        }
         if let Ok(mut power) = state.power.lock() {
             if let Ok(config) = disk::load_or_default(&root.0, "sleep-settings.json") {
                 power.settings = config;
             }
-            if let Err(e) = power.update(false) {
+            if let Err(e) = power.update(&root.0, false) {
                 power.error = Some(e);
             }
         }
-        let secs = 60 - Local::now().second();
+        if opened.elapsed().as_secs() >= health::IDLE_SECONDS as u64 {
+            match health::inspect(&root.0, crate::clock::now()) {
+                Ok(Some(false)) => {
+                    let _ = app.emit("t2e:storage-check-failed", ());
+                }
+                Err(reason) => eprintln!("Workspace integrity check: {reason}"),
+                _ => (),
+            }
+        }
+        if let Err(error) = media_database::collect_daily(&root.0) {
+            eprintln!("Attachment cleanup: {error}");
+        }
+        let secs = 60 - crate::clock::moment().second();
         std::thread::sleep(Duration::from_secs(u64::from(secs)));
     });
 }
@@ -162,7 +180,7 @@ pub fn local_work(app: &AppHandle) -> LocalWork {
     let state = app.state::<Maintenance>();
     if let Ok(mut power) = state.power.lock() {
         power.jobs += 1;
-        if let Err(e) = power.update(isolated()) {
+        if let Err(e) = power.update(&app.state::<ProfileRoot>().0, isolated()) {
             power.error = Some(e);
         }
     }
@@ -173,7 +191,7 @@ impl Drop for LocalWork {
         let state = self.0.state::<Maintenance>();
         if let Ok(mut power) = state.power.lock() {
             power.jobs = power.jobs.saturating_sub(1);
-            if let Err(e) = power.update(isolated()) {
+            if let Err(e) = power.update(&self.0.state::<ProfileRoot>().0, isolated()) {
                 power.error = Some(e);
             }
         };
@@ -192,8 +210,9 @@ pub(crate) fn report(root: &std::path::Path) -> Result<Report> {
     Ok(report)
 }
 const REVIEW_SECONDS: i64 = 15 * 60;
-fn reviews(db: &rusqlite::Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS storage_reviews(ticket TEXT PRIMARY KEY,thread TEXT NOT NULL,selected TEXT NOT NULL,items TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM storage_reviews WHERE expires<unixepoch()")
+fn forget_expired(db: &rusqlite::Connection) -> Result<()> {
+    db.execute("DELETE FROM storage_reviews WHERE expires<unixepoch()", [])
+        .map(|_| ())
         .map_err(|e| e.to_string())
 }
 pub(crate) fn review(
@@ -203,11 +222,11 @@ pub(crate) fn review(
     selected: &[String],
 ) -> Result<serde_json::Value> {
     let plan = disk::preview(root, selected)?;
-    reviews(db)?;
+    forget_expired(db)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     let items = serde_json::to_value(&plan.items).map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT INTO storage_reviews VALUES(?,?,?,?,unixepoch()+?)",
+        "INSERT INTO storage_reviews(ticket,thread_id,selected,items,expires) VALUES(?,?,?,?,unixepoch()+?)",
         rusqlite::params![
             ticket,
             thread,
@@ -223,7 +242,7 @@ fn reviewed(
     db: &rusqlite::Connection,
     ticket: &str,
 ) -> Result<(Vec<String>, serde_json::Value, i64)> {
-    reviews(db)?;
+    forget_expired(db)?;
     let (selected, items, expires): (String, String, i64) = db
         .query_row(
             "SELECT selected,items,expires FROM storage_reviews WHERE ticket=? AND expires>=unixepoch()",
@@ -259,9 +278,24 @@ pub fn clean_reviewed(root: &std::path::Path, ticket: &str) -> Result<()> {
     }
     disk::clean(root, &plan)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize)]
+pub struct StorageReview {
+    items: Vec<disk::Item>,
+    expires: i64,
+}
+
 #[tauri::command(async)]
-pub fn storage_review(root: State<ProfileRoot>, ticket: String) -> Result<serde_json::Value> {
-    review_items(&root.0, &ticket)
+pub fn storage_review(root: State<ProfileRoot>, ticket: String) -> Result<StorageReview> {
+    storage_review_data(&root.0, &ticket)
+}
+fn storage_review_data(root: &std::path::Path, ticket: &str) -> Result<StorageReview> {
+    let db = crate::workspace::model::database(root)?;
+    let (_, items, expires) = reviewed(&db, ticket)?;
+    Ok(StorageReview {
+        items: serde_json::from_value(items).map_err(crate::err)?,
+        expires,
+    })
 }
 #[tauri::command(async)]
 pub fn storage_clean_reviewed(
@@ -279,6 +313,7 @@ pub fn storage_notice(root: State<ProfileRoot>, state: State<Maintenance>) -> Re
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PowerView {
     settings: SleepSettings,
     manual: Mode,
@@ -322,13 +357,18 @@ pub(crate) fn sleep_preference(
     ))
 }
 #[tauri::command(async)]
-pub fn sleep_manual(state: State<Maintenance>, mode: Mode, hour: bool) -> Result<PowerView> {
+pub fn sleep_manual(
+    root: State<ProfileRoot>,
+    state: State<Maintenance>,
+    mode: Mode,
+    hour: bool,
+) -> Result<PowerView> {
     let mut power = lock(&state.power)?;
     power.manual = (mode != Mode::Off).then_some((
         mode,
         hour.then(|| Instant::now() + Duration::from_secs(3600)),
     ));
-    power.update(isolated())?;
+    power.update(&root.0, isolated())?;
     power.error = None;
     Ok(view(&power))
 }
@@ -374,6 +414,22 @@ pub async fn release_status(app: AppHandle) -> Result<Option<String>> {
     }
 }
 
+pub(crate) fn hold_background_work(
+    root: &std::path::Path,
+) -> Result<crate::organizations::background::StartsHeld> {
+    let held = crate::organizations::background::hold_starts(root)?;
+    let db = crate::workspace::model::database(root)?;
+    if crate::workspace::migrations::live_workers(&db)? {
+        return Err(crate::language::Language::read(root)
+            .text(
+                "Update after the background work in progress finishes.",
+                "진행 중인 백그라운드 작업이 끝난 뒤 업데이트해 주세요.",
+            )
+            .into());
+    }
+    Ok(held)
+}
+
 #[tauri::command]
 pub async fn release_install(
     app: AppHandle,
@@ -384,8 +440,12 @@ pub async fn release_install(
         return Err("Updates are disabled for isolated profiles".into());
     }
     let _permit = InstallPermit::acquire(&state.distribution)?;
+    drop(hold_background_work(&app.state::<ProfileRoot>().0)?);
     let cfg = tauri_update::configured()?.ok_or("No release channel configured")?;
-    tauri_update::install(&app, &cfg, &version).await
+    tauri_update::install(&app, &cfg, &version, || {
+        hold_background_work(&app.state::<ProfileRoot>().0)
+    })
+    .await
 }
 
 pub(crate) fn release_status_for_tool() -> Result<Option<String>> {
@@ -409,6 +469,7 @@ pub(crate) fn install_release(version: &str) -> Result<()> {
 }
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SystemStatus {
     memory_bytes: Option<u64>,
     memory_used: Option<u64>,
@@ -652,4 +713,21 @@ mod assertion_acceptance {
             .unwrap();
         observe(display, (false, false));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn storage_review_keeps_the_original_items_and_expiration() {
+    let (profile, db) = crate::test_support::profile_database();
+    db.execute_batch(
+        "INSERT INTO threads(id,space_id,title) VALUES('fixture-thread','today','Fixture');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO storage_reviews(ticket,thread_id,selected,items,expires) VALUES('fixture','fixture-thread','[]',?,unixepoch()+60)",
+        [r#"[{"id":"fixture","bytes":20,"busy":false}]"#],
+    ).unwrap();
+    let old = review_items(profile.path(), "fixture").unwrap();
+    let typed = storage_review_data(profile.path(), "fixture").unwrap();
+    assert_eq!(serde_json::to_value(typed).unwrap(), old);
 }

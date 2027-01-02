@@ -10,7 +10,7 @@ fn project_repo_dir(
     let org: String = ctx
         .db
         .query_row(
-            "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
             [ctx.thread],
             |r| r.get(0),
         )
@@ -37,6 +37,40 @@ fn project_repo_dir(
 pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
     let operation = args["operation"].as_str().unwrap_or("").trim();
     let bot = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?;
+    if matches!(operation, "listFeatures" | "closeFeature") {
+        let project = args["projectId"]
+            .as_str()
+            .unwrap_or(
+                &ctx.db
+                    .query_row(
+                        "SELECT space_id FROM threads WHERE id=?1",
+                        [ctx.thread],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .map_err(error)?,
+            )
+            .to_owned();
+        project_repo_dir(ctx, bot.as_ref(), &project)?;
+        use crate::organizations::project_git;
+        if operation == "listFeatures" {
+            return Ok(
+                serde_json::json!({"features":project_git::list_features(ctx.db,&project)?}),
+            );
+        }
+        if ctx.read_only {
+            return Err("This conversation cannot close a feature.".into());
+        }
+        let id = args["featureId"]
+            .as_str()
+            .ok_or("Pass featureId to close a feature.")?;
+        if !project_git::list_features(ctx.db, &project)?
+            .iter()
+            .any(|item| item["id"] == id)
+        {
+            return Err("Choose an open feature in this project.".into());
+        }
+        return project_git::close_feature(ctx.root, ctx.db, id);
+    }
     let is_read = matches!(operation, "state" | "diff" | "changes" | "branches" | "log");
     if bot.is_some() && !is_read {
         return Err(

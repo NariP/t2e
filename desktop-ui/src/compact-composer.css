@@ -351,56 +351,6 @@
 .today-composer {
   position: relative;
 }
-.slash-menu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  right: 0;
-  max-height: min(320px, 40vh);
-  overflow: auto;
-  padding: 6px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 8px 30px var(--shadow-menu);
-  z-index: 40;
-}
-.slash-menu [role="option"] {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  align-items: stretch;
-  text-align: left;
-  width: 100%;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  padding: 8px 10px;
-  color: var(--foreground);
-  font-size: 12px;
-}
-.slash-menu [role="option"][aria-selected="true"],
-.slash-menu [role="option"]:hover {
-  background: var(--secondary);
-}
-.slash-menu [role="option"] > :is(span, [data-inline="span"]):first-child {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-.slash-menu strong {
-  font-size: 13px;
-  font-weight: 550;
-}
-.slash-menu :is(small, [data-inline="small"]),
-.slash-menu [role="option"] > :is(span, [data-inline="span"]) + :is(span, [data-inline="span"]) {
-  color: var(--muted-foreground);
-}
-.slash-menu :is(p, output:not([data-inline], [data-block])),
-.slash-menu .error-line {
-  font-size: 12px;
-  padding: 8px;
-}
 .connector-search {
   display: flex;
   align-items: center;
@@ -560,41 +510,6 @@
   .compact-composebar .composer-send-actions {
     margin-left: auto;
   }
-}
-.slash-menu {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  margin: 0;
-  overflow-x: hidden;
-}
-.slash-menu [role="option"] {
-  flex: none;
-  min-width: 0;
-  min-height: 56px;
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.slash-menu [role="option"] > :is(span, [data-inline="span"]):first-child {
-  flex-wrap: wrap;
-  column-gap: 8px;
-  row-gap: 2px;
-}
-.slash-menu strong {
-  flex: none;
-  font-size: 14px;
-  white-space: nowrap;
-}
-.slash-menu :is(small, [data-inline="small"]) {
-  font-size: 12px;
-  word-break: keep-all;
-}
-.slash-menu [role="option"] > :is(span, [data-inline="span"]) + :is(span, [data-inline="span"]) {
-  word-break: keep-all;
 }
 .session-pane-heading > .pane-drag-grip {
   flex-shrink: 0;

@@ -96,7 +96,7 @@ impl Logins {
             root,
             json!({"op":"get","id":connector,"context":{"organization":org}}),
         )?;
-        if row["bundle"]["manifest"]["provider"] != "telegram" {
+        if !super::services::phone_account(&row["bundle"]["manifest"]) {
             return Err("Select the Telegram connector in this organization".into());
         }
         let mut sessions = self
@@ -216,6 +216,17 @@ fn limit_consent(consent: &Value, target: Option<&str>) -> Result<Value, String>
         _ => Err("This conversation is outside the Telegram account's allowed scope.".into()),
     }
 }
+pub(super) fn request(
+    mut call: HttpAction,
+    mut send: impl FnMut(&HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    call.method = "MTPROTO";
+    send(&call)
+}
+const UNREAD_ENDPOINT: &str = "https://telegram.org/unread";
+pub(super) fn endpoint(origin: &str, path: &str) -> bool {
+    format!("{origin}{path}") == UNREAD_ENDPOINT
+}
 pub fn collect(bytes: &[u8], action: &HttpAction) -> Result<Value, String> {
     collect_with(bytes, action, |cap| transport::run("unread", cap, ""))
 }
@@ -224,7 +235,7 @@ pub fn collect_with(
     action: &HttpAction,
     read: impl FnOnce(&Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    if action.url.as_str() != "https://telegram.org/unread" || action.method != "MTPROTO" {
+    if action.url.as_str() != UNREAD_ENDPOINT || action.method != "MTPROTO" {
         return Err("Telegram account cannot be used for this endpoint.".into());
     }
     let mut cap: Value =
@@ -249,16 +260,34 @@ pub fn collect_with(
     )?;
     read(&cap)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, serde::Serialize)]
+pub struct TelegramChoice {
+    peer: String,
+    title: String,
+    #[serde(flatten)]
+    details: std::collections::BTreeMap<String, Value>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelegramProgress {
+    id: Uuid,
+    stage: String,
+    label: String,
+    choices: Vec<TelegramChoice>,
+}
+
 #[tauri::command]
 pub async fn telegram_account(
     root: tauri::State<'_, ProfileRoot>,
     organization: String,
     connector: Uuid,
     action: Action,
-) -> Result<Value, String> {
+) -> Result<Option<TelegramProgress>, String> {
     static LOGINS: OnceLock<Logins> = OnceLock::new();
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         LOGINS.get_or_init(Logins::default).handle(
             &path,
             &organization,
@@ -269,7 +298,8 @@ pub async fn telegram_account(
         )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 #[cfg(test)]
 #[path = "telegram/tests.rs"]

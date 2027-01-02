@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  CONFIRM_STATES,
   type ConfirmTicket,
   applyTicketOutcome,
+  confirmStates,
   confirmTicketId,
 } from "../src/lib/confirm-ticket.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 test("a confirm block opens a card only when it carries strictly a non-empty ticket id", () => {
   assert.equal(confirmTicketId('{"ticket":"t-1"}'), "t-1");
@@ -22,7 +23,9 @@ test("a confirm block opens a card only when it carries strictly a non-empty tic
 
 test("all six ticket states map to Korean labels and status tones", () => {
   assert.deepEqual(
-    Object.fromEntries(Object.entries(CONFIRM_STATES).map(([k, v]) => [k, [v.label, v.tone]])),
+    Object.fromEntries(
+      Object.entries(confirmStates(textFor("ko"))).map(([k, v]) => [k, [v.label, v.tone]]),
+    ),
     {
       pending: ["확인 대기", "warning"],
       running: ["실행 중", "info"],

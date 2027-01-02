@@ -91,16 +91,16 @@
   font-size: 13px;
   line-height: 1.6;
 }
-form:has(.voice-input[data-active="true"]) {
+form:not(.overlay-form):has(.voice-input[data-active="true"]) {
   border: 1px solid var(--border);
   border-radius: 28px;
   padding: 8px 10px;
   background: var(--card);
 }
-form:has(.voice-input[data-active="true"]) > :not(.compact-composebar) {
+form:not(.overlay-form):has(.voice-input[data-active="true"]) > :not(.compact-composebar) {
   display: none;
 }
-form:has(.voice-input[data-active="true"]) > .compact-composebar {
+form:not(.overlay-form):has(.voice-input[data-active="true"]) > .compact-composebar {
   margin: 0;
   padding: 0;
   width: 100%;

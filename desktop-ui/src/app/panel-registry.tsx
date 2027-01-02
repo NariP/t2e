@@ -1,5 +1,6 @@
 import type { Page } from "@/app/navigation";
 import {
+  BoardPanel,
   BotSidePanel,
   BrowserWorkspace,
   ChromePanel,
@@ -10,7 +11,6 @@ import {
   GoogleConnect,
   InsightsPanel,
   McpPanel,
-  PolishPanel,
   ProjectContextPanel,
   ProviderBalances,
   ReviewPanel,
@@ -20,7 +20,6 @@ import {
   SimulatorPanel,
   SkillManager,
   SubscriptionLimits,
-  SwarmBoardPanel,
   TaskPanel,
   TerminalPanel,
   WeatherPanel,
@@ -31,8 +30,7 @@ import { JournalPanel } from "@/components/journal-panel";
 import type { WorkSeed } from "@/components/project-workspace";
 import { SettingsPanel } from "@/components/settings-panel";
 import { UsageOverview } from "@/components/usage-panel";
-import { OrganizationLanguage } from "@/features/organizations/language";
-import { displayLanguage } from "@/lib/error-text";
+import { useText } from "@/features/organizations/language";
 import {
   type BuiltinPanelId,
   type PanelMeta,
@@ -85,18 +83,31 @@ const envImport =
   (id: "vault-import" | "vault-transfer"): PanelRender =>
   (p) => (
     <div className="tool-pane">
-      <OrganizationLanguage.Provider value={displayLanguage()}>
-        <EnvImport
-          key={`${id}:${p.org}`}
-          organization={p.org}
-          only={id === "vault-transfer" ? "transfer" : undefined}
-        />
-      </OrganizationLanguage.Provider>
+      <EnvImport
+        key={`${id}:${p.org}`}
+        organization={p.org}
+        only={id === "vault-transfer" ? "transfer" : undefined}
+      />
     </div>
   );
+export function MissingAddonTab() {
+  const t = useText();
+  return (
+    <p className="tool-pane muted">
+      {t(
+        "This tab was not found in your installed add-ons.",
+        "설치한 애드온에서 이 탭을 찾을 수 없어요.",
+      )}
+    </p>
+  );
+}
+function UsageHeading() {
+  const t = useText();
+  return <h2>{t("Usage", "사용량")}</h2>;
+}
 const usagePane: PanelRender = (p) => (
   <div className="tool-pane">
-    <h2>사용량</h2>
+    <UsageHeading />
     <SubscriptionLimits />
     <ProviderBalances
       key={p.org}
@@ -126,8 +137,8 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
       />
     );
   },
-  swarm: (p) => <SwarmBoardPanel scope={p.scope} />,
-  tasks: () => <TaskPanel />,
+  swarm: (p) => <BoardPanel scope={p.scope} />,
+  tasks: (p) => <TaskPanel scope={p.scope} botId={p.botId} />,
   changes: (p) => <CodeViewPanel projectId={p.scope.split(":")[2] || ""} />,
   memory: projectContext("memory"),
   artifacts: projectContext("artifacts"),
@@ -180,7 +191,6 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
       onAccountTagChange={p.onBrowserAccountTag}
     />
   ),
-  polish: (p) => <PolishPanel key={p.org} org={p.org} onVault={() => p.navigate("providers")} />,
   skills: (p) => <SkillManager org={p.org} />,
   bot: (p) => (
     <BotSidePanel

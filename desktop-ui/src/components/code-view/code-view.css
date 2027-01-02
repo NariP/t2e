@@ -40,11 +40,7 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font: 500 12.5px ui-monospace, "SF Mono", Menlo, monospace;
-  direction: rtl;
-  text-align: left;
 }
 .code-view-meta {
   display: flex;
@@ -105,14 +101,6 @@
 }
 .code-view-del {
   color: var(--status-error);
-}
-.code-view-filter {
-  width: 100%;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
-  font-size: 13px;
 }
 .code-editor {
   flex: 1;

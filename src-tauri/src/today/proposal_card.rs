@@ -14,12 +14,12 @@ fn list(
     db: &Connection,
     org: &str,
     hidden: &[String],
-    where_clause: &str,
+    selected: Option<i64>,
 ) -> Result<Vec<Proposal>> {
-    let sql=format!("SELECT p.id,p.title,coalesce(d.kind,''),p.state,coalesce(d.spaces,'[]'),coalesce(d.action_names,'[]') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.org=? {where_clause} ORDER BY p.id DESC");
-    let mut q = db.prepare(&sql).map_err(err)?;
+    let sql="SELECT p.id,p.title,coalesce(d.kind,''),p.state,coalesce(d.spaces,'[]'),coalesce(d.action_names,'[]') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.proposal_id WHERE p.org=?1 AND (p.id=?2 OR (?2 IS NULL AND p.state='pending')) ORDER BY p.id DESC";
+    let mut q = db.prepare(sql).map_err(err)?;
     let rows = q
-        .query_map([org], |r| {
+        .query_map(params![org, selected], |r| {
             Ok(Proposal {
                 id: r.get(0)?,
                 title: r.get(1)?,
@@ -37,10 +37,10 @@ fn list(
     .collect()
 }
 pub fn pending(db: &Connection, org: &str, hidden: &[String]) -> Result<Vec<Proposal>> {
-    list(db, org, hidden, "AND p.state='pending'")
+    list(db, org, hidden, None)
 }
 fn scope(db: &Connection, org: &str, thread: &str) -> Result<()> {
-    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='today' AND (s.org=? OR (s.id='today' AND s.org='')) AND t.archived=0)",params![thread,org],|r|r.get(0)).map_err(err)?;
+    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON t.space_id=s.id WHERE t.id=? AND s.kind='today' AND (s.org=? OR (s.id='today' AND s.org='')) AND t.archived=0)",params![thread,org],|r|r.get(0)).map_err(err)?;
     if ok {
         Ok(())
     } else {
@@ -69,23 +69,17 @@ pub fn choose(
     if matches.next().is_some() {
         return Err("Choose the suggestion number printed in the briefing.".into());
     }
-    tx.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
-        params![thread, format!("#{selector}")],
+    crate::workspace::messages::append_user(&tx, thread, &format!("#{selector}")).map_err(err)?;
+    crate::workspace::messages::append_assistant(
+        &tx,
+        thread,
+        &format!(
+            "```t2e-suggestion\n{}\n```",
+            json!({"id":format!("repeat-{}",chosen.id)})
+        ),
     )
     .map_err(err)?;
-    tx.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-        params![
-            thread,
-            format!(
-                "```t2e-suggestion\n{}\n```",
-                json!({"id":format!("repeat-{}",chosen.id)})
-            )
-        ],
-    )
-    .map_err(err)?;
-    tx.execute("INSERT INTO proposal_card VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET proposal=excluded.proposal,message=excluded.message",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;
+    tx.execute("INSERT INTO proposal_card(thread_id,proposal_id,message_id) VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET proposal_id=excluded.proposal_id,message_id=excluded.message_id",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;
     tx.commit().map_err(err)?;
     card(db, org, thread, hidden)
 }
@@ -93,7 +87,7 @@ pub fn card(db: &Connection, org: &str, thread: &str, hidden: &[String]) -> Resu
     scope(db, org, thread)?;
     let selected: Option<(i64, i64)> = db
         .query_row(
-            "SELECT proposal,message FROM proposal_card WHERE thread=?",
+            "SELECT proposal_id AS proposal,message_id AS message FROM proposal_card WHERE thread_id=?",
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -102,14 +96,13 @@ pub fn card(db: &Connection, org: &str, thread: &str, hidden: &[String]) -> Resu
     let Some((id, message)) = selected else {
         return Ok(Value::Null);
     };
-    let sql = format!("AND p.id={id}");
-    let Some(p) = list(db, org, hidden, &sql)?.into_iter().next() else {
+    let Some(p) = list(db, org, hidden, Some(id))?.into_iter().next() else {
         return Ok(Value::Null);
     };
     let data = details(db, id)?;
     let last: Option<String> = db
         .query_row(
-            "SELECT json_extract(settings,'$.runner') FROM thread_run_settings WHERE thread=?",
+            "SELECT json_extract(settings,'$.runner') FROM thread_run_settings WHERE thread_id=?",
             [thread],
             |r| r.get(0),
         )
@@ -138,7 +131,7 @@ fn profile(db: &Connection) -> Result<crate::profile::ProfileRoot> {
 fn details(db: &Connection, id: i64) -> Result<Value> {
     let raw: Option<String> = db
         .query_row(
-            "SELECT details FROM proposal_details WHERE id=?",
+            "SELECT details FROM proposal_details WHERE proposal_id=?",
             [id],
             |r| r.get(0),
         )
@@ -199,7 +192,7 @@ pub fn brief_items(
     hidden_bots: &[String],
     ko: bool,
 ) -> Result<Vec<String>> {
-    let mut q=db.prepare("SELECT p.id,p.title,coalesce(d.kind,'') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.state='pending' AND (?1 IS NULL OR p.org=?1) AND p.org NOT IN (SELECT value FROM json_each(?2)) AND NOT EXISTS(SELECT 1 FROM json_each(d.spaces) WHERE value IN (SELECT value FROM json_each(?3))) ORDER BY p.id DESC LIMIT 5").map_err(err)?;
+    let mut q=db.prepare("SELECT p.id,p.title,coalesce(d.kind,'') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.proposal_id WHERE p.state='pending' AND (?1 IS NULL OR p.org=?1) AND p.org NOT IN (SELECT value FROM json_each(?2)) AND NOT EXISTS(SELECT 1 FROM json_each(d.spaces) WHERE value IN (SELECT value FROM json_each(?3))) ORDER BY p.id DESC LIMIT 5").map_err(err)?;
     let rows = q
         .query_map(
             params![
@@ -213,11 +206,13 @@ pub fn brief_items(
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                 );
-                let (label, action) = if ko {
-                    ("제안", "제안 보기")
+                let shown = if ko {
+                    crate::language::Language::Korean
                 } else {
-                    ("Suggestion", "open suggestion")
+                    crate::language::Language::English
                 };
+                let (label, action) =
+                    shown.text(("Suggestion", "open suggestion"), ("제안", "제안 보기"));
                 if kind.is_empty() {
                     return Ok(format!("{label} · {title}"));
                 }
@@ -226,4 +221,60 @@ pub fn brief_items(
         )
         .map_err(err)?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingProposal {
+    pub id: i64,
+    pub org: String,
+    pub kind: String,
+    pub title: String,
+}
+
+pub fn pending_overview(
+    db: &Connection,
+    org: Option<&str>,
+    hidden_orgs: &[String],
+    hidden_bots: &[String],
+) -> Result<Vec<PendingProposal>> {
+    let mut query = db.prepare("SELECT p.id,p.org,p.title,coalesce(d.kind,'') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.proposal_id WHERE p.state='pending' AND (?1 IS NULL OR p.org=?1) AND p.org NOT IN (SELECT value FROM json_each(?2)) AND NOT EXISTS(SELECT 1 FROM json_each(d.spaces) WHERE value IN (SELECT value FROM json_each(?3))) ORDER BY p.id DESC LIMIT 100").map_err(err)?;
+    let rows = query
+        .query_map(
+            params![
+                org,
+                json!(hidden_orgs).to_string(),
+                json!(hidden_bots).to_string()
+            ],
+            |row| {
+                Ok(PendingProposal {
+                    id: row.get(0)?,
+                    org: row.get(1)?,
+                    title: row.get(2)?,
+                    kind: row.get(3)?,
+                })
+            },
+        )
+        .map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+pub fn dismiss(db: &mut Connection, org: &str, id: i64, hidden: &[String]) -> Result<Value> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let changed = tx.execute(
+        "UPDATE today_proposals SET state='dismissed' WHERE org=?1 AND id=?2 AND state='pending'
+         AND NOT EXISTS (SELECT 1 FROM proposal_data d, json_each(d.spaces) s
+         WHERE d.proposal_id=?2 AND s.value IN (SELECT value FROM json_each(?3)))",
+        params![org,id,json!(hidden).to_string()]
+    ).map_err(err)?;
+    if changed != 1 {
+        return Err(crate::language::Language::for_database(&tx)
+            .text("Choose a visible suggestion.", "표시된 제안을 선택하세요.")
+            .into());
+    }
+    tx.commit().map_err(err)?;
+    Ok(Value::Null)
 }

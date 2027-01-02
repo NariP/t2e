@@ -1,6 +1,6 @@
 use super::{
     auth::{auth_adapter, Subscription},
-    find_program, profiles, RunnerId,
+    node, profiles, RunnerId,
 };
 use crate::profile::ProfileRoot;
 use serde_json::{json, Value};
@@ -39,27 +39,53 @@ fn status(id: RunnerId, executable: Option<&Path>, profile: &profiles::RunnerPro
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnginesStatus {
+    node_found: bool,
+    node_notice: Option<String>,
+    claude: EngineStatus,
+    codex: EngineStatus,
+    gemini: EngineStatus,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EngineStatus {
+    installed: bool,
+    subscription: bool,
+    active_profile_id: String,
+    active_profile_label: String,
+    account_hint: String,
+}
+
 #[tauri::command]
-pub async fn engines_status(root: tauri::State<'_, ProfileRoot>) -> Result<Value, String> {
+pub async fn engines_status(root: tauri::State<'_, ProfileRoot>) -> Result<EnginesStatus, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || read(&path))
+    let value = tauri::async_runtime::spawn_blocking(move || read(&path))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|error| error.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 
 pub fn read(root: &Path) -> Result<Value, String> {
     let personal = profiles::personal_home().is_some();
+    let node = personal.then(node::selected).flatten();
     let runner = |id: RunnerId| -> Result<Value, String> {
         let profile = profiles::active_profile(root, id)?;
         let path = personal.then(|| id.executable().ok()).flatten();
         Ok(status(id, path.as_deref(), &profile))
     };
-    Ok(json!({
-        "nodeFound": personal && find_program("node", &[]).is_ok(),
-        "claude": runner(RunnerId::Claude)?,
-        "codex": runner(RunnerId::Codex)?,
-        "gemini": runner(RunnerId::Gemini)?
-    }))
+    let mut result = json!({
+        "nodeFound": node.is_some(),
+        "nodeNotice": node.as_ref().and_then(|choice| choice.notice(root)),
+    });
+    for id in RunnerId::ALL {
+        result[id.name()] = runner(id)?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

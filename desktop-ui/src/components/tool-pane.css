@@ -27,8 +27,7 @@
   input:where(:not(.ui-input)):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
     [type="file"]
   ),
-.tool-pane textarea,
-.engine-tools-menu input {
+.tool-pane textarea {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 10px 12px;
@@ -65,43 +64,6 @@
 .tool-pane section {
   display: grid;
   gap: 12px;
-}
-.engine-tools {
-  position: relative;
-}
-.engine-tools-menu {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  z-index: 25;
-  width: min(440px, calc(100vw - 80px));
-  max-height: 420px;
-  overflow: auto;
-  background: var(--card);
-  border: 1px solid var(--border);
-  box-shadow: 0 10px 40px var(--shadow-panel);
-  border-radius: 12px;
-  padding: 16px;
-}
-.engine-tools-menu header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.command-option {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  background: none;
-  width: 100%;
-  padding: 12px 2px;
-}
-.command-option :is(span, [data-inline="span"]) {
-  font-size: 12px;
-  color: var(--muted-foreground);
 }
 .routine-editor {
   display: grid;

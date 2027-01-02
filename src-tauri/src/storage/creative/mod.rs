@@ -2,6 +2,23 @@ mod download;
 mod engine;
 mod queue;
 mod status;
+mod transition;
+
+#[cfg(test)]
+pub(crate) fn set_test_state(db: &Connection, id: &str, state: &str, error: &str) -> Result<()> {
+    crate::workspace::transitions::immediate(db, |tx| {
+        transition::set_state(
+            tx,
+            id,
+            transition::Change::Set {
+                state,
+                error,
+                due: 0,
+            },
+        )?;
+        Ok(())
+    })
+}
 use super::{media_host, outputs, Result};
 use crate::err;
 use crate::{artifacts::ResultSource, profile::ProfileRoot};
@@ -21,7 +38,11 @@ pub fn spec() -> Result<Value> {
     .map_err(err)?;
     Ok(json!({"manifest":manifest,"files":{"panels/materials.json":view}}))
 }
+pub(crate) const EVERY_ORGANIZATION: &str = "all";
 fn privacy(root: &ProfileRoot, org: &str) -> Result<String> {
+    if org == EVERY_ORGANIZATION {
+        return Ok("[]".into());
+    }
     let dir = root.read("organizations").map_err(err)?;
     let known = dir.map_or(org == "personal", |d| {
         d["organizations"]
@@ -46,21 +67,7 @@ fn privacy(root: &ProfileRoot, org: &str) -> Result<String> {
     }
     Ok(p["privacy"]["bots"].to_string())
 }
-pub(crate) fn prepare(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS creative_seen(job TEXT PRIMARY KEY,state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS creative_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,org TEXT NOT NULL,input TEXT NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,created INTEGER NOT NULL,remote TEXT NOT NULL DEFAULT '',outputs TEXT NOT NULL DEFAULT '[]',error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS creative_jobs_due ON creative_jobs(state,due); CREATE TABLE IF NOT EXISTS creative_outputs(job TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(job,digest,name));
-    CREATE TRIGGER IF NOT EXISTS creative_receipt AFTER UPDATE OF state ON creative_jobs
-    WHEN new.state<>old.state AND new.state IN ('done','failed','uncertain','blocked')
-    AND EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=new.thread AND s.org=new.org)
-    BEGIN
-        INSERT INTO async_results(thread,kind,target,summary)
-        VALUES(new.thread,'generation',new.id,'Generation '||new.state||': '||substr(CASE WHEN new.state='done' THEN
-            coalesce((SELECT group_concat(name,', ') FROM creative_outputs WHERE job=new.id),new.outputs)
-            ELSE new.error END,1,2000))
-        ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary;
-        INSERT INTO messages(thread,role,body) SELECT new.thread,'system','Generation '||new.state||': '||new.error WHERE new.state<>'done';
-    END;").map_err(err)
-}
-const THREADS:&str=" FROM threads t JOIN spaces s ON t.space=s.id WHERE s.org=?1 AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=s.id)";
+const THREADS:&str=" FROM threads t JOIN spaces s ON t.space_id=s.id WHERE s.org=?1 AND s.connected=1 AND (t.archived=0 OR EXISTS(SELECT 1 FROM tasks k JOIN threads p ON p.id=k.parent_thread_id JOIN spaces b ON b.id=p.space_id WHERE k.child_thread_id=t.id AND b.connected=1 AND p.archived=0 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=b.id))) AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=s.id)";
 #[cfg(test)]
 pub fn index(root: &ProfileRoot, org: &str, search: &str, offset: u32) -> Result<Value> {
     results(root, org, search, offset, None, None)
@@ -79,7 +86,6 @@ pub(crate) fn results(
 
     let bots = privacy(root, org)?;
     let db = media_host::db(&root.0)?;
-    prepare(&db)?;
     let mut items = Vec::with_capacity(60);
     let mut total = 0;
     let mut add = |make: &mut dyn FnMut() -> Value| {
@@ -109,17 +115,20 @@ pub(crate) fn results(
         let (id, title, space) = row.map_err(err)?;
         threads.push(json!({"id":id,"title":title,"space":space}));
     }
-    let mut st=db.prepare(&format!("SELECT l.thread,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread=l.thread AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread=?4) ORDER BY l.rowid DESC")).map_err(err)?;
+    let mut st=db.prepare(&format!("SELECT l.rowid,l.thread_id,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread_id=l.thread_id AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_store.media_objects o ON l.digest=o.digest WHERE l.thread_id IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) UNION ALL SELECT l.rowid,l.thread_id,l.digest,l.name,o.size,1 FROM creative_jobs j JOIN threads t ON t.id=j.thread_id JOIN spaces s ON s.id=t.space_id JOIN creative_outputs g ON g.job=j.id JOIN media_links l ON l.thread_id=g.thread_id AND l.digest=g.digest AND l.name=g.name JOIN media_store.media_objects o ON l.digest=o.digest WHERE j.org=?1 AND s.id='today' AND s.org='' AND s.connected=1 AND t.archived=0 AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) UNION ALL SELECT l.rowid,l.thread_id,l.digest,l.name,o.size,0 FROM threads t JOIN spaces s ON s.id=t.space_id JOIN media_links l ON l.thread_id=t.id JOIN media_store.media_objects o ON l.digest=o.digest WHERE ?5 AND s.id='today' AND s.org='' AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread_id=l.thread_id AND g.name=l.name AND g.digest=l.digest) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) ORDER BY 1 DESC")).map_err(err)?;
     for row in st
-        .query_map(params![org, bots, search, thread], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, u32>(3)?,
-                r.get::<_, bool>(4)?,
-            ))
-        })
+        .query_map(
+            params![org, bots, search, thread, org == EVERY_ORGANIZATION],
+            |r| {
+                Ok((
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, u32>(4)?,
+                    r.get::<_, bool>(5)?,
+                ))
+            },
+        )
         .map_err(err)?
     {
         let (thread, digest, name, bytes, generated) = row.map_err(err)?;
@@ -168,6 +177,46 @@ pub(crate) fn results(
     }
     Ok(json!({"items":items,"total":total,"threads":threads,"unavailable":unavailable}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreativeThread {
+    id: String,
+    title: String,
+    space: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreativeSource {
+    project: String,
+    item: super::outputs::Output,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreativeItem {
+    name: String,
+    bytes: u64,
+    digest: String,
+    category: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    source: Option<CreativeSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    thread: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreativeIndex {
+    items: Vec<CreativeItem>,
+    threads: Vec<CreativeThread>,
+    total: usize,
+    unavailable: Vec<String>,
+}
+
 #[tauri::command(async)]
 pub fn creative_index(
     root: State<ProfileRoot>,
@@ -176,15 +225,16 @@ pub fn creative_index(
     offset: u32,
     thread: Option<String>,
     kind: Option<String>,
-) -> Result<Value> {
-    results(
+) -> Result<CreativeIndex> {
+    let reply = results(
         &root,
         &organization,
         &search,
         offset,
         thread.as_deref(),
         kind.as_deref(),
-    )
+    )?;
+    serde_json::from_value(reply).map_err(err)
 }
 #[cfg(test)]
 mod tests;
@@ -193,44 +243,99 @@ mod tests;
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     Engines {
-        organization: String,
+        #[serde(alias = "organization")]
+        org: String,
     },
     Status {
-        organization: String,
-        thread: Option<String>,
+        #[serde(alias = "organization")]
+        org: String,
+        #[serde(rename = "sessionId", alias = "thread")]
+        thread_id: Option<String>,
     },
     Cancel {
-        organization: String,
+        #[serde(alias = "organization")]
+        org: String,
         id: String,
     },
     Retry {
-        organization: String,
+        #[serde(alias = "organization")]
+        org: String,
         id: String,
     },
     Acknowledge {
-        organization: String,
+        #[serde(alias = "organization")]
+        org: String,
         id: String,
     },
 }
 pub(crate) use status::handle;
 pub(crate) fn draft(root: &ProfileRoot, input: Value) -> Result<Value> {
-    queue::review(root, input, chrono::Utc::now().timestamp())
+    queue::review(root, input, crate::clock::moment().timestamp())
 }
 pub(crate) fn engines(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     queue::engines(root, org)
 }
 pub(crate) fn enqueue(root: &ProfileRoot, org: &str, id: &str) -> Result<()> {
-    queue::confirm(root, org, id, chrono::Utc::now().timestamp())
+    queue::confirm(root, org, id, crate::clock::moment().timestamp())
 }
 pub(crate) fn check_draft(root: &ProfileRoot, org: &str, id: &str) -> Result<()> {
-    queue::checked(root, org, id, chrono::Utc::now().timestamp()).map(|_| ())
+    queue::checked(root, org, id, crate::clock::moment().timestamp()).map(|_| ())
 }
 pub(crate) fn history(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     queue::list(root, org)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreativeModelChoice {
+    kind: String,
+    models: Vec<String>,
+    resolutions: Vec<String>,
+    duration: Option<crate::artifacts::engine::Range>,
+    references: usize,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreativeEngine {
+    connector: String,
+    revision: u64,
+    name: String,
+    requires_auth: bool,
+    account: Option<String>,
+    makes: Vec<CreativeModelChoice>,
+    ratios: Vec<String>,
+    paid: bool,
+    own_server: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreativeJob {
+    id: String,
+    #[serde(rename = "sessionId")]
+    thread_id: String,
+    state: String,
+    created: i64,
+    prompt: String,
+    model: String,
+    engine: String,
+    saved: bool,
+    title: String,
+    org: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum CreativeReply {
+    Engines(Vec<CreativeEngine>),
+    Jobs(Vec<CreativeJob>),
+    Changed,
+}
+
 #[tauri::command(async)]
-pub fn creative_action(root: State<ProfileRoot>, request: Action) -> Result<Value> {
-    handle(&root, request)
+pub fn creative_action(root: State<ProfileRoot>, request: Action) -> Result<CreativeReply> {
+    serde_json::from_value(handle(&root, request)?).map_err(err)
 }
 pub struct Download {
     pub url: String,
@@ -259,7 +364,7 @@ pub fn start(app: &tauri::AppHandle, path: &std::path::Path) {
             }
             match tick_with(
                 &root,
-                chrono::Utc::now().timestamp(),
+                crate::clock::moment().timestamp(),
                 |c| crate::artifacts::run_local_action(&root, c),
                 |wanted| download::fetch(&root, wanted),
             ) {
@@ -290,7 +395,7 @@ pub fn job_state(
         return Ok(None);
     }
     db.query_row(
-        "SELECT state FROM creative_jobs WHERE id=?1 AND org=?2 AND (?3 IS NULL OR thread=?3)",
+        "SELECT state FROM creative_jobs WHERE id=?1 AND org=?2 AND (?3 IS NULL OR thread_id=?3)",
         params![id, organization, thread],
         |r| r.get(0),
     )

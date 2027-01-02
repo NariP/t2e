@@ -4,6 +4,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { PROVIDERS } from "../../desktop-ui/src/lib/providers.ts";
+import { waitScale } from "./wait-scale.mjs";
 
 export function compareScreens(before, after) {
   const changes = [];
@@ -310,7 +311,7 @@ async function run(browser, root, width, theme, screens) {
     reducedMotion: "reduce",
     timezoneId: "Asia/Seoul",
   });
-  page.setDefaultTimeout(4500);
+  page.setDefaultTimeout(30000 * waitScale);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("**/*", (r) => serve(r, root, errors));

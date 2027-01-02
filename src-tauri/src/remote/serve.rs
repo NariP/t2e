@@ -92,6 +92,7 @@ fn run(binary: &OsStr, args: &[&str], limit: Duration) -> Result<Vec<u8>> {
     let mut child = ChildGuard::new(
         Command::new(binary)
             .args(args)
+            .env("TAILSCALE_BE_CLI", "1")
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -124,7 +125,7 @@ fn run(binary: &OsStr, args: &[&str], limit: Duration) -> Result<Vec<u8>> {
         }
     }
 }
-fn status(binary: &OsStr, args: &[&str]) -> Result<Value> {
+pub(super) fn status(binary: &OsStr, args: &[&str]) -> Result<Value> {
     let bytes = run(binary, args, Duration::from_secs(4))?;
     serde_json::from_slice(&bytes).map_err(|_| "Invalid Tailscale status".to_owned())
 }
@@ -161,12 +162,12 @@ impl Route {
         let https = format!("--https={}", self.external);
         run(
             &self.binary,
-            &["serve", "--bg", &https, &self.target],
+            &[self.service(), "--bg", &https, &self.target],
             Duration::from_secs(10),
         )
         .map_err(|_| "Tailscale Serve failed. Check HTTPS and Serve access in Tailscale.")?;
         for _ in 0..12 {
-            if private_route(&self.config()?, &self.key(), &self.target) {
+            if self.owned(&self.config()?)? {
                 return Ok(());
             }
             thread::sleep(Duration::from_millis(150));
@@ -233,13 +234,15 @@ impl Proxy {
         }
         let result = (|| {
             let config = route.config()?;
-            if private_route(&config, &route.key(), &route.target) {
+            if route.owned(&config)? {
                 return Ok(false);
             }
-            if !vacant(&config, &route.key(), route.external) {
+            if route.external != 443 && !vacant(&config, &route.key(), route.external) {
                 return Err("The private Tailscale port is now used by another route".to_owned());
             }
-            dns_name(&route.binary)?;
+            if dns_name(&route.binary)? != route.dns && route.external == 443 {
+                return Err(FUNNEL_ERROR.into());
+            }
             route.register().map(|_| true)
         })();
         if let Ok(mut fault) = self.fault.lock() {
@@ -253,15 +256,83 @@ impl Proxy {
         };
         let _op = self.op.lock().map_err(|_| "Remote route unavailable")?;
         self.closed.store(true, Ordering::SeqCst);
-        if !private_route(&route.config()?, &route.key(), &route.target) {
+        if !route.owned(&route.config()?).unwrap_or(false) {
             return Ok(());
         }
         let https = format!("--https={}", route.external);
         run(
             &route.binary,
-            &["serve", &https, "off"],
+            &[route.service(), &https, "off"],
             Duration::from_secs(10),
         )
         .map(|_| ())
+    }
+}
+
+pub(super) fn funnel_owned(config: &Value, dns: &str, target: &str) -> Result<bool> {
+    let key = format!("{dns}:443");
+    let conflict = "Port 443 on Tailscale is already used by another service.";
+    let mut occupied = false;
+    for c in configs(config) {
+        if !c.is_object() && !c.is_null() {
+            return Err(conflict.into());
+        }
+        for section in ["Web", "AllowFunnel"] {
+            if let Some(entries) = c[section].as_object() {
+                if entries.keys().any(|k| k.ends_with(":443") && k != &key) {
+                    return Err(conflict.into());
+                }
+            } else if !c[section].is_null() {
+                return Err(conflict.into());
+            }
+        }
+        if !c["TCP"].is_null() && !c["TCP"].is_object() {
+            return Err(conflict.into());
+        }
+        if !c["Web"][&key].is_null() || !c["TCP"]["443"].is_null() || c["AllowFunnel"][&key] == true
+        {
+            let matches = c["Web"][&key]["Handlers"]
+                .as_object()
+                .is_some_and(|h| h.len() == 1 && h.get("/").is_some_and(|v| v["Proxy"] == target));
+            if occupied || !https_only(c, 443) || c["AllowFunnel"][&key] != true || !matches {
+                return Err(conflict.into());
+            }
+            occupied = true;
+        }
+    }
+    Ok(occupied)
+}
+
+const FUNNEL_ERROR: &str =
+    "Tailscale Funnel failed. Turn on Funnel in your Tailscale settings and try again.";
+impl Route {
+    fn service(&self) -> &'static str {
+        if self.external == 443 {
+            "funnel"
+        } else {
+            "serve"
+        }
+    }
+    fn owned(&self, config: &Value) -> Result<bool> {
+        if self.external == 443 {
+            funnel_owned(config, &self.dns, &self.target)
+        } else {
+            Ok(private_route(config, &self.key(), &self.target))
+        }
+    }
+}
+
+impl Proxy {
+    pub(super) fn funnel(binary: &OsStr, local: u16) -> Result<Self> {
+        let route = Route {
+            binary: binary.into(),
+            dns: dns_name(binary).map_err(|_| FUNNEL_ERROR)?,
+            external: 443,
+            target: format!("http://127.0.0.1:{local}"),
+        };
+        if !route.owned(&route.config().map_err(|_| FUNNEL_ERROR)?)? {
+            route.register().map_err(|_| FUNNEL_ERROR)?;
+        }
+        Ok(Self::new(format!("https://{}", route.dns), Some(route)))
     }
 }

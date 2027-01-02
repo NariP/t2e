@@ -1,14 +1,16 @@
-import { type Copy, displayLanguage, errorText } from "@/lib/error-text";
+import { useText } from "@/features/organizations/language";
+import { type Copy, errorText } from "@/lib/error-text";
 import { cn } from "cn";
 import { Component, type ReactNode } from "react";
 import { Button } from "./button";
 import "./error-line.css";
 
 export function ErrorDetail({ detail }: { detail?: string }) {
+  const t = useText();
   if (!detail) return null;
   return (
     <details className="error-detail">
-      <summary>{displayLanguage() === "en" ? "Details" : "자세히"}</summary>
+      <summary>{t("Details", "자세히")}</summary>
       <pre>{detail}</pre>
     </details>
   );
@@ -29,6 +31,7 @@ export function ErrorLine({
   retryLabel?: string;
   className?: string;
 }) {
+  const t = useText();
   if (children)
     return (
       <span className="error-line" role="alert">
@@ -41,9 +44,11 @@ export function ErrorLine({
     <div className={cn("error-line", className)}>
       <p role="alert">{text}</p>
       {onRetry && (
-        <Button type="button" variant="outline" size="xs" onClick={onRetry}>
-          {retryLabel ?? (displayLanguage() === "en" ? "Try again" : "다시 시도")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+            {retryLabel ?? t("Try again", "다시 시도")}
+          </Button>
+        </div>
       )}
       <ErrorDetail detail={detail} />
     </div>
@@ -51,12 +56,15 @@ export function ErrorLine({
 }
 
 export class ScreenFallback extends Component<
-  { failed: Copy; children: ReactNode },
+  { failed: Copy; children: ReactNode; onError?: () => void; onRetry?: () => void },
   { error: unknown; failed: boolean }
 > {
   state = { error: null as unknown, failed: false };
   static getDerivedStateFromError(error: unknown) {
     return { error, failed: true };
+  }
+  componentDidCatch() {
+    this.props.onError?.();
   }
   render() {
     if (!this.state.failed) return this.props.children;
@@ -65,7 +73,7 @@ export class ScreenFallback extends Component<
         className="error-screen"
         error={this.state.error ?? "render failed"}
         failed={this.props.failed}
-        onRetry={() => this.setState({ error: null, failed: false })}
+        onRetry={this.props.onRetry ?? (() => this.setState({ error: null, failed: false }))}
       />
     );
   }

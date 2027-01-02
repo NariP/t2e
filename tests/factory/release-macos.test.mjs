@@ -422,3 +422,17 @@ esac
   assert.equal(log.match(/xcrun lipo/gu)?.length, 5);
   assert.equal(log.match(/xcrun swiftc/gu)?.length, 3);
 });
+
+test("every macOS job builds with an Xcode that knows the newest system the app uses", async () => {
+  for (const file of ["check", "release"]) {
+    const yaml = await readFile(`.github/workflows/${file}.yml`, "utf8");
+    const jobs = yaml.split("runs-on: macos-15").slice(1);
+    assert.ok(jobs.length, file);
+    for (const job of jobs)
+      assert.match(
+        job,
+        /^\n {4}env:\n {6}DEVELOPER_DIR: \/Applications\/Xcode_26\.[\d.]+\.app\/Contents\/Developer\n/u,
+        file,
+      );
+  }
+});

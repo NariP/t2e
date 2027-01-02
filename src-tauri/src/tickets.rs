@@ -1,3 +1,4 @@
+use crate::language::Language;
 use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -12,10 +13,6 @@ mod tests;
 type Result<T> = std::result::Result<T, String>;
 const LIFETIME: i64 = 86_400;
 const KEEP: i64 = 30 * 86_400;
-pub(crate) const AGAIN: &str = "다시 확인해 주세요.";
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,space TEXT NOT NULL,project INTEGER NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL,card TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',message TEXT,error TEXT,result TEXT,boot TEXT,expires INTEGER NOT NULL,created INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS tickets_by_thread ON tickets(thread)";
-const UNCONFIRMED: &str = "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요.";
 
 use crate::err as error;
 
@@ -67,10 +64,6 @@ fn boot() -> &'static str {
     BOOT.get_or_init(|| uuid::Uuid::new_v4().to_string())
 }
 
-pub(crate) fn setup(db: &Connection) -> Result<()> {
-    db.execute_batch(SCHEMA).map_err(error)
-}
-
 fn open(root: &Path) -> Result<Connection> {
     crate::workspace::model::database(root)
 }
@@ -84,8 +77,7 @@ pub(crate) fn prepare(
 ) -> Result<Value> {
     let kind = kind(name)?;
     let draft = (kind.prepare)(root, db, origin, args)?;
-    setup(db)?;
-    db.execute("DELETE FROM tickets WHERE created<unixepoch()-?", [KEEP])
+    db.execute("DELETE FROM tickets WHERE created_at<unixepoch()-?", [KEEP])
         .map_err(error)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     let rows: Vec<Value> = draft
@@ -106,7 +98,7 @@ pub(crate) fn prepare(
         card["warnings"] = json!(draft.warnings);
     }
     db.execute(
-        "INSERT INTO tickets(ticket,thread,org,space,project,kind,payload,card,expires,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,unixepoch()+?9,unixepoch())",
+        "INSERT INTO tickets(ticket,thread_id,org,space_id,is_project,kind,payload,card,expires,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,unixepoch()+?9,unixepoch())",
         params![
             ticket,
             origin.thread,
@@ -135,7 +127,14 @@ fn settle(db: &Connection, ticket: &str) -> Result<()> {
     .map_err(error)?;
     db.execute(
         "UPDATE tickets SET state='failed',error=?2 WHERE ticket=?1 AND state='running' AND coalesce(boot,'')<>?3",
-        params![ticket, UNCONFIRMED, boot()],
+        params![
+            ticket,
+            Language::for_database(db).text(
+                "Unconfirmed run: the app closed during the run, so the result couldn't be checked. Check the target's state yourself.",
+                "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요.",
+            ),
+            boot()
+        ],
     )
     .map_err(error)?;
     Ok(())
@@ -157,7 +156,7 @@ struct Row {
 fn read(db: &Connection, ticket: &str) -> Result<Row> {
     settle(db, ticket)?;
     db.query_row(
-        "SELECT thread,org,kind,payload,card,state,message,error,result,expires FROM tickets WHERE ticket=?",
+        "SELECT thread_id AS thread,org,kind,payload,card,state,message,error,result,expires FROM tickets WHERE ticket=?",
         [ticket],
         |r| {
             Ok(Row {
@@ -176,7 +175,14 @@ fn read(db: &Connection, ticket: &str) -> Result<Row> {
     )
     .optional()
     .map_err(error)?
-    .ok_or_else(|| "이 확인 카드를 찾지 못했어요.".into())
+    .ok_or_else(|| {
+        Language::for_database(db)
+            .text(
+                "Couldn't find this confirmation card.",
+                "이 확인 카드를 찾지 못했어요.",
+            )
+            .into()
+    })
 }
 
 fn outcome(row: &Row, result: bool) -> Value {
@@ -227,7 +233,6 @@ pub fn review(root: &Path, ticket: &str) -> Result<Value> {
 }
 
 pub(crate) fn read_for(db: &Connection, thread: &str, ticket: &str) -> Result<Value> {
-    setup(db)?;
     let row = read(db, ticket).ok().filter(|row| row.thread == thread);
     row.map(|row| outcome(&row, true)).ok_or_else(|| {
         "No confirmation card with that ticket was made in this conversation.".into()
@@ -236,7 +241,7 @@ pub(crate) fn read_for(db: &Connection, thread: &str, ticket: &str) -> Result<Va
 
 fn origin(db: &Connection, row: &Row) -> Result<Origin> {
     db.query_row(
-        "SELECT s.org,s.id,s.kind='project' FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.archived=0 AND s.connected=1",
+        "SELECT s.org,s.id,s.kind='project' FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.archived=0 AND s.connected=1",
         [&row.thread],
         |r| {
             Ok(Origin {
@@ -250,16 +255,29 @@ fn origin(db: &Connection, row: &Row) -> Result<Origin> {
     .optional()
     .map_err(error)?
     .filter(|o| o.org == row.org)
-    .ok_or_else(|| format!("이 카드를 만든 대화가 보관되었거나 없어졌어요. {AGAIN}"))
+    .ok_or_else(|| {
+        Language::for_database(db)
+            .text(
+                "The chat that made this card was archived or is gone. Check again.",
+                "이 카드를 만든 대화가 보관되었거나 없어졌어요. 다시 확인해 주세요.",
+            )
+            .into()
+    })
 }
 
 pub fn commit(root: &Path, ticket: &str) -> Result<Value> {
     let mut db = crate::workspace::model::database(root)?;
-    setup(&db)?;
     let row = read(&db, ticket)?;
     match row.state.as_str() {
         "pending" => {}
-        "expired" => return Err(format!("확인 기한이 지났어요. {AGAIN}")),
+        "expired" => {
+            return Err(Language::for_database(&db)
+                .text(
+                    "The time to confirm has passed. Check again.",
+                    "확인 기한이 지났어요. 다시 확인해 주세요.",
+                )
+                .into())
+        }
         _ => return Ok(outcome(&row, false)),
     }
     let kind = kind(&row.kind)?;
@@ -301,22 +319,100 @@ pub fn cancel(root: &Path, ticket: &str) -> Result<Value> {
         )
         .map_err(error)?;
     if changed == 0 {
-        return Err("이미 처리된 확인이라 취소할 수 없어요.".into());
+        return Err(Language::for_database(&db)
+            .text(
+                "This confirmation was already handled, so it can't be canceled.",
+                "이미 처리된 확인이라 취소할 수 없어요.",
+            )
+            .into());
     }
     Ok(json!({"state":"cancelled"}))
 }
 
-#[tauri::command(async)]
-pub fn ticket_review(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
-    review(&root.0, &ticket)
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TicketState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+    Expired,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ReviewRow {
+    label: String,
+    value: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GenerationKey {
+    connector_id: String,
+    #[serde(alias = "organization")]
+    org: String,
+    origin: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TicketReview {
+    ticket: String,
+    kind: String,
+    expires: i64,
+    state: TicketState,
+    title: String,
+    rows: Vec<ReviewRow>,
+    confirm_label: String,
+    danger: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    warnings: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    generation_key: Option<GenerationKey>,
+    #[serde(flatten)]
+    details: std::collections::BTreeMap<String, Value>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketOutcome {
+    state: TicketState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    error: Option<String>,
 }
 
 #[tauri::command(async)]
-pub fn ticket_commit(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
-    commit(&root.0, &ticket)
+pub fn ticket_review(root: State<ProfileRoot>, ticket: String) -> Result<TicketReview> {
+    serde_json::from_value(review(&root.0, &ticket)?).map_err(error)
 }
 
 #[tauri::command(async)]
-pub fn ticket_cancel(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
-    cancel(&root.0, &ticket)
+pub fn ticket_commit(root: State<ProfileRoot>, ticket: String) -> Result<TicketOutcome> {
+    serde_json::from_value(commit(&root.0, &ticket)?).map_err(error)
+}
+
+#[tauri::command(async)]
+pub fn ticket_cancel(root: State<ProfileRoot>, ticket: String) -> Result<TicketOutcome> {
+    serde_json::from_value(cancel(&root.0, &ticket)?).map_err(error)
 }

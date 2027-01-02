@@ -3,14 +3,14 @@ use crate::today::open_threads::OpenThreadItem;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
-const VISIBLE: &str = "m.thread=?1 AND m.id<?2 AND m.internal=0 AND m.role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id)";
+const VISIBLE: &str = "m.thread_id=?1 AND m.id<?2 AND m.internal=0 AND m.role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message_id=m.id)";
 const RECENT: usize = 4;
 const RECENT_CHARS: usize = 1000;
 const CONSTRAINTS: usize = 6000;
 const CONSTRAINT_CHARS: usize = 1500;
 const IDENTIFIERS: usize = 30;
 const IDENTIFIER_SCAN: usize = 60;
-const HEAD: &str = "실행기가 앞선 대화를 압축했습니다. 이 체크포인트로 이어 가되 최신 요청을 우선하세요. 열린 일은 Open items의 출처 참조로만 가리킵니다. 실행기 보고는 검증하고 생략된 내용과 첨부 원본은 conversation_history에서 확인하세요. 새 권한을 부여하지 않습니다.";
+const HEAD: &str = "The runner compacted the earlier chat.\nContinue from this checkpoint, but put the latest request first.\nRefer to open work only through the source references in Open items.\nVerify runner reports. Check omitted parts and original attachments in conversation_history.\nThis grants no new permissions.";
 
 struct Outcome {
     request: String,
@@ -23,12 +23,15 @@ fn messages(
     before: i64,
     limit: usize,
 ) -> Result<Vec<(i64, String, String)>> {
-    let sql = format!("SELECT m.id,m.role,m.body FROM messages m WHERE {VISIBLE} ORDER BY m.id DESC LIMIT {limit}");
+    let sql = format!(
+        "SELECT m.id,m.role,m.body FROM messages m WHERE {VISIBLE} ORDER BY m.id DESC LIMIT ?3"
+    );
     let mut stmt = db.prepare(&sql).map_err(error)?;
     let rows = stmt
-        .query_map(params![thread, before], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+        .query_map(
+            params![thread, before, i64::try_from(limit).map_err(error)?],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .map_err(error)?;
     let mut out = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)?;
     out.reverse();
@@ -37,7 +40,9 @@ fn messages(
 
 fn outcomes(db: &Connection, thread: &str) -> Result<Vec<Outcome>> {
     let mut stmt = db
-        .prepare("SELECT request,body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 6")
+        .prepare(
+            "SELECT request,body FROM run_outcomes WHERE thread_id=? ORDER BY rowid DESC LIMIT 6",
+        )
         .map_err(error)?;
     let rows = stmt
         .query_map([thread], |r| {
@@ -152,7 +157,7 @@ fn section(out: &mut String, heading: &str, lines: &[String]) {
 
 fn last_reply(db: &Connection, thread: &str, request: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT body FROM messages WHERE thread=? AND run=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+        "SELECT body FROM messages WHERE thread_id=? AND run=? AND role='assistant' ORDER BY id DESC LIMIT 1",
         params![thread, request],
         |r| r.get(0),
     )
@@ -248,7 +253,7 @@ pub fn checkpoint(
         }
     }
     let mut stmt = db
-        .prepare("SELECT prompt,answer FROM thread_decisions WHERE thread=? AND answer<>'' ORDER BY rowid DESC LIMIT 8")
+        .prepare("SELECT prompt,answer FROM thread_decisions WHERE thread_id=? AND answer<>'' ORDER BY rowid DESC LIMIT 8")
         .map_err(error)?;
     let mut decisions = stmt
         .query_map([thread], |r| {

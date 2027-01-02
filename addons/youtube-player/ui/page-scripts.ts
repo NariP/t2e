@@ -1,3 +1,4 @@
+import type { Text } from "../../../desktop-ui/src/lib/translation.ts";
 const catalog = String.raw`() => {
   const rows = Array.from(
     document.querySelectorAll(
@@ -121,7 +122,7 @@ const modes = String.raw`(action, video) => {
   }
   if (action === "shuffle") {
     if (!playlist || !usable(shuffle))
-      return { error: "재생목록을 연 뒤 셔플을 사용할 수 있어요." };
+      return { error: SHUFFLE_ERROR };
     shuffle.click();
   }
   return {
@@ -183,7 +184,7 @@ const queue = String.raw`(action, video, modes) => {
     return {
       ready: false,
       error:
-        "재생목록을 확인하지 못했어요. 전체 재생목록 주소와 이 계정의 접근 권한을 확인해 주세요.",
+        LIST_ERROR,
     };
   }
   const autoplay = document.querySelector('.ytp-autonav-toggle-button[aria-checked="true"]');
@@ -193,7 +194,7 @@ const queue = String.raw`(action, video, modes) => {
     !!list && (index < unique.length - 1 || (modes.repeat === "all" && unique.length > 1));
   if (action === "next" || action === "previous") {
     if (!(action === "next" ? canNext : canPrevious))
-      return { error: "재생목록 안에 이동할 영상이 없어요." };
+      return { error: SKIP_ERROR };
     const target = (index + (action === "next" ? 1 : -1) + unique.length) % unique.length;
     video.pause();
     location.href = unique[target].href;
@@ -234,7 +235,7 @@ const control = String.raw`(input) => {
   if (queue.error || queue.navigated) return queue;
   if (action === "play" || action === "search_play")
     v.play().catch(() => {
-      v.dataset.t2ePlayError = "YouTube 화면에서 재생 버튼을 눌러 주세요.";
+      v.dataset.t2ePlayError = "blocked";
     });
   else if (action === "pause") {
     v.pause();
@@ -269,13 +270,40 @@ const control = String.raw`(input) => {
     currentTime: v.currentTime,
     duration: Number.isFinite(v.duration) ? v.duration : 0,
     volume: v.volume,
-    error: v.dataset.t2ePlayError || undefined,
+    error: v.dataset.t2ePlayError ? PLAY_ERROR : undefined,
   };
 }`;
 
 export const VIDEO_ONLY = videoOnly;
-export const CONTROL = control
-  .replace("(CATALOG)", () => `(${catalog})`)
-  .replace("(SEARCH)", () => `(${search})`)
-  .replace("(MODES)", () => `(${modes})`)
-  .replace("(QUEUE)", () => `(${queue})`);
+export const controlScript = (t: Text) =>
+  control
+    .replace("(CATALOG)", () => `(${catalog})`)
+    .replace("(SEARCH)", () => `(${search})`)
+    .replace("(MODES)", () => `(${modes})`)
+    .replace("(QUEUE)", () => `(${queue})`)
+    .replace("SHUFFLE_ERROR", () =>
+      JSON.stringify(
+        t("Open a playlist before using shuffle.", "재생목록을 연 뒤 셔플을 사용할 수 있어요."),
+      ),
+    )
+    .replace("LIST_ERROR", () =>
+      JSON.stringify(
+        t(
+          "The playlist could not be loaded. Check the full playlist URL and this account’s access.",
+          "재생목록을 확인하지 못했어요. 전체 재생목록 주소와 이 계정의 접근 권한을 확인해 주세요.",
+        ),
+      ),
+    )
+    .replace("SKIP_ERROR", () =>
+      JSON.stringify(
+        t(
+          "There are no videos to skip to in this playlist.",
+          "재생목록 안에 이동할 영상이 없어요.",
+        ),
+      ),
+    )
+    .replace("PLAY_ERROR", () =>
+      JSON.stringify(
+        t("Press play on the YouTube page.", "YouTube 화면에서 재생 버튼을 눌러 주세요."),
+      ),
+    );

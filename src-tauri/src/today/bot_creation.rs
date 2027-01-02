@@ -2,15 +2,10 @@ use super::{decide, err, Connection, Definition, OptionalExtension, Result};
 use rusqlite::params;
 use serde_json::{json, Value};
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_creation_requests(
-    thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    request TEXT NOT NULL, proposal INTEGER NOT NULL UNIQUE REFERENCES bot_proposals(id),
-    PRIMARY KEY(thread,request));";
-
 pub(super) const INSTRUCTIONS: &str = "When the user asks for a bot, or a persistent responsibility keeps coming back, first call bots to reuse an existing one, then call bot_propose with the name, responsibility, reason and the user message IDs it rests on. Ask a question if its purpose is unclear. bot_propose only saves a proposal: put its returned show block in your answer and the user creates the bot by accepting the card. T2E never acts on code blocks in your answer.";
 
 pub fn list(db: &Connection, org: Option<&str>, state: &str) -> Result<Vec<Value>> {
-    let mut query=db.prepare("SELECT p.id,p.org,t.space,p.definition FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal=p.id JOIN threads t ON t.id=r.thread JOIN spaces s ON s.id=t.space WHERE p.state=?1 AND (?2 IS NULL OR p.org=?2) AND s.connected=1 ORDER BY p.id DESC").map_err(err)?;
+    let mut query=db.prepare("SELECT p.id,p.org,t.space_id AS space,p.definition FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal_id=p.id JOIN threads t ON t.id=r.thread_id JOIN spaces s ON s.id=t.space_id WHERE p.state=?1 AND (?2 IS NULL OR p.org=?2) AND s.connected=1 ORDER BY p.id DESC").map_err(err)?;
     let rows = query
         .query_map(params![state, org], |r| {
             Ok((
@@ -34,7 +29,7 @@ pub(super) fn relocate(db: &Connection, org: &str, proposal: i64, target: &str) 
     }
     let (raw, all): (String, bool) = db
         .query_row(
-            "SELECT p.definition,s.id='today' AND s.org='' FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal=p.id JOIN threads t ON t.id=r.thread JOIN spaces s ON s.id=t.space WHERE p.id=? AND p.org=? AND p.state='pending'",
+            "SELECT p.definition,s.id='today' AND s.org='' FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal_id=p.id JOIN threads t ON t.id=r.thread_id JOIN spaces s ON s.id=t.space_id WHERE p.id=? AND p.org=? AND p.state='pending'",
             params![proposal, org],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -70,7 +65,7 @@ pub(super) fn card(
     approve: Option<bool>,
     hidden: &[String],
 ) -> Result<Value> {
-    let (raw,mut state,bot):(String,String,Option<String>)=db.query_row("SELECT p.definition,p.state,p.bot FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal=p.id JOIN threads t ON t.id=r.thread JOIN spaces s ON s.id=t.space WHERE p.id=? AND p.org=? AND t.space=? AND s.connected=1",params![proposal,org,space],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"이 대화에서 확인할 수 없는 봇 제안이에요.")?;
+    let (raw,mut state,bot):(String,String,Option<String>)=db.query_row("SELECT p.definition,p.state,p.bot_id AS bot FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal_id=p.id JOIN threads t ON t.id=r.thread_id JOIN spaces s ON s.id=t.space_id WHERE p.id=? AND p.org=? AND t.space_id=? AND s.connected=1",params![proposal,org,space],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|crate::language::Language::for_database(db).text("This bot suggestion can't be checked in this chat.","이 대화에서 확인할 수 없는 봇 제안이에요."))?;
     if bot.is_some_and(|id| hidden.contains(&id)) {
         return Err("Choose a visible bot.".into());
     }

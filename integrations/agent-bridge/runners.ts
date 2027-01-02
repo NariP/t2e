@@ -6,11 +6,10 @@ type Env = Record<string, string | undefined>;
 
 export interface Runner {
   name: string;
+  host: string;
   behavioralHint: string;
   compaction: {env(env: Env): Record<string, string>; args(): string[]};
   profileEnv(env: Env, dir: string, realHome: string | undefined, active: boolean): void;
-  oneShot: boolean;
-  externalHistory: boolean;
   toolListFrozen: boolean;
   toolResultFormat: 'content' | 'input';
 }
@@ -22,8 +21,9 @@ const budget = String(CONTEXT_BUDGET_TOKENS);
 export const runners: Record<Provider, Runner> = {
   claude: {
     name: 'Claude',
+    host: 'api.anthropic.com',
     behavioralHint:
-      'Model guidance (Claude): When requirements are clear, proceed directly with reasonable defaults instead of pausing for confirmation, and summarize assumptions briefly at the end. Keep tool calls focused and verify concrete results before reporting done.',
+      'Model guidance (Claude): When requirements are clear, proceed with reasonable defaults instead of pausing to confirm, and note assumptions at the end. Keep tool calls focused and verify concrete results before reporting done.',
     compaction: {
       env: (env): Record<string, string> => env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ? {} : {CLAUDE_CODE_AUTO_COMPACT_WINDOW: budget},
       args: () => [],
@@ -31,20 +31,22 @@ export const runners: Record<Provider, Runner> = {
     profileEnv: (env, dir) => {
       env.CLAUDE_CONFIG_DIR = dir;
     },
-    oneShot: true, externalHistory: true, toolListFrozen: false, toolResultFormat: 'content',
+    toolListFrozen: false, toolResultFormat: 'content',
   },
   codex: {
     name: 'Codex',
+    host: 'chatgpt.com',
     behavioralHint:
       'Model guidance (Codex): Before editing, inspect existing callers, edge cases (empty/null values, path or type mismatches), and affected tests. Never silently work around out-of-scope traps or broken invariants—surface them clearly instead.',
     compaction: {env: () => ({}), args: () => ['-c', `model_auto_compact_token_limit=${budget}`]},
     profileEnv: (env, dir) => {
       env.CODEX_HOME = dir;
     },
-    oneShot: true, externalHistory: true, toolListFrozen: true, toolResultFormat: 'input',
+    toolListFrozen: true, toolResultFormat: 'input',
   },
   gemini: {
     name: 'Gemini',
+    host: 'cloudcode-pa.googleapis.com',
     behavioralHint:
       'Model guidance (Gemini): Stay strictly within the requested scope without expanding into unrequested refactors. Keep decisions and final summaries concise and structured, and verify concrete outputs before concluding.',
     compaction: {
@@ -63,7 +65,7 @@ export const runners: Record<Provider, Runner> = {
       env.HOME = dir;
       env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
     },
-    oneShot: false, externalHistory: false, toolListFrozen: false, toolResultFormat: 'content',
+    toolListFrozen: false, toolResultFormat: 'content',
   },
 };
 export const isProvider = (value: unknown): value is Provider => PROVIDERS.includes(value as Provider);

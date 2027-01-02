@@ -1,0 +1,61 @@
+{
+  "id": "slack",
+  "legacyProvider": "slack",
+  "inboxService": "slack",
+  "names": {
+    "en": "Slack",
+    "ko": "Slack"
+  },
+  "origins": [
+    "https://slack.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "ask": [
+    {
+      "key": "target",
+      "pattern": "token",
+      "optional": true,
+      "placeholder": "C01234567",
+      "label": {
+        "en": "Channel ID",
+        "ko": "채널 ID"
+      },
+      "guide": {
+        "ko": "채널 ID를 입력하거나 비워 두면 멘션과 DM을 모아요.",
+        "en": "Enter a channel ID or leave it blank for mentions and direct messages."
+      }
+    }
+  ],
+  "does": {
+    "notifications": {
+      "path": "/api/conversations.history",
+      "method": "GET",
+      "each": "/messages",
+      "collector": "personal-feed",
+      "searchSuffixes": {
+        "ko": {
+          "first": "가",
+          "last": "힣",
+          "suffix": "님",
+          "omitFirstAt": 3
+        }
+      }
+    },
+    "reply": {
+      "path": "/api/chat.postMessage",
+      "method": "POST",
+      "rememberedSendPermission": true,
+      "targetField": "thread_ts",
+      "targetPattern": "token",
+      "textField": "text",
+      "body": {
+        "channel": "{{target}}",
+        "text": "{{text}}",
+        "thread_ts": "{{replyTarget}}"
+      },
+      "sourceField": "channel"
+    }
+  }
+}

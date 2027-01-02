@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { groupNotices, noticeCardDisplay } from "./notice-display.ts";
+import { textFor } from "./translation.ts";
 const n = {
   id: "1",
   service: "slack",
@@ -10,37 +11,43 @@ const n = {
   timestamp: "2026-11-16T10:00:00Z",
 };
 test("cards never masquerade source excerpts as generated summaries", () => {
-  const source = noticeCardDisplay(n);
+  const source = noticeCardDisplay(n, textFor("ko"));
   assert.equal(source.title, n.title);
   assert.equal(source.body, n.body);
   assert.equal(source.summaryState, "source");
-  const pending = noticeCardDisplay({ ...n, summary: { status: "pending" } });
+  const pending = noticeCardDisplay({ ...n, summary: { status: "pending" } }, textFor("ko"));
   assert.equal(pending.title, "");
   assert.equal(pending.summaryState, "pending");
   assert.ok(!pending.body.includes(n.body));
   assert.equal(
-    noticeCardDisplay({ ...n, classification: { label: "spam" } }).summaryState,
+    noticeCardDisplay({ ...n, classification: { label: "spam" } }, textFor("ko")).summaryState,
     "skipped",
   );
-  assert.equal(noticeCardDisplay({ ...n, archived: true }).summaryState, "skipped");
-  const failed = noticeCardDisplay({ ...n, summary: { status: "failed" } });
+  assert.equal(noticeCardDisplay({ ...n, archived: true }, textFor("ko")).summaryState, "skipped");
+  const failed = noticeCardDisplay({ ...n, summary: { status: "failed" } }, textFor("ko"));
   assert.equal(failed.summaryState, "failed");
-  const ready = noticeCardDisplay({
-    ...n,
-    summary: {
-      status: "ready",
-      request: "김민영 님이 설계 검토를 요청했어요.",
-      action: "금요일까지 설계 검토",
+  const ready = noticeCardDisplay(
+    {
+      ...n,
+      summary: {
+        status: "ready",
+        request: "김민영 님이 설계 검토를 요청했어요.",
+        action: "금요일까지 설계 검토",
+      },
     },
-  });
+    textFor("ko"),
+  );
   assert.equal(ready.title, "김민영 님이 설계 검토를 요청했어요.");
   assert.equal(ready.action, "금요일까지 설계 검토");
   assert.equal(ready.body, "");
   assert.equal(
-    noticeCardDisplay({
-      ...n,
-      summary: { status: "ready", request: "배포 완료 안내", action: null },
-    }).action,
+    noticeCardDisplay(
+      {
+        ...n,
+        summary: { status: "ready", request: "배포 완료 안내", action: null },
+      },
+      textFor("ko"),
+    ).action,
     null,
   );
 });
@@ -66,14 +73,19 @@ test("one platform group across tags, newest first, deduped without mutating sou
 });
 test("calendar stays structured and unknown Slack identifiers are not exposed", () => {
   assert.equal(
-    noticeCardDisplay({ ...n, service: "google-calendar", title: "회의", body: "13:00–14:00" })
-      .body,
+    noticeCardDisplay(
+      { ...n, service: "google-calendar", title: "회의", body: "13:00–14:00" },
+      textFor("ko"),
+    ).body,
     "13:00–14:00",
   );
-  const view = noticeCardDisplay({
-    ...n,
-    context: { sender: "U0123456789", location: "C0123456789", kind: "mention" },
-  });
+  const view = noticeCardDisplay(
+    {
+      ...n,
+      context: { sender: "U0123456789", location: "C0123456789", kind: "mention" },
+    },
+    textFor("ko"),
+  );
   assert.equal(view.context.sender, "");
   assert.equal(view.context.location, "");
 });

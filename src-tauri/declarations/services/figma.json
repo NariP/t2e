@@ -1,0 +1,82 @@
+{
+  "id": "figma",
+  "legacyProvider": "figma",
+  "inboxService": "figma",
+  "names": {
+    "en": "Figma",
+    "ko": "Figma"
+  },
+  "origins": [
+    "https://api.figma.com"
+  ],
+  "auth": {
+    "kind": "header",
+    "header": "X-Figma-Token"
+  },
+  "ask": [
+    {
+      "key": "target",
+      "pattern": "token",
+      "placeholder": "AbCdEf123456",
+      "label": {
+        "en": "File key",
+        "ko": "파일 키"
+      },
+      "guide": {
+        "en": "Enter the Figma file key for comments.",
+        "ko": "댓글을 가져올 Figma 파일 키를 입력해 주세요."
+      }
+    }
+  ],
+  "does": {
+    "notifications": {
+      "path": "/v1/files",
+      "method": "GET",
+      "endpoint": "/v1/files/{{target}}/comments",
+      "titleChars": 150,
+      "each": "/comments",
+      "skip": [
+        {
+          "present": "/resolved_at"
+        },
+        {
+          "at": "/created_at",
+          "olderThanDays": 7
+        }
+      ],
+      "take": {
+        "id": [
+          "/id"
+        ],
+        "sender": [
+          "/user/handle"
+        ],
+        "body": [
+          "/message"
+        ],
+        "at": [
+          "/created_at"
+        ],
+        "target": [
+          "/parent_id",
+          "/id"
+        ]
+      },
+      "urlTemplate": "https://www.figma.com/file/{{target}}?comment-id={{id}}"
+    },
+    "reply": {
+      "path": "/v1/files",
+      "method": "POST",
+      "endpoint": "/v1/files/{{target}}/comments",
+      "rememberedSendPermission": true,
+      "sourceField": "fileKey",
+      "targetField": "comment_id",
+      "targetPattern": "token",
+      "textField": "message",
+      "body": {
+        "comment_id": "{{replyTarget}}",
+        "message": "{{text}}"
+      }
+    }
+  }
+}

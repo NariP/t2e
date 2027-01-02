@@ -31,25 +31,26 @@ async function petWindow(t, app) {
   return { view, calls };
 }
 
+const STARTED = Date.UTC(2026, 0, 5) / 1000;
+const LEASED_UNTIL = Date.UTC(2100, 0, 1) / 1000;
 function running(app, thread, on) {
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   try {
-    if (!on) return db.prepare("DELETE FROM run_jobs WHERE thread=?").run(thread);
-    const now = Math.floor(Date.now() / 1000);
+    if (!on) return db.prepare("DELETE FROM run_jobs WHERE thread_id=?").run(thread);
     const id = `fixture-run-${thread}`;
     const job = {
       id,
       scope: thread,
       kind: "chat",
       state: "running",
-      nextAt: now,
-      leaseUntil: now + 3600,
+      nextAt: STARTED,
+      leaseUntil: LEASED_UNTIL,
     };
-    db.prepare("INSERT INTO run_jobs(id,thread,record,started) VALUES(?,?,?,?)").run(
+    db.prepare("INSERT INTO run_jobs(id,thread_id,record,started) VALUES(?,?,?,?)").run(
       id,
       thread,
       JSON.stringify(job),
-      now,
+      STARTED,
     );
   } finally {
     db.close();
@@ -152,7 +153,6 @@ test("clicking the pet bubble opens the waiting conversation, hidden organizatio
   await until(
     () => bubble()?.textContent === "확인이 필요해요Fixture approval request",
     "only the visible organization's conversation",
-    8000,
   );
   assert.ok(!pet.view.doc.body.textContent.includes("2건"));
 

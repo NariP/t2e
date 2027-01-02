@@ -77,7 +77,10 @@ export function createPollStore<T>(
         }
       })
       .catch((e) => {
-        const error = errorMessage(e, "최신 내용을 불러오지 못했어요.");
+        const error = errorMessage(e, {
+          en: "Couldn't load the latest content.",
+          ko: "최신 내용을 불러오지 못했어요.",
+        });
         const now = store.getState();
         if (error !== now.error) publish({ ...now, error });
       })

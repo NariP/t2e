@@ -1,51 +1,256 @@
 use super::{changed, error, required, rows, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::workspace::transitions::immediate;
+use rusqlite::{params, Connection, OptionalExtension, ToSql, Transaction};
 use serde_json::{json, Value};
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS tasks(request TEXT PRIMARY KEY,parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,child TEXT UNIQUE NOT NULL REFERENCES threads(id) ON DELETE CASCADE,prompt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'ready',finished INTEGER);
-CREATE TABLE IF NOT EXISTS task_continuations(request TEXT PRIMARY KEY,child TEXT NOT NULL REFERENCES tasks(child) ON DELETE CASCADE,prompt TEXT NOT NULL,delivery TEXT UNIQUE NOT NULL);
-CREATE TABLE IF NOT EXISTS task_envelopes(child TEXT PRIMARY KEY REFERENCES tasks(child) ON DELETE CASCADE,grants TEXT NOT NULL DEFAULT '[]',refs TEXT NOT NULL DEFAULT '[]',updated INTEGER NOT NULL DEFAULT (unixepoch()));
-CREATE INDEX IF NOT EXISTS task_continuations_child ON task_continuations(child);
-CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent);CREATE INDEX IF NOT EXISTS tasks_finished ON tasks(state,finished);";
-const ENDED: &str = "
-CREATE TRIGGER IF NOT EXISTS task_ended AFTER UPDATE OF state ON tasks
-WHEN NEW.state IN ('failed','cancelled') AND OLD.state<>NEW.state BEGIN
- UPDATE thread_decisions SET state='cancelled' WHERE thread=NEW.child AND state='pending';
- DELETE FROM bot_receipts WHERE child=NEW.child AND status='waiting';
-END;
-CREATE TRIGGER IF NOT EXISTS task_put_away AFTER UPDATE OF archived ON threads
-WHEN NEW.archived=1 AND OLD.archived=0 AND EXISTS(SELECT 1 FROM tasks WHERE child=NEW.id) BEGIN
- UPDATE thread_decisions SET state='cancelled' WHERE thread=NEW.id AND state='pending';
- DELETE FROM bot_receipts WHERE child=NEW.id AND status='waiting';
-END;
-CREATE TRIGGER IF NOT EXISTS task_restarted AFTER UPDATE OF state ON tasks
-WHEN NEW.state='ready' AND NEW.interrupted=1 BEGIN
- UPDATE tasks SET interrupted=0 WHERE request=NEW.request;
-END;";
-pub(super) fn install(db: &Connection) -> Result<()> {
-    db.execute_batch(SCHEMA).map_err(error)?;
-    super::add_column(
-        db,
-        "tasks",
-        "interrupted",
-        "ALTER TABLE tasks ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",
-    )?;
-    db.execute_batch(ENDED).map_err(error)
+
+pub(crate) enum TaskChange<'a> {
+    Create {
+        request: &'a str,
+        parent: &'a str,
+        child: &'a str,
+        prompt: &'a str,
+    },
+    Reopen {
+        child: &'a str,
+    },
+    RetryFlow {
+        request: &'a str,
+        child: &'a str,
+        parent: &'a str,
+        project: &'a str,
+    },
+    CloseRevision {
+        key: &'a str,
+        state: &'a str,
+    },
+    Abandon {
+        child: &'a str,
+        key: &'a str,
+    },
+    Cancel {
+        key: &'a str,
+    },
+    CancelUndelivered {
+        parent: &'a str,
+        key: &'a str,
+    },
+    Report {
+        child: &'a str,
+        key: &'a str,
+        state: &'a str,
+    },
+    FailOrphan {
+        key: &'a str,
+    },
+    FailReady {
+        key: &'a str,
+    },
+    FailStale {
+        key: &'a str,
+        at: i64,
+    },
+    Uncertain {
+        child: &'a str,
+    },
+    Archive {
+        cutoff: i64,
+    },
+}
+
+pub(crate) struct ChangedTask {
+    request: String,
+    child: String,
+    state: String,
+    interrupted: bool,
+    parent: String,
+    prompt: String,
+}
+
+pub(crate) fn set_state(tx: &Transaction<'_>, change: TaskChange<'_>) -> Result<Vec<ChangedTask>> {
+    let prior_orphan: Option<String> = if let TaskChange::FailOrphan { key } = change {
+        tx.query_row("SELECT state FROM tasks WHERE request=?", [key], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(error)?
+    } else {
+        None
+    };
+    let write = |sql: &str, args: &[&dyn ToSql]| -> Result<Vec<ChangedTask>> {
+        let mut stmt = tx.prepare(sql).map_err(error)?;
+        let rows = stmt
+            .query_map(args, |r| {
+                Ok(ChangedTask {
+                    request: r.get(0)?,
+                    child: r.get(1)?,
+                    state: r.get(2)?,
+                    interrupted: r.get(3)?,
+                    parent: r.get(4)?,
+                    prompt: r.get(5)?,
+                })
+            })
+            .map_err(error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
+    };
+    let rows = match change {
+        TaskChange::Create { request, parent, child, prompt } => return write(
+            "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES(?,?,?,?) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![request,parent,child,prompt]),
+        TaskChange::Reopen { child } => write(
+            "UPDATE tasks SET state='ready',finished=NULL WHERE child_thread_id=? RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![child]),
+        TaskChange::RetryFlow { request, child, parent, project } => write(
+            "UPDATE tasks SET request=?1,state='ready',finished=NULL WHERE child_thread_id=?2 AND parent_thread_id=?3 AND state IN ('failed','uncertain')
+             AND EXISTS(SELECT 1 FROM threads WHERE id=?2 AND space_id=?4 AND archived=0) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![request,child,parent,project]),
+        TaskChange::CloseRevision { key, state } => write(
+            "UPDATE tasks SET state=?2,finished=unixepoch(),settled_at=NULL,settled_by_bot=0,settled_note='',leftover_tracked=1 WHERE state='ready'
+             AND child_thread_id=(SELECT child_thread_id AS child FROM task_continuations WHERE delivery=?1)
+             AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=tasks.child_thread_id AND d.state='submitted')
+             AND NOT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
+                 WHERE k.child_thread_id=tasks.child_thread_id AND f.state IN ('ready','sending','held','running')) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![key,state]),
+        TaskChange::Abandon { child, key } => write(
+            "UPDATE tasks SET state='failed',finished=unixepoch() WHERE child_thread_id=? AND request=? AND state='ready'
+             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![child,key]),
+        TaskChange::Cancel { key } => write(
+            "UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE request=? AND state='ready' RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![key]),
+        TaskChange::CancelUndelivered { parent, key } => write(
+            "UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent_thread_id=? AND request=? AND state='ready'
+             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![parent,key]),
+        TaskChange::Report { child, key, state } => write(
+            "UPDATE tasks SET state=CASE WHEN requeued THEN 'ready' ELSE ?1 END,finished=CASE WHEN requeued THEN NULL ELSE unixepoch() END,settled_at=NULL,settled_by_bot=0,settled_note='',leftover_tracked=1
+             FROM (SELECT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
+                 WHERE k.child_thread_id=?3 AND f.state IN ('ready','sending','held')) AS requeued)
+             WHERE child_thread_id=?3 AND state='ready' AND NOT EXISTS(
+                 SELECT 1 FROM bot_design_reviews WHERE (design_thread_id=?3 OR review_thread_id=?3)
+                 AND state IN ('checking','fixing') AND active<>?2)
+             AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child_thread_id=?3 AND delivery=?2)) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,coalesce((SELECT prompt FROM task_continuations WHERE child_thread_id=?3 AND delivery=?2),prompt)",
+            params![state,key,child]),
+        TaskChange::FailOrphan { key } => write(
+            "UPDATE tasks SET state='failed',interrupted=1,finished=unixepoch() WHERE request=? RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![key]),
+        TaskChange::FailReady { key } => write(
+            "UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready' RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![key]),
+        TaskChange::FailStale { key, at } => write(
+            "UPDATE tasks SET state='failed',interrupted=1,finished=?2 WHERE request=?1 AND state='ready' RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![key,at]),
+        TaskChange::Uncertain { child } => write(
+            "UPDATE tasks SET state='uncertain',finished=unixepoch() WHERE child_thread_id=? AND state='ready' RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![child]),
+        TaskChange::Archive { cutoff } => write(
+            "UPDATE tasks SET state='archived' WHERE state='done' AND finished<=?
+             AND EXISTS(SELECT 1 FROM threads t WHERE t.id=tasks.child_thread_id AND t.archived=1) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![cutoff]),
+    }?;
+    for row in &rows {
+        if matches!(row.state.as_str(), "failed" | "cancelled")
+            && prior_orphan.as_deref() != Some(row.state.as_str())
+        {
+            cancel_pending(tx, &row.child)?;
+        }
+        if row.state == "ready" && row.interrupted {
+            tx.execute(
+                "UPDATE tasks SET interrupted=0 WHERE request=?",
+                [&row.request],
+            )
+            .map_err(error)?;
+        }
+    }
+    Ok(rows)
+}
+
+fn cancel_pending(tx: &Transaction<'_>, child: &str) -> Result<()> {
+    use super::decisions::{self, Settlement};
+    decisions::settle(tx, Settlement::CancelThread, [child])?;
+    tx.execute(
+        "DELETE FROM bot_receipts WHERE child_thread_id=? AND state='waiting'",
+        [child],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+
+pub(super) enum Archive<'a> {
+    Set { id: &'a str, archived: bool },
+    Task { parent: &'a str, child: &'a str },
+    Due { cutoff: i64 },
+}
+
+pub(super) struct ArchiveOutcome {
+    pub changed: usize,
+    archived: Vec<String>,
+}
+
+pub(super) fn set_archived(tx: &Transaction<'_>, change: Archive<'_>) -> Result<ArchiveOutcome> {
+    let was_archived = if let Archive::Set { id, .. } = change {
+        tx.query_row("SELECT archived=0 FROM threads WHERE id=?", [id], |r| {
+            r.get::<_, bool>(0)
+        })
+        .optional()
+        .map_err(error)?
+        .is_some_and(|was_open| !was_open)
+    } else {
+        false
+    };
+    let apply = |sql: &str, args: &[&dyn ToSql]| -> Result<Vec<(String, bool)>> {
+        let mut stmt = tx.prepare(sql).map_err(error)?;
+        let rows = stmt
+            .query_map(args, |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
+    };
+    let rows = match change {
+        Archive::Set { id, archived } => apply(
+            "UPDATE threads SET archived=?1 WHERE id=?2 AND (?1=0 OR NOT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=?2 AND state='submitted')) RETURNING id,archived=1", params![archived,id]),
+        Archive::Task { parent, child } => apply(
+            "UPDATE threads SET archived=1 WHERE id=?2 AND archived=0
+             AND EXISTS(SELECT 1 FROM tasks WHERE parent_thread_id=?1 AND child_thread_id=?2 AND state IN ('failed','cancelled'))
+             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=?2 AND state='submitted') RETURNING id,archived=1", params![parent,child]),
+        Archive::Due { cutoff } => apply(
+            &format!("UPDATE threads SET archived=1 WHERE archived=0 AND id IN (SELECT child_thread_id AS child FROM tasks WHERE state='done' AND finished<=? AND NOT({RESTING})) RETURNING id,archived=1"), params![cutoff]),
+    }?;
+    if !was_archived {
+        for (id, archived) in &rows {
+            if *archived
+                && tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tasks WHERE child_thread_id=?)",
+                        [id],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(error)?
+            {
+                cancel_pending(tx, id)?;
+            }
+        }
+    }
+    Ok(ArchiveOutcome {
+        changed: rows.len(),
+        archived: rows
+            .into_iter()
+            .filter_map(|(id, archived)| archived.then_some(id))
+            .collect(),
+    })
 }
 pub(super) fn close_left_decisions(db: &Connection) -> Result<()> {
-    db.execute_batch(
-        "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions) AND thread IN (SELECT child FROM tasks);
-        DELETE FROM live_decisions WHERE thread IN (SELECT child FROM tasks);
-        UPDATE thread_decisions SET state='cancelled' WHERE state='pending' AND EXISTS(
-            SELECT 1 FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=thread_decisions.thread AND (t.archived=1
-            OR (k.state IN ('failed','cancelled') AND (thread_decisions.root=k.request
-                OR EXISTS(SELECT 1 FROM task_continuations c WHERE c.child=k.child AND c.delivery=thread_decisions.root)))));
-        DELETE FROM bot_receipts WHERE status='waiting' AND child IN (
-            SELECT k.child FROM tasks k JOIN threads t ON t.id=k.child WHERE t.archived=1 OR k.state IN ('failed','cancelled'));",
-    )
-    .map_err(error)
+    use super::decisions::{self, Settlement};
+    crate::workspace::transitions::immediate(db, |tx| {
+        decisions::settle(tx, Settlement::ExpireTaskLiveCards, [])?;
+        tx.execute(
+            "DELETE FROM live_decisions WHERE decision_id IN (SELECT d.id FROM thread_decisions d JOIN tasks k ON k.child_thread_id=d.thread_id)",
+            [],
+        )
+        .map_err(error)?;
+        decisions::settle(tx, Settlement::CancelClosedTasks, [])?;
+        tx.execute("DELETE FROM bot_receipts WHERE state='waiting' AND child_thread_id IN (
+            SELECT k.child_thread_id AS child FROM tasks k JOIN threads t ON t.id=k.child_thread_id WHERE t.archived=1 OR k.state IN ('failed','cancelled'))", []).map_err(error)?;
+        Ok(())
+    })
 }
 pub fn create(
     db: &Connection,
+    parent: &str,
+    project: &str,
+    text: &str,
+    key: &str,
+) -> Result<Value> {
+    immediate(db, |tx| create_in_tx(tx, parent, project, text, key))
+}
+pub(crate) fn create_in_tx(
+    db: &Transaction<'_>,
     parent: &str,
     project: &str,
     text: &str,
@@ -63,14 +268,14 @@ pub fn create(
     {
         return Err("Task identifier was already used.".into());
     }
-    let existing:Option<(String,String,String,String)>=db.query_row("SELECT child,parent,space,prompt FROM tasks JOIN threads ON threads.id=tasks.child WHERE request=?",[key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
+    let existing:Option<(String,String,String,String)>=db.query_row("SELECT child_thread_id AS child,parent_thread_id AS parent,space_id AS space,prompt FROM tasks JOIN threads ON threads.id=tasks.child_thread_id WHERE request=?",[key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
     if let Some((id, from, target, prompt)) = existing {
         if from != parent || target != project || prompt != text {
             return Err("Task identifier was already used.".into());
         }
         return Ok(json!({"id":id}));
     }
-    let (space,kind,org):(String,String,String)=db.query_row("SELECT s.id,s.kind,s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.archived=0 AND s.connected=1",[parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(error)?;
+    let (space,kind,org):(String,String,String)=db.query_row("SELECT s.id,s.kind,s.org FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.archived=0 AND s.connected=1",[parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(error)?;
     let allowed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces WHERE kind='project' AND id=?1 AND connected=1 AND (org=?2 OR ?3='today'))",params![project,org,space],|r|r.get(0)).map_err(error)?;
     if !allowed {
         return Err("Choose a project in the active scope.".into());
@@ -87,23 +292,27 @@ pub fn create(
         .collect();
     let id: String = db
         .query_row(
-            "INSERT INTO threads(space,title,draft) VALUES(?,?,?) RETURNING id",
+            "INSERT INTO threads(space_id,title,draft) VALUES(?,?,?) RETURNING id",
             params![project, title, text],
             |r| r.get(0),
         )
         .map_err(error)?;
-    db.execute(
-        "INSERT INTO tasks(request,parent,child,prompt) VALUES(?,?,?,?)",
-        params![key, parent, id, text],
-    )
-    .map_err(error)?;
+    set_state(
+        db,
+        TaskChange::Create {
+            request: key,
+            parent,
+            child: &id,
+            prompt: text,
+        },
+    )?;
     Ok(json!({"id":id}))
 }
 pub(crate) const BOT_AT_CAPACITY: &str = "This bot already has three active assignments.";
 fn check_bot(db: &Connection, space: &str, org: &str, project: &str, except: &str) -> Result<()> {
     let paused: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT bot FROM bot_renderer_settings WHERE paused=1 AND bot=?)",
+            "SELECT EXISTS(SELECT bot_id AS bot FROM bot_renderer_settings WHERE paused=1 AND bot_id=?)",
             [space],
             |r| r.get(0),
         )
@@ -114,19 +323,24 @@ fn check_bot(db: &Connection, space: &str, org: &str, project: &str, except: &st
     if !crate::today::bots::covers(db, space, org, project)? {
         return Err("This project is outside the bot’s approved scope.".into());
     }
-    let count:i64=db.query_row("SELECT count(*) FROM tasks JOIN threads ON tasks.parent=threads.id WHERE threads.space=? AND state='ready' AND child<>?",params![space,except],|r|r.get(0)).map_err(error)?;
+    let count:i64=db.query_row("SELECT count(*) FROM tasks JOIN threads ON tasks.parent_thread_id=threads.id WHERE threads.space_id=? AND state='ready' AND child_thread_id<>?",params![space,except],|r|r.get(0)).map_err(error)?;
     if count >= 3 {
         return Err(BOT_AT_CAPACITY.into());
     }
     Ok(())
 }
-pub(super) fn retry_revision(db: &Connection, child: &str, old: &str, new: &str) -> Result<()> {
+pub(super) fn retry_revision(
+    db: &Transaction<'_>,
+    child: &str,
+    old: &str,
+    new: &str,
+) -> Result<()> {
     let target: Option<(String, String, String)> = db
         .query_row(
-            "SELECT b.id,b.org,s.id FROM task_continuations k JOIN tasks a ON a.child=k.child
-        JOIN threads p ON p.id=a.parent JOIN spaces b ON b.id=p.space
-        JOIN threads c ON c.id=k.child JOIN spaces s ON s.id=c.space
-        WHERE k.delivery=? AND k.child=? AND b.connected=1 AND s.connected=1 AND b.org=s.org",
+            "SELECT b.id,b.org,s.id FROM task_continuations k JOIN tasks a ON a.child_thread_id=k.child_thread_id
+        JOIN threads p ON p.id=a.parent_thread_id JOIN spaces b ON b.id=p.space_id
+        JOIN threads c ON c.id=k.child_thread_id JOIN spaces s ON s.id=c.space_id
+        WHERE k.delivery=? AND k.child_thread_id=? AND b.connected=1 AND s.connected=1 AND b.org=s.org",
             params![old, child],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -139,22 +353,15 @@ pub(super) fn retry_revision(db: &Connection, child: &str, old: &str, new: &str)
             params![new, old],
         )
         .map_err(error)?;
-        db.execute(
-            "UPDATE tasks SET state='ready',finished=NULL WHERE child=?",
-            [child],
-        )
-        .map_err(error)?;
+        set_state(db, TaskChange::Reopen { child })?;
     }
     Ok(())
 }
-pub(super) fn close_revision(db: &Connection, key: &str, state: &str) -> Result<()> {
-    db.execute("UPDATE tasks SET state=?2,finished=unixepoch() WHERE state='ready'
-        AND child=(SELECT child FROM task_continuations WHERE delivery=?1)
-        AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=tasks.child AND d.state='submitted')
-        AND NOT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
-            WHERE k.child=tasks.child AND f.state IN ('ready','sending','held','running'))",params![key,state]).map_err(error)?;
+pub(super) fn close_revision(db: &Transaction<'_>, key: &str, state: &str) -> Result<()> {
+    set_state(db, TaskChange::CloseRevision { key, state })?;
     Ok(())
 }
+#[cfg(test)]
 pub(crate) fn resume(
     db: &Connection,
     bot: &str,
@@ -163,12 +370,22 @@ pub(crate) fn resume(
     text: &str,
     key: &str,
 ) -> Result<Value> {
+    immediate(db, |tx| resume_in_tx(tx, bot, project, child, text, key))
+}
+pub(crate) fn resume_in_tx(
+    db: &Transaction<'_>,
+    bot: &str,
+    project: &str,
+    child: &str,
+    text: &str,
+    key: &str,
+) -> Result<Value> {
     let text = required(text, 20000)?;
     required(key, 128)?;
-    let org:String=db.query_row("SELECT b.org FROM tasks k JOIN threads p ON p.id=k.parent
-        JOIN spaces b ON b.id=p.space JOIN threads c ON c.id=k.child JOIN spaces s ON s.id=c.space
+    let org:String=db.query_row("SELECT b.org FROM tasks k JOIN threads p ON p.id=k.parent_thread_id
+        JOIN spaces b ON b.id=p.space_id JOIN threads c ON c.id=k.child_thread_id JOIN spaces s ON s.id=c.space_id
         WHERE b.kind='bot' AND b.id=? AND b.connected=1 AND s.id=? AND s.kind='project'
-        AND s.connected=1 AND s.org=b.org AND k.child=? AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=c.id)",
+        AND s.connected=1 AND s.org=b.org AND k.child_thread_id=? AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread_id=c.id)",
         params![bot,project,child],|r|r.get(0)).optional().map_err(error)?.ok_or("Choose a task belonging to this bot and project.")?;
     let root = std::path::Path::new(db.path().unwrap_or_default())
         .parent()
@@ -182,8 +399,8 @@ pub(crate) fn resume(
     check_bot(db, bot, &org, project, child)?;
     let prior: Option<bool> = db
         .query_row(
-            "SELECT child=?2 AND prompt=?3 FROM task_continuations WHERE request=?1
-        UNION ALL SELECT child=?2 AND prompt=?3 FROM tasks WHERE request=?1",
+            "SELECT child_thread_id=?2 AND prompt=?3 FROM task_continuations WHERE request=?1
+        UNION ALL SELECT child_thread_id=?2 AND prompt=?3 FROM tasks WHERE request=?1",
             params![key, child, text],
             |r| r.get(0),
         )
@@ -195,14 +412,15 @@ pub(crate) fn resume(
         }
         return Ok(json!({"sessionId":child,"started":false}));
     }
-    let settings:Option<String>=db.query_row("SELECT json_remove(settings,'$.request','$.attachments') FROM thread_run_settings WHERE thread=?",[child],|r|r.get(0)).optional().map_err(error)?;
-    db.execute("UPDATE threads SET archived=0 WHERE id=?", [child])
-        .map_err(error)?;
-    db.execute(
-        "UPDATE tasks SET state='ready',finished=NULL WHERE child=?",
-        [child],
-    )
-    .map_err(error)?;
+    let settings:Option<String>=db.query_row("SELECT json_remove(settings,'$.request','$.attachments') FROM thread_run_settings WHERE thread_id=?",[child],|r|r.get(0)).optional().map_err(error)?;
+    set_archived(
+        db,
+        Archive::Set {
+            id: child,
+            archived: false,
+        },
+    )?;
+    set_state(db, TaskChange::Reopen { child })?;
     let queue = if let Some(settings) = settings {
         let row = super::followups::add(
             db,
@@ -212,14 +430,14 @@ pub(crate) fn resume(
         )?;
         row["id"].as_i64().ok_or("Missing queued revision.")?
     } else {
-        db.query_row("INSERT INTO followups(thread,text,options,rank,state)
-            VALUES(?1,?2,'{}',coalesce((SELECT max(rank)+1 FROM followups WHERE thread=?1),0),'awaiting_start') RETURNING id",
+        db.query_row("INSERT INTO followups(thread_id,text,options,rank,state)
+            VALUES(?1,?2,'{}',coalesce((SELECT max(rank)+1 FROM followups WHERE thread_id=?1),0),'awaiting_start') RETURNING id",
             params![child,text],|r|r.get(0)).map_err(error)?
     };
-    db.execute("INSERT INTO task_continuations(request,child,prompt,delivery) SELECT ?,thread,?,request FROM followups WHERE id=?",params![key,text,queue]).map_err(error)?;
+    db.execute("INSERT INTO task_continuations(request,child_thread_id,prompt,delivery) SELECT ?,thread_id AS thread,?,request FROM followups WHERE id=?",params![key,text,queue]).map_err(error)?;
     let pending_ahead: i64 = db
         .query_row(
-            "SELECT count(*) FROM followups WHERE thread=?1 AND id<?2 AND state IN ('ready','sending','running','awaiting_start')",
+            "SELECT count(*) FROM followups WHERE thread_id=?1 AND id<?2 AND state IN ('ready','sending','running','awaiting_start')",
             params![child, queue],
             |r| r.get(0),
         )
@@ -227,14 +445,131 @@ pub(crate) fn resume(
     Ok(json!({"sessionId":child,"started":true,"followupId":queue,"pendingAhead":pending_ahead}))
 }
 pub fn relations(db: &Connection, id: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('request',a.request,'parent',a.parent,'child',a.child,'parentSpace',p.space,'childSpace',c.space,'parentTitle',p.title,'childTitle',c.title,'state',a.state) FROM tasks a JOIN threads p ON p.id=a.parent JOIN threads c ON c.id=a.child WHERE a.parent=?1 OR a.child=?1 ORDER BY a.rowid",[id])
+    rows(db,"SELECT json_object('request',a.request,'parent',a.parent_thread_id,'child',a.child_thread_id,'parentSpace',p.space_id,'childSpace',c.space_id,'parentTitle',p.title,'childTitle',c.title,'state',a.state) FROM tasks a JOIN threads p ON p.id=a.parent_thread_id JOIN threads c ON c.id=a.child_thread_id WHERE a.parent_thread_id=?1 OR a.child_thread_id=?1 ORDER BY a.rowid",[id])
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Leftover {
+    Unfinished,
+    Unreported,
+    Unchecked,
+}
+impl Leftover {
+    pub(crate) const fn code(self) -> &'static str {
+        match self {
+            Self::Unfinished => "unfinished",
+            Self::Unreported => "unreported",
+            Self::Unchecked => "unchecked",
+        }
+    }
+    pub(crate) fn of(outcome: Option<&Value>) -> Option<(Self, Vec<String>)> {
+        let items = |key: &str| {
+            outcome
+                .and_then(|body| body[key].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|item| item.chars().take(200).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        match outcome.and_then(|body| body["status"].as_str()) {
+            Some("incomplete" | "partial") => Some((Self::Unfinished, items("remaining"))),
+            Some("completed") => {
+                let unchecked = items("caveats");
+                (!unchecked.is_empty()).then_some((Self::Unchecked, unchecked))
+            }
+            Some("unverified") => Some((Self::Unreported, vec![])),
+            _ => None,
+        }
+    }
+}
+pub(crate) const LEFTOVER_TASKS: &str = "SELECT k.child_thread_id AS thread,k.parent_thread_id AS parent,o.body AS outcome FROM tasks k
+    LEFT JOIN (SELECT thread_id,body,row_number() OVER (PARTITION BY thread_id ORDER BY rowid DESC) n FROM run_outcomes) o ON o.thread_id=k.child_thread_id AND o.n=1
+    WHERE k.state IN ('done','archived') AND k.leftover_tracked=1 AND k.settled_at IS NULL";
+pub(crate) fn leftover(db: &Connection, child: &str) -> Result<Option<(Leftover, Vec<String>)>> {
+    let found: Option<Option<String>> = db
+        .query_row(
+            &format!("{LEFTOVER_TASKS} AND k.child_thread_id=?1"),
+            [child],
+            |r| r.get(2),
+        )
+        .optional()
+        .map_err(error)?;
+    Ok(found.and_then(|raw| {
+        let outcome = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        Leftover::of(outcome.as_ref())
+    }))
+}
+pub(crate) fn leftovers(db: &Connection) -> Result<std::collections::HashMap<String, Value>> {
+    let mut stmt = db.prepare(LEFTOVER_TASKS).map_err(error)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(2)?))
+        })
+        .map_err(error)?;
+    let mut found = std::collections::HashMap::new();
+    for row in rows {
+        let (thread, raw) = row.map_err(error)?;
+        let outcome = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        if let Some((kind, items)) = Leftover::of(outcome.as_ref()) {
+            found.insert(
+                thread,
+                json!({"kind":kind.code(),"count":items.len(),"items":items.into_iter().take(6).collect::<Vec<_>>()}),
+            );
+        }
+    }
+    Ok(found)
+}
+pub(crate) fn settled(db: &Connection) -> Result<std::collections::HashMap<String, Value>> {
+    let mut stmt = db
+        .prepare(
+            "SELECT k.child_thread_id,k.settled_by_bot,k.settled_note,o.body FROM tasks k
+             LEFT JOIN (SELECT thread_id,body,row_number() OVER (PARTITION BY thread_id ORDER BY rowid DESC) n FROM run_outcomes) o ON o.thread_id=k.child_thread_id AND o.n=1
+             WHERE k.settled_at IS NOT NULL",
+        )
+        .map_err(error)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, bool>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .map_err(error)?;
+    let mut found = std::collections::HashMap::new();
+    for row in rows {
+        let (thread, by_bot, note, raw) = row.map_err(error)?;
+        let outcome = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        if let Some((kind, _)) = Leftover::of(outcome.as_ref()) {
+            found.insert(
+                thread,
+                json!({"kind":kind.code(),"byBot":by_bot,"note":note}),
+            );
+        }
+    }
+    Ok(found)
+}
+pub(crate) fn settle_in(tx: &Connection, child: &str, by_bot: bool, note: &str) -> Result<()> {
+    if leftover(tx, child)?.is_none() {
+        return Err("This task has nothing left to stop.".into());
+    }
+    tx.execute(
+        "UPDATE tasks SET settled_at=?2,settled_by_bot=?3,settled_note=?4 WHERE child_thread_id=?1 AND state IN ('done','archived') AND settled_at IS NULL",
+        params![child, crate::clock::now(), by_bot, note],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+pub(crate) fn settle(db: &Connection, child: &str, by_bot: bool, note: &str) -> Result<()> {
+    immediate(db, |tx| settle_in(tx, child, by_bot, note))
 }
 pub fn bot_tasks(db: &Connection, id: &str, org: &str, project: Option<&str>) -> Result<Value> {
     rows(
         db,
         "SELECT json_object('id', c.id, 'name', c.title, 'detail', a.state)
-         FROM spaces b JOIN threads p ON p.space=b.id JOIN tasks a ON p.id=a.parent
-         JOIN threads c ON c.id=a.child JOIN spaces s ON s.id=c.space
+         FROM spaces b JOIN threads p ON p.space_id=b.id JOIN tasks a ON p.id=a.parent_thread_id
+         JOIN threads c ON c.id=a.child_thread_id JOIN spaces s ON s.id=c.space_id
          WHERE b.kind='bot' AND b.id=?1 AND b.org=?2 AND s.org=?2
            AND s.connected=1 AND (?3 IS NULL OR s.id=?3)
          ORDER BY a.rowid DESC LIMIT 100",
@@ -243,74 +578,79 @@ pub fn bot_tasks(db: &Connection, id: &str, org: &str, project: Option<&str>) ->
 }
 pub fn is_task(db: &Connection, child: &str, key: &str) -> Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE child=?1 AND request=?2 UNION ALL SELECT 1 FROM task_continuations WHERE child=?1 AND delivery=?2)",
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE child_thread_id=?1 AND request=?2 UNION ALL SELECT 1 FROM task_continuations WHERE child_thread_id=?1 AND delivery=?2)",
+        params![child, key],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
+pub fn starts_task(db: &Connection, child: &str, key: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE child_thread_id=?1 AND request=?2)",
         params![child, key],
         |r| r.get(0),
     )
     .map_err(error)
 }
 pub fn abandon(db: &Connection, child: &str, key: &str, reason: &str) -> Result<()> {
-    let closed = db
-        .execute(
-            "UPDATE tasks SET state='failed',finished=unixepoch() WHERE child=? AND request=? AND state='ready' AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)",
-            params![child, key],
-        )
-        .map_err(error)?;
+    immediate(db, |tx| abandon_in_tx(tx, child, key, reason))
+}
+fn abandon_in_tx(db: &Transaction<'_>, child: &str, key: &str, reason: &str) -> Result<()> {
+    let closed = set_state(db, TaskChange::Abandon { child, key })?.len();
     if closed > 0 {
         let (parent, prompt): (String, String) = db
             .query_row(
-                "SELECT parent,prompt FROM tasks WHERE request=?",
+                "SELECT parent_thread_id AS parent,prompt FROM tasks WHERE request=?",
                 [key],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(error)?;
-        crate::today::bots::autonomy::finished(db, &parent, child, key, &prompt, reason, "failed")?;
+        crate::today::bots::autonomy::finished(
+            db, &parent, child, key, &prompt, reason, "failed", None,
+        )?;
         db.execute(
-            "DELETE FROM followups WHERE thread=? AND state='awaiting_start'",
+            "DELETE FROM followups WHERE thread_id=? AND state='awaiting_start'",
             [child],
         )
         .map_err(error)?;
-        db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'error',?)",
-            params![child, reason],
-        )
-        .map_err(error)?;
+        crate::workspace::messages::append_error(db, child, reason).map_err(error)?;
     }
     Ok(())
 }
 pub fn put_away(db: &Connection, parent: &str, child: &str) -> Result<bool> {
-    db.execute(
-        "UPDATE threads SET archived=1 WHERE id=?2 AND archived=0
-         AND EXISTS(SELECT 1 FROM tasks WHERE parent=?1 AND child=?2 AND state IN ('failed','cancelled'))
-         AND NOT EXISTS(SELECT 1 FROM deliveries WHERE thread=?2 AND state='submitted')",
-        params![parent, child],
-    )
-    .map(|changed| changed > 0)
-    .map_err(error)
+    let outcome = immediate(db, |tx| set_archived(tx, Archive::Task { parent, child }))?;
+    for id in outcome.archived {
+        crate::agent_desktop::clear_thread(db.path(), &id);
+    }
+    crate::organizations::project_git::park_after_archive(db);
+    Ok(outcome.changed > 0)
 }
 pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
+    immediate(db, |tx| stop_in_tx(tx, parent, child))
+}
+fn stop_in_tx(db: &Transaction<'_>, parent: &str, child: &str) -> Result<i64> {
     let key: String = db
         .query_row(
-            "SELECT request FROM tasks WHERE parent=? AND child=? AND state='ready'",
+            "SELECT request FROM tasks WHERE parent_thread_id=? AND child_thread_id=? AND state='ready'",
             params![parent, child],
             |r| r.get(0),
         )
         .map_err(|_| "No running task of this conversation has that sessionId.".to_owned())?;
     let dropped = db
         .execute(
-            "DELETE FROM followups WHERE thread=? AND state IN ('ready','awaiting_start')",
+            "DELETE FROM followups WHERE thread_id=? AND state IN ('ready','awaiting_start')",
             [child],
         )
         .map_err(error)?;
-    db.execute(
-        "UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE request=? AND state='ready'",
-        [&key],
-    )
-    .map_err(error)?;
+    set_state(db, TaskChange::Cancel { key: &key })?;
     Ok(dropped as i64)
 }
+#[cfg(test)]
 pub fn cancel(db: &Connection, parent: &str, key: &str) -> Result<Value> {
-    changed(db.execute("UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent=? AND request=? AND state='ready' AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)",params![parent,key]).map_err(error)?)
+    immediate(db, |tx| cancel_in_tx(tx, parent, key))
+}
+pub(super) fn cancel_in_tx(db: &Transaction<'_>, parent: &str, key: &str) -> Result<Value> {
+    changed(set_state(db, TaskChange::CancelUndelivered { parent, key })?.len())
 }
 pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
     if outcome["status"] != "partial" || !crate::workspace::bridge::run_report::valid(outcome) {
@@ -318,7 +658,7 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
     }
     let task: Option<(String, String)> = db
         .query_row(
-            "SELECT k.parent,t.title FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=? AND k.state='ready'",
+            "SELECT k.parent_thread_id AS parent,t.title FROM tasks k JOIN threads t ON t.id=k.child_thread_id WHERE k.child_thread_id=? AND k.state='ready'",
             [child],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -335,8 +675,7 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
             .replace("--", "-")
     };
     let confidence = match outcome["evidenceKind"].as_str() {
-        Some("direct") => "직접 확인",
-        Some("inferred") => "추정",
+        Some(kind @ ("direct" | "inferred")) => kind,
         _ => return Ok(()),
     };
     let task_title = clean(&title);
@@ -404,10 +743,14 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
         }
     }
     let encoded = serde_json::to_string(&payload).map_err(error)?;
-    let body = format!("먼저 답 · {task_title}\n```t2e-early-answer\n{encoded}\n```");
+    let heading = crate::language::Language::for_database(db).stored_text(
+        format!("Early answer · {task_title}"),
+        format!("먼저 답 · {task_title}"),
+    );
+    let body = format!("{heading}\n```t2e-early-answer\n{encoded}\n```");
     db.execute(
-        "INSERT INTO messages(thread,role,body) SELECT ?1,'assistant',?2
-        WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=?1 AND body=?2)",
+        "INSERT INTO messages(thread_id,role,body) SELECT ?1,'assistant',?2
+        WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread_id=?1 AND body=?2)",
         params![parent, body],
     )
     .map_err(error)?;
@@ -416,7 +759,7 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
 fn with_evidence(db: &Connection, child: &str, body: &str) -> Result<String> {
     let outcome: Option<String> = db
         .query_row(
-            "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+            "SELECT body FROM run_outcomes WHERE thread_id=? ORDER BY rowid DESC LIMIT 1",
             [child],
             |r| r.get(0),
         )
@@ -425,23 +768,61 @@ fn with_evidence(db: &Connection, child: &str, body: &str) -> Result<String> {
     Ok(
         match outcome
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|o| crate::workspace::bridge::run_report::evidence_line(&o))
-        {
+            .and_then(|o| {
+                crate::workspace::bridge::run_report::evidence_line(
+                    &o,
+                    crate::language::Language::for_database(db),
+                )
+            }) {
             Some(line) => format!("{body}\n{line}"),
             None => body.to_owned(),
         },
     )
 }
 pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str) -> Result<()> {
-    let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=CASE WHEN requeued THEN 'ready' ELSE ?1 END,finished=CASE WHEN requeued THEN NULL ELSE unixepoch() END
-        FROM (SELECT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
-            WHERE k.child=?3 AND f.state IN ('ready','sending','held')) AS requeued)
-        WHERE child=?3 AND state='ready' AND NOT EXISTS(
-            SELECT 1 FROM bot_design_reviews WHERE (design=?3 OR review=?3)
-            AND state IN ('checking','fixing') AND active<>?2)
-        AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child=?3 AND delivery=?2))
-        RETURNING parent,coalesce((SELECT prompt FROM task_continuations WHERE child=?3 AND delivery=?2),prompt)",params![status,key,child],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
-    if let Some((parent, prompt)) = target {
+    let branch = report_branch(db, child, status);
+    immediate(db, |tx| {
+        report_in_tx(tx, child, key, body, status, branch.as_deref())
+    })
+}
+pub(super) fn report_branch(db: &Connection, child: &str, status: &str) -> Option<String> {
+    (status == "done")
+        .then(|| {
+            crate::organizations::project_git::active_branch(db, child)
+                .ok()
+                .flatten()
+        })
+        .flatten()
+}
+pub(crate) fn report_in_tx(
+    db: &Transaction<'_>,
+    child: &str,
+    key: &str,
+    body: &str,
+    status: &str,
+    branch: Option<&str>,
+) -> Result<()> {
+    report_ended_in_tx(db, child, key, body, status, branch, None)
+}
+pub(crate) fn report_ended_in_tx(
+    db: &Transaction<'_>,
+    child: &str,
+    key: &str,
+    body: &str,
+    status: &str,
+    branch: Option<&str>,
+    ended: Option<crate::workspace::cancel::RunEnd>,
+) -> Result<()> {
+    if let Some(ChangedTask { parent, prompt, .. }) = set_state(
+        db,
+        TaskChange::Report {
+            child,
+            key,
+            state: status,
+        },
+    )?
+    .pop()
+    {
         let labelled = with_evidence(db, child, body)?;
         let body = labelled.as_str();
         if super::super::tools::workflows::state::owns(db, &parent, child)? {
@@ -456,69 +837,71 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
             .map_err(error)?;
         if !managed
             && crate::today::bots::autonomy::finished(
-                db, &parent, child, key, &prompt, body, status,
+                db, &parent, child, key, &prompt, body, status, ended,
             )?
         {
             return Ok(());
         }
         let mut text = format!("{status}\n{prompt}\n{body}");
-        if status == "done" {
-            if let Some(branch) = crate::organizations::project_git::active_branch(db, child)
-                .ok()
-                .flatten()
-            {
-                text.push_str(&format!(
-                    "\nWorktree branch: {branch} (ready for review and user-approved merge)"
-                ));
-            }
+        if let Some(branch) = branch {
+            text.push_str(&format!(
+                "\nWorktree branch: {branch} (ready for review and user-approved merge)"
+            ));
         }
-        db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
-            params![
-                parent,
-                if status == "done" {
-                    "assistant"
-                } else {
-                    "error"
-                },
-                text
-            ],
+        crate::workspace::messages::append(
+            db,
+            &parent,
+            if status == "done" {
+                "assistant"
+            } else {
+                "error"
+            },
+            &text,
         )
         .map_err(error)?;
     }
     Ok(())
 }
+#[cfg(test)]
 pub(crate) fn interrupt(db: &Connection, child: &str, key: &str, body: &str) -> Result<()> {
+    immediate(db, |tx| interrupt_in_tx(tx, child, key, body))
+}
+pub(crate) fn interrupt_in_tx(
+    db: &Transaction<'_>,
+    child: &str,
+    key: &str,
+    body: &str,
+) -> Result<()> {
     let open: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM tasks WHERE child=? AND state='ready')",
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE child_thread_id=? AND state='ready')",
             [child],
             |r| r.get(0),
         )
         .map_err(error)?;
-    report(db, child, key, body, "failed")?;
+    report_in_tx(db, child, key, body, "failed", None)?;
     if open {
         db.execute(
-            "UPDATE tasks SET interrupted=1 WHERE child=? AND state='failed'",
+            "UPDATE tasks SET interrupted=1 WHERE child_thread_id=? AND state='failed'",
             [child],
         )
         .map_err(error)?;
     }
     Ok(())
 }
-const RESTING: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=tasks.child AND d.state='submitted')
-    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting')
-    OR EXISTS(SELECT 1 FROM followups f WHERE f.thread=tasks.child AND f.state IN ('ready','running','sending','held','awaiting_start'))";
+const RESTING: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=tasks.child_thread_id AND d.state='submitted')
+    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread_id=tasks.child_thread_id AND j.subject IS NOT NULL AND j.state='waiting')
+    OR EXISTS(SELECT 1 FROM followups f WHERE f.thread_id=tasks.child_thread_id AND f.state IN ('ready','running','sending','held','awaiting_start'))";
 pub(super) fn close_orphans(db: &mut Connection, reason: &str) -> Result<()> {
     let orphans: Vec<(String, String, String)> = {
         let mut stmt = db
             .prepare(&format!(
-                "SELECT child,request,coalesce((SELECT active FROM bot_design_reviews WHERE (design=child OR review=child) AND state IN ('checking','fixing')),request)
+                "SELECT child_thread_id,request,coalesce((SELECT active FROM bot_design_reviews WHERE (design_thread_id=child_thread_id OR review_thread_id=child_thread_id) AND state IN ('checking','fixing')),request)
                  FROM tasks WHERE state='ready' AND NOT({RESTING})
-                 AND NOT EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=tasks.child AND q.state='pending')
-                 AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND json_extract(j.record,'$.state') IN ('queued','running'))
-                 AND coalesce((SELECT d.state FROM deliveries d WHERE d.thread=tasks.child ORDER BY d.rowid DESC LIMIT 1),
-                     (SELECT json_extract(j.record,'$.state') FROM run_jobs j WHERE j.id=tasks.request))='uncertain'"
+                 AND NOT EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread_id=tasks.child_thread_id AND q.state='pending')
+                 AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread_id=tasks.child_thread_id AND j.state IN ('queued','running'))
+                 AND coalesce((SELECT d.state FROM deliveries d WHERE d.thread_id=tasks.child_thread_id ORDER BY d.rowid DESC LIMIT 1),
+                     (SELECT j.state FROM run_jobs j WHERE j.id=tasks.request))='uncertain'"
             ))
             .map_err(error)?;
         let rows = stmt
@@ -532,32 +915,36 @@ pub(super) fn close_orphans(db: &mut Connection, reason: &str) -> Result<()> {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
-        if interrupt(&tx, &child, &key, reason).is_ok() {
+        if interrupt_in_tx(&tx, &child, &key, reason).is_ok() {
             tx.commit().map_err(error)?;
         } else {
             drop(tx);
-            db.execute(
-                "UPDATE tasks SET state='failed',interrupted=1,finished=unixepoch() WHERE request=?",
-                [request],
-            )
-            .map_err(error)?;
+            immediate(db, |tx| {
+                set_state(tx, TaskChange::FailOrphan { key: &request })
+            })?;
         }
     }
     Ok(())
 }
-const RUN_BROKEN: &str =
-    "실행이 끊겨 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
 pub fn close_broken(db: &mut Connection) -> Result<()> {
-    close_orphans(db, RUN_BROKEN)
+    let reason = crate::language::Language::for_database(db).text(
+        "The run broke off, so the task stopped. Check what finished, then hand it over again if needed.",
+        "실행이 끊겨 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.",
+    );
+    close_orphans(db, reason)
 }
 pub fn archive_due(db: &Connection, at: i64) -> Result<usize> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let cutoff = at.saturating_sub(1800);
-    let changed=tx.execute(&format!("UPDATE threads SET archived=1 WHERE archived=0 AND id IN (SELECT child FROM tasks WHERE state='done' AND finished<=? AND NOT({RESTING}))"),[cutoff]).map_err(error)?;
-    tx.execute("UPDATE tasks SET state='archived' WHERE state='done' AND finished<=? AND EXISTS(SELECT 1 FROM threads t WHERE t.id=tasks.child AND t.archived=1)",[cutoff]).map_err(error)?;
+    let outcome = set_archived(&tx, Archive::Due { cutoff })?;
+    set_state(&tx, TaskChange::Archive { cutoff })?;
     tx.commit().map_err(error)?;
-    Ok(changed)
+    for id in outcome.archived {
+        crate::agent_desktop::clear_thread(db.path(), &id);
+    }
+    crate::organizations::project_git::park_after_archive(db);
+    Ok(outcome.changed)
 }
 pub fn next_archive_at(db: &Connection) -> Result<Option<i64>> {
     db.query_row(
@@ -577,8 +964,8 @@ pub(crate) fn save_envelope(
     let grants_json = serde_json::to_string(grants).map_err(error)?;
     let refs_json = serde_json::to_string(refs).map_err(error)?;
     db.execute(
-        "INSERT INTO task_envelopes(child,grants,refs,updated) VALUES(?1,?2,?3,unixepoch())
-         ON CONFLICT(child) DO UPDATE SET grants=excluded.grants,refs=excluded.refs,updated=excluded.updated",
+        "INSERT INTO task_envelopes(child_thread_id,grants,refs,updated_at) VALUES(?1,?2,?3,unixepoch())
+         ON CONFLICT(child_thread_id) DO UPDATE SET grants=excluded.grants,refs=excluded.refs,updated_at=excluded.updated_at",
         params![child, grants_json, refs_json],
     )
     .map_err(error)?;
@@ -596,7 +983,7 @@ pub(crate) fn read_envelope(
 ) -> std::result::Result<Option<TaskEnvelope>, String> {
     let row: Option<(String, String)> = db
         .query_row(
-            "SELECT grants,refs FROM task_envelopes WHERE child=?",
+            "SELECT grants,refs FROM task_envelopes WHERE child_thread_id=?",
             [child],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

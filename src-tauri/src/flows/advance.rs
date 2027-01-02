@@ -83,50 +83,111 @@ fn fit_step_result(body: &str, budget: usize) -> String {
     body.chars().take(budget).collect()
 }
 
-fn start(db: &Connection, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
+fn start(db: &rusqlite::Transaction<'_>, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
     let step = &f.steps[i];
-    let project = step.seed.project.as_deref().ok_or("Missing flow project")?;
+    let project = step
+        .seed
+        .project_id
+        .as_deref()
+        .ok_or("Missing flow project")?;
     scope(db, thread, project)?;
-    let paused:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=(SELECT space FROM threads WHERE id=?) AND paused=1)",[thread],|r|r.get(0)).map_err(err)?;
+    let paused:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=(SELECT space_id AS space FROM threads WHERE id=?) AND paused=1)",[thread],|r|r.get(0)).map_err(err)?;
     if paused {
         return Err("Resume this bot before running the flow.".into());
     }
     let text = prompt(f, i);
     let request = Uuid::new_v4().to_string();
     let id = if let Some(child) = &step.child {
-        let changed=db.execute("UPDATE tasks SET request=?1,state='ready',finished=NULL WHERE child=?2 AND parent=?3 AND state IN ('failed','uncertain') AND EXISTS(SELECT 1 FROM threads WHERE id=?2 AND space=?4 AND archived=0)",params![request,child,thread,project]).map_err(err)?;
+        let changed = delegation::set_state(
+            db,
+            delegation::TaskChange::RetryFlow {
+                request: &request,
+                child,
+                parent: thread,
+                project,
+            },
+        )?
+        .len();
         if changed != 1 {
             return Err("Task cannot be retried.".into());
         }
         child.clone()
     } else {
-        delegation::create(db, thread, project, &text, &request)?["id"]
+        delegation::create_in_tx(db, thread, project, &text, &request)?["id"]
             .as_str()
             .ok_or("Missing delegated conversation.")?
             .to_owned()
     };
     db.execute(
-        "INSERT INTO bot_flow_jobs(request,flow) VALUES(?,?)",
+        "INSERT INTO bot_flow_jobs(request,flow_id) VALUES(?,?)",
         params![request, f.id.to_string()],
     )
     .map_err(err)?;
     Ok(Turn { id, request, text })
 }
 
-fn settle(db: &Connection, s: &mut Step) -> Result<()> {
+fn same_project(f: &Flow, i: usize, j: usize) -> bool {
+    i != j && f.steps[i].seed.project_id == f.steps[j].seed.project_id
+}
+fn folder_holder(f: &Flow, i: usize) -> Option<String> {
+    (0..f.steps.len())
+        .filter(|&j| same_project(f, i, j))
+        .find_map(|j| f.steps[j].folder.clone())
+}
+fn folder_taken(f: &Flow, i: usize) -> bool {
+    let writes = |step: &Step| !matches!(step.seed.kind, Kind::Design | Kind::Review);
+    writes(&f.steps[i])
+        && (0..f.steps.len())
+            .any(|j| same_project(f, i, j) && f.steps[j].state == "running" && writes(&f.steps[j]))
+}
+fn folder_note(
+    profile: &Path,
+    db: &Connection,
+    child: &str,
+    tier: &str,
+    changes: Option<&[String]>,
+) -> Result<String> {
+    use crate::organizations::project_git;
+    let resolved =
+        if tier != "build" && changes.is_none() && project_git::feature_id(db, child)?.is_some() {
+            project_git::existing_isolation(profile, db, child)?
+        } else {
+            project_git::apply_changes(profile, db, child, changes)?
+        };
+    let Some(info) = resolved else {
+        return Ok(String::new());
+    };
+    let shared = "Every step of this flow works in this same worktree, so the earlier steps' changes are already there. Continue from them.";
+    if tier != "build" {
+        return Ok(format!(
+            "\n\nThe flow's work is in the Git worktree {} on branch {}. Read it there and do not create other Git worktrees. {shared}",
+            info.path, info.branch
+        ));
+    }
+    let merge_allowed = crate::today::bots::allowed_actions(db, child)
+        .is_ok_and(|kinds| kinds.iter().any(|kind| kind == "merge"));
+    Ok(format!(
+        "\n\n{} {shared}",
+        project_git::worktree_instruction_with_merge(&info, merge_allowed)
+    ))
+}
+
+fn settle(db: &rusqlite::Transaction<'_>, s: &mut Step) -> Result<()> {
     let child = s.child.as_deref().ok_or("Missing flow child")?;
     if !agent_settled(db, child)? {
         return Ok(());
     }
     let state: String = db
-        .query_row("SELECT state FROM tasks WHERE child=?", [child], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT state FROM tasks WHERE child_thread_id=?",
+            [child],
+            |r| r.get(0),
+        )
         .map_err(err)?;
     if matches!(state.as_str(), "done" | "archived") {
         let body = db
             .query_row(
-                "SELECT body FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+                "SELECT body FROM messages WHERE thread_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",
                 [child],
                 |r| r.get::<_, String>(0),
             )
@@ -134,7 +195,7 @@ fn settle(db: &Connection, s: &mut Step) -> Result<()> {
             .map_err(err)?;
         let report = db
             .query_row(
-                "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+                "SELECT body FROM run_outcomes WHERE thread_id=? ORDER BY rowid DESC LIMIT 1",
                 [child],
                 |r| r.get::<_, String>(0),
             )
@@ -169,7 +230,7 @@ fn settle(db: &Connection, s: &mut Step) -> Result<()> {
     } else if state == "failed" && s.attempts == 1 {
         s.state = "pending".into();
     } else {
-        db.execute("UPDATE tasks SET state='uncertain',finished=unixepoch() WHERE child=? AND state='ready'",[child]).map_err(err)?;
+        delegation::set_state(db, delegation::TaskChange::Uncertain { child })?;
         s.state = "failed".into();
         s.error
             .get_or_insert_with(|| "Inspect the interrupted task before choosing to retry.".into());
@@ -180,7 +241,7 @@ fn settle(db: &Connection, s: &mut Step) -> Result<()> {
 fn has_question(db: &Connection, id: Uuid) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM bot_flow_jobs j JOIN tasks a ON a.request=j.request
-        JOIN thread_decisions q ON q.thread=a.child WHERE j.flow=? AND q.state='pending')",
+        JOIN thread_decisions q ON q.thread_id=a.child_thread_id WHERE j.flow_id=? AND q.state='pending')",
         [id.to_string()],
         |r| r.get(0),
     )
@@ -188,19 +249,19 @@ fn has_question(db: &Connection, id: Uuid) -> Result<bool> {
 }
 
 fn assigned(db: &Connection, thread: &str) -> Result<i64> {
-    db.query_row("SELECT count(*) FROM tasks a JOIN threads t ON t.id=a.parent WHERE t.space=(SELECT space FROM threads WHERE id=?) AND a.state='ready'",[thread],|r|r.get(0)).map_err(err)
+    db.query_row("SELECT count(*) FROM tasks a JOIN threads t ON t.id=a.parent_thread_id WHERE t.space_id=(SELECT space_id AS space FROM threads WHERE id=?) AND a.state='ready'",[thread],|r|r.get(0)).map_err(err)
 }
 
 pub(super) fn due(db: &Connection) -> Result<(bool, Vec<(String, Action)>)> {
-    let mut stmt=db.prepare("SELECT f.thread,f.body FROM bot_flows f
-        JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space
-        LEFT JOIN bot_renderer_settings x ON x.bot=s.id
+    let mut stmt=db.prepare("SELECT f.thread_id,f.body FROM bot_flows f
+        JOIN threads t ON t.id=f.thread_id JOIN spaces s ON s.id=t.space_id
+        LEFT JOIN bot_renderer_settings x ON x.bot_id=s.id
         WHERE s.kind='bot' AND s.connected=1 AND t.archived=0 AND coalesce(x.paused,0)=0
           AND (json_extract(f.body,'$.state')='running'
             OR (json_extract(f.body,'$.state')='waiting'
               AND EXISTS(SELECT 1 FROM json_each(f.body,'$.steps') WHERE json_extract(value,'$.state')='running')
               AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs j JOIN tasks a ON a.request=j.request
-                JOIN thread_decisions q ON q.thread=a.child WHERE j.flow=f.id)))").map_err(err)?;
+                JOIN thread_decisions q ON q.thread_id=a.child_thread_id WHERE j.flow_id=f.id)))").map_err(err)?;
     let mut actions = vec![];
     let mut pending = false;
     let mut rows = stmt.query([]).map_err(err)?;
@@ -256,7 +317,11 @@ pub(super) fn advance(
         }
         if f.steps.iter().all(|s| s.state == "done") {
             f.state = "done".into();
-            let report=format!("플로우 ‘{}’의 {}개 단계가 끝났어요. 각 단계 결과를 확인하고 완료 내용과 남은 확인 사항만 사용자에게 보고하세요. 새 작업을 시작하지 마세요.",f.draft.title,f.steps.len());
+            let report = finished_report(
+                crate::language::Language::for_database(&tx),
+                &f.draft.title,
+                f.steps.len(),
+            );
             crate::workspace::model::followups::add(&tx, thread, &report, f.options.clone())?;
             save(&tx, &mut f)?;
             tx.commit().map_err(err)?;
@@ -275,6 +340,9 @@ pub(super) fn advance(
             if !ready(&f, i) || matches!(f.steps[i].seed.kind, Kind::Decision | Kind::User) {
                 continue;
             }
+            if folder_taken(&f, i) {
+                continue;
+            }
             let turn = match start(&tx, thread, &f, i) {
                 Ok(t) => t,
                 Err(e) => {
@@ -283,8 +351,10 @@ pub(super) fn advance(
                     break;
                 }
             };
+            let holder = folder_holder(&f, i).unwrap_or_else(|| turn.id.clone());
             let s = &mut f.steps[i];
             s.child = Some(turn.id.clone());
+            s.folder.get_or_insert(holder);
             s.state = "running".into();
             s.error = None;
             s.attempts += 1;
@@ -310,21 +380,74 @@ pub(super) fn advance(
             .path()
             .and_then(|s| Path::new(s).parent())
             .ok_or("Missing flow profile")?;
-        for ((i, _), (_, opts)) in indices.iter().zip(batch.iter_mut()) {
+        let mut results = Vec::with_capacity(batch.len());
+        let mut placed = vec![];
+        for (slot, ((i, _), (mut turn, opts))) in indices.iter().zip(batch).enumerate() {
             let tier = match f.steps[*i].seed.kind {
                 Kind::Design => "design",
                 Kind::Review => "review",
                 _ => "build",
             };
-            *opts = opts.flow_step(profile, tier);
+            let project = crate::workspace::model::thread_space(db, &turn.id).map_err(err)?;
+            let previous = folder_holder(&f, *i);
+            let step = &f.steps[*i];
+            let source = previous
+                .as_deref()
+                .or(step.folder.as_deref())
+                .unwrap_or(&turn.id);
+            let spec = step.seed.feature.clone().unwrap_or_default();
+            let inherited = crate::organizations::project_git::feature_id(db, source)?;
+            let requested = if inherited.is_some() {
+                Value::Null
+            } else {
+                spec
+            };
+            let choice = crate::organizations::project_git::selection(
+                db, &project, source, &requested, false,
+            )?;
+            let write = tier == "build"
+                && step
+                    .seed
+                    .changes
+                    .as_ref()
+                    .is_none_or(|repos| !repos.is_empty());
+            if let Some(fid) = crate::organizations::project_git::bind_feature(
+                profile, db, &turn.id, &choice, write,
+            )? {
+                f.steps[*i].folder = Some(fid);
+            }
+            match folder_note(
+                profile,
+                db,
+                &turn.id,
+                tier,
+                f.steps[*i].seed.changes.as_deref(),
+            ) {
+                Ok(note) => {
+                    if let Some(fid) = crate::organizations::project_git::feature_id(db, &turn.id)?
+                    {
+                        f.steps[*i].folder = Some(fid);
+                    }
+                    turn.text.push_str(&note);
+                    results.push(Ok(()));
+                    let opts = opts.in_bot_preset(db, profile, thread);
+                    placed.push((slot, (turn, opts.flow_step(profile, tier))));
+                }
+                Err(reason) => results.push(Err(reason)),
+            }
         }
-        let results = run(batch);
+        let (slots, runnable): (Vec<usize>, Batch) = placed.into_iter().unzip();
+        if !runnable.is_empty() {
+            for (slot, result) in slots.into_iter().zip(run(runnable)) {
+                results[slot] = result;
+            }
+        }
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
         for ((i, request), result) in indices.into_iter().zip(results) {
             if let Err(e) = result {
-                tx.execute("UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready'",[request]).map_err(err)?;
+                delegation::set_state(&tx, delegation::TaskChange::FailReady { key: &request })?;
                 f.steps[i].error = Some(e);
             }
         }
@@ -332,3 +455,19 @@ pub(super) fn advance(
         tx.commit().map_err(err)?;
     }
 }
+
+fn finished_report(language: crate::language::Language, title: &str, steps: usize) -> String {
+    let english = if steps == 1 {
+        format!("The only step of the flow \"{title}\" is done.\nCheck its result.\nReport only what was completed and what still needs checking.\nDo not start new work.")
+    } else {
+        format!("All {steps} steps of the flow \"{title}\" are done.\nCheck each step's result.\nReport only what was completed and what still needs checking.\nDo not start new work.")
+    };
+    language.text(
+        english,
+        format!("플로우 ‘{title}’의 {steps}개 단계가 끝났어요. 각 단계 결과를 확인하고 완료 내용과 남은 확인 사항만 사용자에게 보고하세요. 새 작업을 시작하지 마세요."),
+    )
+}
+
+#[cfg(test)]
+#[path = "advance_tests.rs"]
+mod tests;

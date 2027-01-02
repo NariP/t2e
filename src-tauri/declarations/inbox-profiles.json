@@ -1,0 +1,309 @@
+{
+  "slack": {
+    "mode": "talk",
+    "analyze": true,
+    "sharedRouting": "accountAndTarget",
+    "calendarSnapshot": false,
+    "readOnly": false,
+    "targetRule": "noWhitespace",
+    "mentionStabilization": true,
+    "tracksOwnReplies": true,
+    "legacyUnread": false,
+    "bucketPolicy": {
+      "useAnalysisLabel": false,
+      "scoreThreshold": 60,
+      "emptyTargetScoreThreshold": 61
+    },
+    "classification": {
+      "promptRules": [
+        "Slack labels: reply_urgent (an answer or action is needed for a deadline, a decision or blocked work, 95), reply (a question or request, 65), fyi_important (a decision, schedule or change in my project, or an answer to my question, 75), fyi (related information, 40), noise (greetings, thanks, small talk, 5).",
+        "A request to confirm by a named day is reply_urgent. Small talk that ends in a question mark is noise."
+      ],
+      "labels": [
+        {
+          "id": "reply_urgent",
+          "score": 95,
+          "reply": true,
+          "skipSummary": false
+        },
+        {
+          "id": "reply",
+          "score": 65,
+          "reply": true,
+          "skipSummary": false
+        },
+        {
+          "id": "fyi_important",
+          "score": 75,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "fyi",
+          "score": 40,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "noise",
+          "score": 5,
+          "reply": false,
+          "skipSummary": false
+        }
+      ]
+    },
+    "screenId": "slack",
+    "validationMessage": "Choose the Slack channel",
+    "collectionHelp": {
+      "en": "For today, Slack collects the latest 100 mentions and 100 direct messages.",
+      "ko": "오늘의 Slack 멘션·DM은 종류별 최신 100건,"
+    },
+    "accessHelp": {
+      "en": "Save API keys in Accounts & vault. Slack requires a user token with search:read.",
+      "ko": "계정·금고에서 API 키 방식으로 저장해 주세요. Slack: search:read 사용자 토큰."
+    },
+    "accessOrder": 0
+  },
+  "gmail": {
+    "mode": "mail",
+    "analyze": true,
+    "sharedRouting": "account",
+    "calendarSnapshot": false,
+    "readOnly": false,
+    "targetRule": "any",
+    "mentionStabilization": false,
+    "tracksOwnReplies": false,
+    "legacyUnread": false,
+    "bucketPolicy": {
+      "useAnalysisLabel": true,
+      "scoreThreshold": 60,
+      "emptyTargetScoreThreshold": null
+    },
+    "classification": {
+      "promptRules": [
+        "Gmail labels: important (needs my direct response, or is about a deadline, security, payment, or an interview, test or result for a job I applied to), service_impact (a concrete operational effect such as maintenance, an outage, a suspension or restricted access, even when no action is needed), recruiting (a real job posting, referral or recruiter contact, even in the promotions tab), promotion (marketing, sales, paid courses), spam (fraud, phishing), normal (receipts, general information). A star marks importance."
+      ],
+      "labels": [
+        {
+          "id": "important",
+          "score": 85,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "service_impact",
+          "score": 85,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "recruiting",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "normal",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "promotion",
+          "score": 5,
+          "reply": false,
+          "skipSummary": true
+        },
+        {
+          "id": "spam",
+          "score": 5,
+          "reply": false,
+          "skipSummary": true
+        }
+      ]
+    },
+    "quickConnect": "google-gmail",
+    "screenId": "gmail",
+    "collectionHelp": {
+      "en": "Gmail collects the latest 100 emails excluding promotions and social messages.",
+      "ko": "Gmail은 광고·소셜을 제외한 최신 100건을 가져옵니다."
+    },
+    "accessHelp": {
+      "en": "For Gmail, save a gmail.readonly OAuth access token or a JSON file with client_id, client_secret and refresh_token for automatic renewal.",
+      "ko": "Gmail: gmail.readonly OAuth 액세스 토큰 또는 client_id, client_secret, refresh_token을 가진 JSON을 저장하면 자동 갱신합니다."
+    },
+    "accessOrder": 3,
+    "connectOrder": 0
+  },
+  "notion": {
+    "mode": "comment",
+    "analyze": true,
+    "sharedRouting": "accountAndTarget",
+    "calendarSnapshot": false,
+    "readOnly": false,
+    "targetRule": "uuid",
+    "mentionStabilization": false,
+    "tracksOwnReplies": false,
+    "legacyUnread": false,
+    "bucketPolicy": {
+      "useAnalysisLabel": false,
+      "scoreThreshold": 60,
+      "emptyTargetScoreThreshold": null
+    },
+    "classification": {
+      "promptRules": [
+        "Notion labels: engineering, design, marketing, operations, people, other. Figma is other."
+      ],
+      "labels": [
+        {
+          "id": "engineering",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "design",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "marketing",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "operations",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "people",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        },
+        {
+          "id": "other",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        }
+      ]
+    },
+    "screenId": "notion",
+    "validationMessage": "Enter a valid Notion page or block ID",
+    "collectionHelp": {
+      "en": "Notion collects today\u0027s unresolved comments from up to 1,000 comments on specified pages and blocks.",
+      "ko": "Notion은 지정 페이지·블록의 미해결 댓글(최대 1,000건 중 오늘 작성분),"
+    },
+    "accessHelp": {
+      "en": "Notion needs permission to read comments and a connection to the page.",
+      "ko": "Notion: 댓글 읽기 권한과 해당 페이지 연결."
+    },
+    "accessOrder": 2
+  },
+  "figma": {
+    "mode": "comment",
+    "analyze": true,
+    "sharedRouting": "accountAndTarget",
+    "calendarSnapshot": false,
+    "readOnly": false,
+    "targetRule": "token",
+    "mentionStabilization": false,
+    "tracksOwnReplies": false,
+    "legacyUnread": false,
+    "bucketPolicy": {
+      "useAnalysisLabel": false,
+      "scoreThreshold": 60,
+      "emptyTargetScoreThreshold": null
+    },
+    "classification": {
+      "promptRules": [
+        "Notion labels: engineering, design, marketing, operations, people, other. Figma is other."
+      ],
+      "labels": [
+        {
+          "id": "other",
+          "score": 47,
+          "reply": false,
+          "skipSummary": false
+        }
+      ]
+    },
+    "screenId": "figma",
+    "validationMessage": "Enter a Figma file key",
+    "collectionHelp": {
+      "en": "Figma collects today\u0027s comments on specified files.",
+      "ko": "Figma는 지정 파일의 오늘 댓글을 가져옵니다."
+    },
+    "accessHelp": {
+      "en": "Figma requires a personal token with file_comments:read.",
+      "ko": "Figma: file_comments:read 권한의 개인 토큰."
+    },
+    "accessOrder": 1
+  },
+  "telegram": {
+    "mode": "talk",
+    "analyze": false,
+    "sharedRouting": "none",
+    "calendarSnapshot": false,
+    "readOnly": true,
+    "targetRule": "any",
+    "mentionStabilization": false,
+    "tracksOwnReplies": false,
+    "legacyUnread": true,
+    "bucketPolicy": {
+      "useAnalysisLabel": false,
+      "scoreThreshold": 60,
+      "emptyTargetScoreThreshold": null
+    },
+    "quickConnect": "telegram",
+    "screenId": "telegram",
+    "validationMessage": "Telegram is a read-only notification source",
+    "connectOrder": 2
+  },
+  "calendar": {
+    "mode": "schedule",
+    "analyze": false,
+    "sharedRouting": "none",
+    "calendarSnapshot": true,
+    "readOnly": true,
+    "targetRule": "any",
+    "mentionStabilization": false,
+    "tracksOwnReplies": false,
+    "legacyUnread": false,
+    "bucketPolicy": {
+      "useAnalysisLabel": false,
+      "scoreThreshold": 60,
+      "emptyTargetScoreThreshold": null
+    },
+    "requiredReadAction": "today",
+    "quickConnect": "google-calendar",
+    "screenId": "google-calendar",
+    "validationMessage": "Calendar notifications require the read-only today action.",
+    "collectionHelp": {
+      "en": "Calendar collects today\u0027s events from selected subscriptions.",
+      "ko": "캘린더는 구독 목록 중 선택된 캘린더의 오늘 일정을 모읍니다."
+    },
+    "connectOrder": 1
+  },
+  "generic": {
+    "mode": "alert",
+    "analyze": false,
+    "sharedRouting": "none",
+    "calendarSnapshot": false,
+    "readOnly": false,
+    "targetRule": "any",
+    "mentionStabilization": false,
+    "tracksOwnReplies": false,
+    "legacyUnread": false,
+    "bucketPolicy": {
+      "useAnalysisLabel": false,
+      "scoreThreshold": 60,
+      "emptyTargetScoreThreshold": null
+    }
+  }
+}

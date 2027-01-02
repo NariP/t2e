@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use url::Url;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bundle {
@@ -13,16 +14,21 @@ pub struct Bundle {
     pub files: BTreeMap<String, Document>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
     pub schema_version: u32,
     pub package_id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub names: Option<Names>,
     pub version: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<crate::workspace::tools::Declaration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub prompt: Option<String>,
     #[serde(flatten)]
     pub content: Content,
@@ -30,22 +36,34 @@ pub struct Manifest {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(
+    remote = "Self",
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Content {
     Connector {
         base_url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        transport: Option<PeerTransport>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         requires_auth: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         provider: Option<Provider>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        service: Option<String>,
         #[serde(default, skip_serializing_if = "Auth::is_bearer")]
         auth: Auth,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         engine: Option<Box<super::engine::Engine>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        worker_source: bool,
         actions: Vec<Action>,
     },
     Addon {
@@ -74,6 +92,7 @@ pub enum Content {
     },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ToolStep {
@@ -81,6 +100,7 @@ pub struct ToolStep {
     pub revision: u64,
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub input: Option<String>,
 }
 fn valid_calls(steps: &[String], calls: &[ToolStep]) -> bool {
@@ -91,29 +111,43 @@ fn valid_calls(steps: &[String], calls: &[ToolStep]) -> bool {
                 c.revision > 0 && identifier(&c.action) && c.input.as_deref().is_none_or(identifier)
             }))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
-    CloudResources,
     RecordLookup,
-    GeminiText,
     Generation,
-    Deployment,
-    Telegram,
     GithubPulls,
-    OpenMeteo,
-    GoogleCalendar,
-    GoogleGmail,
-    Slack,
-    Notion,
-    Figma,
+}
+
+impl Serialize for Content {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Content::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Content {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut fields = Map::<String, Value>::deserialize(deserializer)?;
+        if fields.get("kind").and_then(Value::as_str) == Some("connector") {
+            if let Some(id) =
+                crate::artifacts::services::resolve_legacy(&fields).map_err(D::Error::custom)?
+            {
+                if fields.contains_key("service") {
+                    return Err(D::Error::custom("Choose one service"));
+                }
+                fields.remove("provider");
+                fields.insert("service".into(), Value::from(id));
+            }
+        }
+        Content::deserialize(Value::Object(fields)).map_err(D::Error::custom)
+    }
 }
 
 impl Provider {
     pub fn credential_header(&self) -> Option<&'static str> {
-        super::polish::adapter(self)
-            .map(|t| t.header)
-            .or_else(|| super::comments::credential_header(self))
+        None
     }
     fn accepts(&self, auth: &Auth) -> bool {
         match auth {
@@ -123,8 +157,10 @@ impl Provider {
         }
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, ts(rename = "ConnectorAction"))]
 pub struct Action {
     pub id: String,
     pub title: String,
@@ -133,11 +169,13 @@ pub struct Action {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<Input>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub span: Option<Span>,
     #[serde(default, skip_serializing_if = "ResponseFormat::is_json")]
     pub response: ResponseFormat,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Auth {
@@ -155,6 +193,7 @@ impl Auth {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ResponseFormat {
@@ -168,6 +207,7 @@ impl ResponseFormat {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum SettingKind {
@@ -177,6 +217,7 @@ pub enum SettingKind {
     String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AddonSetting {
@@ -186,17 +227,21 @@ pub struct AddonSetting {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub min: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub max: Option<i64>,
     pub default: serde_json::Value,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Input {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub param: Option<String>,
     #[serde(rename = "in")]
     pub place: Place,
@@ -205,12 +250,16 @@ pub struct Input {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub min: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub max: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub max_length: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub default: Option<serde_json::Value>,
 }
 impl Input {
@@ -219,6 +268,7 @@ impl Input {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Place {
@@ -226,6 +276,7 @@ pub enum Place {
     Path,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InputKind {
@@ -235,6 +286,7 @@ pub enum InputKind {
     StringList,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Span {
@@ -243,8 +295,10 @@ pub struct Span {
     pub max_days: u32,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, ts(rename = "ConnectorOperation"))]
 pub enum Operation {
     Create,
     Read,
@@ -252,6 +306,7 @@ pub enum Operation {
     Delete,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Page {
@@ -283,24 +338,62 @@ impl Page {
             })
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
     pub id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub titles: Option<Names>,
     pub entry: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Header {
     pub id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub titles: Option<Names>,
     pub panel: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub placement: Option<Placement>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct Names(pub BTreeMap<String, String>);
+impl Names {
+    fn get(&self, language: crate::language::Language) -> Option<&str> {
+        self.0.get(language.code()).map(String::as_str)
+    }
+    fn valid(names: Option<&Self>, max: usize) -> bool {
+        names.is_none_or(|names| {
+            !names.0.is_empty()
+                && names
+                    .0
+                    .iter()
+                    .all(|(code, said)| language_code(code) && text(said) && said.len() <= max)
+        })
+    }
+}
+fn language_code(code: &str) -> bool {
+    let mut parts = code.split('-');
+    let language = parts.next().unwrap_or_default();
+    (2..=3).contains(&language.len())
+        && language.bytes().all(|b| b.is_ascii_lowercase())
+        && parts.all(|part| {
+            (2..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Placement {
@@ -308,6 +401,7 @@ pub enum Placement {
     Menu,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Document {
@@ -335,6 +429,18 @@ pub enum Document {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         calls: Vec<ToolStep>,
     },
+}
+
+const LOCAL_PEER_BASE_URL: &str = "stdio://local";
+const LOCAL_PEER_CREDENTIAL_URL: &str = "https://stdio.invalid";
+
+pub fn credential_url(base_url: &str) -> Result<Url, String> {
+    Url::parse(if base_url == LOCAL_PEER_BASE_URL {
+        LOCAL_PEER_CREDENTIAL_URL
+    } else {
+        base_url
+    })
+    .map_err(|_| "Invalid connector base URL".into())
 }
 
 pub fn identifier(value: &str) -> bool {
@@ -372,6 +478,12 @@ fn tool_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 impl Manifest {
+    pub fn display_name(&self, language: crate::language::Language) -> &str {
+        self.names
+            .as_ref()
+            .and_then(|names| names.get(language))
+            .unwrap_or(&self.name)
+    }
     fn validate_capabilities(&self) -> Result<(), String> {
         if (!self.tools.is_empty() || self.prompt.is_some())
             && !matches!(
@@ -437,6 +549,21 @@ impl Manifest {
         {
             return Err("Invalid schema version, package ID, or display name".into());
         }
+        if self.names.is_some()
+            && !matches!(
+                self.content,
+                Content::Addon { .. }
+                    | Content::Connector {
+                        transport: Some(_),
+                        ..
+                    }
+            )
+        {
+            return Err("Only add-ons and peers declare names per language".into());
+        }
+        if !Names::valid(self.names.as_ref(), 180) {
+            return Err("Give each per-language name as text of at most 180 bytes".into());
+        }
         let version: Vec<_> = self.version.split('.').collect();
         if version.len() != 3
             || version
@@ -449,12 +576,31 @@ impl Manifest {
         match &self.content {
             Content::Connector {
                 base_url,
+                transport,
                 actions,
                 provider,
+                service,
                 requires_auth,
                 auth,
                 engine,
+                ..
             } => {
+                let local = if let Some(t) = transport {
+                    if provider.is_some()
+                        || service.is_some()
+                        || !matches!(auth, Auth::Bearer)
+                        || t.trust != "external_untrusted"
+                        || !actions.iter().any(|a| {
+                            a.id == "ask"
+                                && matches!(a.operation, Operation::Create | Operation::Read)
+                        })
+                    {
+                        return Err("Invalid peer declaration.".into());
+                    }
+                    t.driver.validate()? && base_url == LOCAL_PEER_BASE_URL
+                } else {
+                    false
+                };
                 if engine.is_some() && *provider != Some(Provider::Generation) {
                     return Err("Only generation connectors declare an engine".into());
                 }
@@ -473,78 +619,52 @@ impl Manifest {
                         );
                     }
                 }
-                if provider.as_ref().is_some_and(|p| {
-                    (engine.is_none() && !p.accepts(auth))
+                if let Some(id) = service {
+                    let declared = crate::artifacts::services::by_id(id)?;
+                    if provider.is_some()
+                        || *requires_auth != declared.requires_auth()
+                        || !declared.accepts(auth)
+                        || !actions.iter().all(|a| declared.allowed(base_url, a))
+                    {
+                        return Err("Invalid declared service endpoint or authentication".into());
+                    }
+                }
+                if (provider.is_some() || service.is_some())
+                    && (provider
+                        .as_ref()
+                        .is_some_and(|p| engine.is_none() && !p.accepts(auth))
                         || actions.iter().any(|a| {
                             !a.inputs.is_empty()
                                 || a.span.is_some()
                                 || a.response != ResponseFormat::Json
-                        })
-                }) {
+                        }))
+                {
                     return Err(
                         "A service adapter defines its own inputs and authentication".into(),
                     );
                 }
                 if let Some(adapter) = provider {
                     let allowed = |a: &Action| match adapter {
-                        Provider::GeminiText => super::polish::allowed(adapter, base_url, a),
                         Provider::RecordLookup => {
                             a.id == "lookup" && a.operation == Operation::Read
                         }
-                        Provider::CloudResources => super::resources::allowed(base_url, a),
                         Provider::Generation => {
                             super::engine::allowed(base_url, engine.as_deref(), a)
                         }
-                        Provider::Deployment => super::deployment::allowed(base_url, a),
-                        Provider::Telegram => {
-                            base_url == "https://telegram.org"
-                                && a.id == "collect"
-                                && a.operation == Operation::Read
-                                && a.path == "/unread"
-                        }
-
                         Provider::GithubPulls => super::github::allowed(base_url, a),
-                        Provider::OpenMeteo => super::weather::allowed(base_url, a),
-                        Provider::Slack | Provider::Notion | Provider::Figma => {
-                            super::comments::allowed(adapter, base_url, a)
-                        }
-                        Provider::GoogleCalendar => {
-                            super::calendar::allowed(base_url, &a.id, &a.operation)
-                                && a.path
-                                    == if a.id == "today" {
-                                        "/calendar/v3/users/me/calendarList"
-                                    } else {
-                                        "/calendar/v3/calendars"
-                                    }
-                        }
-                        Provider::GoogleGmail => {
-                            base_url == "https://www.googleapis.com"
-                                && matches!(
-                                    (a.id.as_str(), &a.operation, a.path.as_str()),
-                                    (
-                                        "unread" | "important",
-                                        Operation::Read,
-                                        "/gmail/v1/users/me/messages"
-                                    ) | (
-                                        "send",
-                                        Operation::Create,
-                                        "/gmail/v1/users/me/messages/send"
-                                    ) | (
-                                        "delete",
-                                        Operation::Delete,
-                                        "/gmail/v1/users/me/messages"
-                                    )
-                                )
-                        }
                     };
-                    let fixed_auth = *requires_auth == matches!(adapter, Provider::OpenMeteo);
-                    if (engine.is_none() && fixed_auth) || !actions.iter().all(allowed) {
+                    if (engine.is_none() && !*requires_auth) || !actions.iter().all(allowed) {
                         return Err("Invalid service endpoint or action".into());
                     }
                 }
-                let base = Url::parse(base_url).map_err(|_| "Invalid connector base URL")?;
+                let base = Url::parse(if local {
+                    LOCAL_PEER_CREDENTIAL_URL
+                } else {
+                    base_url
+                })
+                .map_err(|_| "Invalid connector base URL")?;
                 let own_server = engine.as_ref().is_some_and(|e| e.own_server);
-                if !(base.scheme() == "https" || own_server && base.scheme() == "http")
+                if !(local || base.scheme() == "https" || own_server && base.scheme() == "http")
                     || base.host_str().is_none()
                     || !base.username().is_empty()
                     || base.password().is_some()
@@ -717,7 +837,11 @@ impl Manifest {
                     return Err("Too many add-on entries".into());
                 }
                 for panel in panels {
-                    if !identifier(&panel.id) || !ids.insert(&panel.id) || !text(&panel.title) {
+                    if !identifier(&panel.id)
+                        || !ids.insert(&panel.id)
+                        || !text(&panel.title)
+                        || !Names::valid(panel.titles.as_ref(), 4096)
+                    {
                         return Err(format!("Invalid panel: {}", panel.id));
                     }
                 }
@@ -726,6 +850,7 @@ impl Manifest {
                     if !identifier(&header.id)
                         || !header_ids.insert(&header.id)
                         || !text(&header.title)
+                        || !Names::valid(header.titles.as_ref(), 4096)
                         || !ids.contains(&header.panel)
                     {
                         return Err(format!("Invalid header target: {}", header.id));
@@ -866,4 +991,96 @@ fn inputs_fit(a: &Action) -> bool {
         && (a.inputs.is_empty()
             || a.operation == Operation::Read
             || a.inputs.iter().all(|i| i.place == Place::Path))
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerTransport {
+    #[serde(flatten)]
+    pub driver: PeerDriver,
+    pub trust: String,
+    pub capabilities: PeerCapabilities,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "driver", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum PeerDriver {
+    AcpStdio {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    McpBridge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(default)]
+        args: Vec<String>,
+        tool: String,
+    },
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PeerCapabilities {
+    pub can_join_meeting: bool,
+    pub supports_streaming: bool,
+}
+impl PeerDriver {
+    fn validate(&self) -> Result<bool, String> {
+        let (command, args) = match self {
+            Self::AcpStdio { command, args } => (Some(command), args),
+            Self::McpBridge {
+                command,
+                args,
+                tool,
+            } => {
+                if tool.is_empty()
+                    || tool.len() > 128
+                    || !tool
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                {
+                    return Err("Invalid peer tool.".into());
+                }
+                (command.as_ref(), args)
+            }
+        };
+        if args.len() > 32
+            || args
+                .iter()
+                .any(|s| s.chars().count() > 512 || s.chars().any(char::is_control))
+        {
+            return Err("Invalid peer arguments.".into());
+        }
+        if let Some(cmd) = command {
+            let name = cmd
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if name.is_empty()
+                || cmd.len() > 240
+                || cmd.contains("..")
+                || !cmd
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-./+".contains(&b))
+                || matches!(
+                    name.trim_end_matches(".exe"),
+                    "sh" | "bash"
+                        | "zsh"
+                        | "cmd"
+                        | "powershell"
+                        | "pwsh"
+                        | "dash"
+                        | "fish"
+                        | "ksh"
+                        | "env"
+                )
+            {
+                return Err("Invalid peer command.".into());
+            }
+        }
+        Ok(command.is_some())
+    }
 }

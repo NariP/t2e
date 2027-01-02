@@ -55,6 +55,8 @@ async fn phone_pairs_with_desktop_and_forgets_revoked_conversation() {
         ]
     });
     root.write("organizations", &directory).unwrap();
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let mut db = model::database(&root.0).unwrap();
     thread(
         &mut db,
@@ -86,10 +88,14 @@ esac
     let mut listener = Some(socket);
     let connection = Mutex::new(None);
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let held_clock_for_the_script = format!(
+        "--import=data:text/javascript,Date.now=()=>{};setTimeout(()=>{{throw(Error('remote-phone.mjs_is_stuck'))}},120000).unref()",
+        crate::clock::now() * 1000
+    );
     let mut child = Command::new("node")
+        .arg(held_clock_for_the_script)
         .args([
             "--disable-warning=ExperimentalWarning",
-            "--experimental-vm-modules",
             "tests/browser/remote-phone.mjs",
         ])
         .arg(port.to_string())
@@ -117,7 +123,22 @@ esac
                 if matches!(action, Action::Enable) {
                     let socket = listener.take().unwrap();
                     let proxy = Proxy::with_cli(cli.as_os_str(), port, (None, None)).unwrap();
-                    let router = http::router(root.0.clone(), proxy.origin.clone());
+                    let shell = repo.join("desktop-ui/remote/index.html");
+                    let router = http::with_assets(
+                        root.0.clone(),
+                        proxy.origin.clone(),
+                        Default::default(),
+                        std::sync::Arc::new(move |path| {
+                            (path == "remote/index.html")
+                                .then(|| fs::read(&shell).ok())
+                                .flatten()
+                        }),
+                        super::Host {
+                            app: None,
+                            resume: std::sync::Arc::new(|_| {}),
+                            answer: None,
+                        },
+                    );
                     let task =
                         tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
                     *connection.lock().unwrap() = Some(Active {

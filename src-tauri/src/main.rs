@@ -18,7 +18,67 @@ fn raise_file_limit() {
     }
 }
 
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+fn show_upgrade_notice(language: String, theme: String) {
+    use std::sync::{Arc, Mutex};
+    use t2e::upgrade_notice::{script, PAGE, SIZE};
+    let latest = Arc::new(Mutex::new(String::new()));
+    let draw = {
+        let latest = latest.clone();
+        move |window: &tauri::WebviewWindow| {
+            let line = latest.lock().map(|line| line.clone()).unwrap_or_default();
+            let _ = window.eval(script(&language, &theme, &line));
+        }
+    };
+    let started = tauri::Builder::default()
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let loaded = draw.clone();
+            let window =
+                WebviewWindowBuilder::new(app, "upgrade-notice", WebviewUrl::App(PAGE.into()))
+                    .title(app.config().product_name.as_deref().unwrap_or("t2e"))
+                    .inner_size(SIZE.0, SIZE.1)
+                    .resizable(false)
+                    .decorations(false)
+                    .transparent(true)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .incognito(true)
+                    .center()
+                    .on_page_load(move |window, payload| {
+                        if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                            loaded(&window);
+                        }
+                    })
+                    .build()?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                for line in std::io::stdin().lines().map_while(Result::ok) {
+                    if let Ok(mut latest) = latest.lock() {
+                        *latest = line;
+                    }
+                    draw(&window);
+                }
+                handle.exit(0);
+            });
+            Ok(())
+        })
+        .run(context());
+    if let Err(error) = started {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}
+
 fn main() {
+    if let Some((language, theme)) = t2e::upgrade_notice::requested() {
+        show_upgrade_notice(language, theme);
+        return;
+    }
     if let Some(code) = t2e::heavy_gate::headless() {
         std::process::exit(code);
     }
@@ -47,8 +107,19 @@ fn main() {
         .manage(storage::Maintenance::default())
         .manage(t2e::simulator::Simulator::shared().clone())
         .manage(t2e::external_logs::Monitor::default())
+        .manage(t2e::language::packs::manager())
         .manage(t2e::desktop_pet::Pet::default())
+        .manage(t2e::command_bar::CommandBar::default())
         .manage(remote::Remote::shared().clone())
+        .register_asynchronous_uri_scheme_protocol(
+            organizations::pages::SCHEME,
+            |host, request, responder| {
+                let webview = host.webview_label().to_owned();
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(organizations::pages::answer(&webview, &request))
+                });
+            },
+        )
         .menu(t2e::app_menu::build)
         .on_menu_event(|app, event| t2e::app_menu::handle(app, &event))
         .setup(|app| {
@@ -58,9 +129,21 @@ fn main() {
                 std::env::var_os("T2E_PROFILE_ROOT").map(PathBuf::from),
                 dev::isolated(),
             )?;
-            let root = ProfileRoot::start(path)?;
+            let notice = t2e::upgrade_notice::watch(&path);
+            let started = ProfileRoot::start(path.clone());
+            drop(notice);
+            let root = match started {
+                Ok(root) => root,
+                Err(error) => {
+                    eprintln!("{error}");
+                    let path = path.canonicalize().unwrap_or(path);
+                    workspace::migrations::show_start_failure(&path, &error);
+                    std::process::exit(1);
+                }
+            };
             t2e::simulator::install(&root.0).map_err(std::io::Error::other)?;
             t2e::simulator::use_resources(app.path().resource_dir()?.join("simulator"));
+            t2e::language::packs::attach(app.handle().clone());
             t2e::browser::attach(app.handle().clone());
             t2e::agent_desktop::use_binary(
                 app.path()
@@ -76,6 +159,12 @@ fn main() {
                     .join("agent-bridge/dev-servers.mjs"),
             );
             let templates = app.path().resource_dir()?.join("connector-templates");
+            if let Err(e) = t2e::artifacts::remove_withdrawn(&root.0) {
+                eprintln!("withdrawn packages: {e}");
+            }
+            if let Err(e) = t2e::artifacts::restore_addon_names(&root.0) {
+                eprintln!("add-on names: {e}");
+            }
             if let Err(e) = t2e::artifacts::replace_retired(&root.0, &templates) {
                 eprintln!("connector templates: {e}");
             }
@@ -85,21 +174,29 @@ fn main() {
             t2e::artifacts::templates::use_folder(templates);
             let store = root.webview_id();
             if !dev::isolated() {
+                if let Ok((_, true)) = t2e::clock::refresh_user_zone(&root.0) {
+                    rfd::MessageDialog::new()
+                        .set_title("Computer time zone unavailable")
+                        .set_description(
+                            "t2e is using UTC because the computer time zone could not be read.",
+                        )
+                        .show();
+                }
+                if let Err(error) = workspace::migrations::show_schedule_zone_upgrade(&root.0) {
+                    eprintln!("Schedule time zone notice: {error}");
+                }
+            }
+            if !dev::isolated() {
                 chrome::resume_if_registered(&root.0).map_err(std::io::Error::other)?;
             }
             storage::creative::start(app.handle(), &root.0);
             t2e::jobs::start_wakes(app.handle(), &root.0);
+            if !dev::isolated() {
+                t2e::organizations::project_git::park_archived_in_background(&root.0);
+            }
             t2e::routines::start(app.handle(), &root.0);
             t2e::workspace::tools::workflows::start(app.handle(), &root.0);
             t2e::changes::start(app.handle(), &root.0);
-            {
-                use tauri::Listener;
-                let handle = app.handle().clone();
-                let path = root.0.clone();
-                app.listen("t2e:journal-scheduled", move |_| {
-                    t2e::routines::start(&handle, &path);
-                });
-            }
             remote::restore(app.handle(), &root.0);
             let resume_root = root.0.clone();
             app.manage(root);
@@ -129,7 +226,7 @@ fn main() {
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .disable_drag_drop_handler()
                     .on_navigation(|url| {
-                        t2e::browser::shell_navigation(url, cfg!(debug_assertions))
+                        t2e::browser::window_navigation(url, cfg!(debug_assertions))
                     })
                     .title(app.config().product_name.as_deref().unwrap_or("t2e"))
                     .inner_size(1380.0, 920.0)
@@ -147,6 +244,7 @@ fn main() {
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0));
             builder.build()?;
+            t2e::command_bar::restore(app.handle(), &app.state::<ProfileRoot>());
             Ok(())
         })
         .invoke_handler({
@@ -170,11 +268,11 @@ fn main() {
                 t2e::p2_commands::custom_provider_profile_delete,
                 t2e::p2_commands::custom_provider_check_capabilities,
                 t2e::p2_commands::workspace_build_lock_status,
-                t2e::p2_commands::jobs_interrupted_work_list,
-                t2e::p2_commands::jobs_interrupted_work_ack,
                 t2e::p2_commands::skill_improvement_score_candidates,
                 t2e::p2_commands::skill_improvement_observe,
                 t2e::p2_commands::skill_improvement_proposals,
+                t2e::p2_commands::skill_improvement_list_org,
+                t2e::p2_commands::skill_improvement_decide,
                 t2e::p2_commands::skill_improvement_verify,
                 t2e::p2_commands::swarm_board_create,
                 t2e::p2_commands::swarm_board_create_task,
@@ -216,6 +314,7 @@ fn main() {
                 artifacts::preview_artifact_git,
                 artifacts::pick_artifact_folder,
                 chrome::chrome_pair_start,
+                chrome::chrome_reveal_extension,
                 chrome::chrome_pair_status,
                 chrome::links::chrome_link_settings,
                 chrome::chrome_open_url,
@@ -290,6 +389,7 @@ fn main() {
                 storage::renderer_files::artifact_preview,
                 storage::renderer_files::attachment_image,
                 storage::renderer_files::attachment_media,
+                storage::renderer_files::media_download,
                 storage::media_host::media_begin,
                 storage::media_host::media_append,
                 storage::media_host::media_finish,
@@ -307,7 +407,6 @@ fn main() {
                 t2e::weather_location::weather_forecast,
                 storage::creative::creative_index,
                 storage::creative::creative_action,
-                t2e::desktop_pet::pet_track,
                 t2e::desktop_pet::pet_set,
                 t2e::desktop_pet::pet_status,
                 t2e::desktop_pet::pet_drag,
@@ -319,6 +418,7 @@ fn main() {
                 t2e::inbox::collector::collector_set,
                 t2e::inbox::inbox_sync,
                 t2e::inbox::inbox_reply,
+                t2e::agent_desktop::open_accessibility_settings,
                 storage::project_host::output_chunk,
                 storage::project_host::output_reveal,
                 storage::project_host::output_review,
@@ -340,15 +440,40 @@ fn main() {
                 workspace::model::fallback::workspace_run,
                 workspace::workspace_drain,
                 workspace::review::workspace_review,
+                t2e::command_bar::command_bar_state,
+                t2e::command_bar::command_bar_submit,
+                t2e::command_bar::command_bar_decide,
+                t2e::command_bar::command_bar_stop,
+                t2e::command_bar::command_bar_dismiss,
+                t2e::command_bar::command_bar_clear,
+                t2e::command_bar::command_bar_pick,
+                t2e::command_bar::command_bar_prefetch,
+                t2e::command_bar::overlay_settings,
+                t2e::command_bar::overlay_settings_set,
+                t2e::command_bar::overlay_window_forget,
+                t2e::command_bar::overlay_shortcut_forget,
+                t2e::command_bar::command_bar_fit,
+                t2e::command_bar::command_bar_drag,
+                t2e::command_bar::command_bar_draft,
+                t2e::command_bar::command_bar_offer,
+                t2e::command_bar::command_bar_input,
+                t2e::command_bar::command_bar_reset,
+                t2e::command_bar::command_bar_set,
                 t2e::speech_input::speech_input_start,
                 t2e::speech_input::speech_input_stop,
+                t2e::language::read_language_pack,
+                t2e::language::packs::language_pack_status,
+                t2e::language::packs::start_language_pack,
+                t2e::language::packs::cancel_language_pack,
+                t2e::language::packs::delete_language_pack,
+                t2e::language::packs::choose_language,
                 profile::read_profile_section,
                 profile::write_profile_section
             ];
             move |request: tauri::ipc::Invoke<tauri::Wry>| {
                 let view = request.message.webview_ref();
                 if !view.url().is_ok_and(|url| {
-                    t2e::desktop_pet::permits(
+                    t2e::command_bar::window_permits(
                         view.label(),
                         request.message.command(),
                         &url,
@@ -369,9 +494,17 @@ fn main() {
                 dispatch(request)
             }
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("Could not start t2e")
         .run(|_, event| {
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = &event
+            {
+                t2e::speech_input::cancel_window(label);
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 t2e::renderer::terminals::Terminals::shared().shutdown();
                 onboarding::login::Logins::shared().shutdown();

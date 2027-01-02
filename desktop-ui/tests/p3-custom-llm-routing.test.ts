@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { pathToFileURL } from "node:url";
-import { JSDOM } from "jsdom";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi, mountDesktop } from "../../tests/support/ui.mjs";
 
 const local = {
   id: "sample",
@@ -28,104 +24,50 @@ const profiles = ["first", "second"].map((id, index) => ({
   vaultKeyAlias: "fixture.alias",
 }));
 
-async function mount(t: TestContext, native = true) {
-  const folder = mkdtempSync(join(tmpdir(), "t2e-model-"));
-  const file = join(folder, "fixture.mjs");
-  const dom = new JSDOM("<main></main>", { url: "https://fixture.invalid" });
-  const win = dom.window;
-  const calls: { name: string; args: Record<string, unknown> }[] = [];
-  const replies = new Map<string, unknown>([
-    ["custom_providers_list", [local]],
-    ["custom_provider_profiles_list", profiles],
-    ["workspace_mutate", null],
-    ["workspace_run", null],
-  ]);
-  Object.assign(win, {
-    __TAURI_INTERNALS__: {
-      invoke: async (name: string, args: Record<string, unknown>) => {
-        calls.push({ name, args });
-        const response = replies.get(name);
-        if (response instanceof Error) throw response;
-        if (!replies.has(name)) throw Error(`Command ${name} not found`);
-        return response;
-      },
-    },
-  });
-  const channels: MessageChannel[] = [];
-  class Channel extends MessageChannel {
-    constructor() {
-      super();
-      channels.push(this);
-    }
-  }
-  const previous = new Map<string, PropertyDescriptor | undefined>();
-  for (const [key, value] of Object.entries({
-    window: win,
-    document: win.document,
-    navigator: win.navigator,
-    location: win.location,
-    localStorage: win.localStorage,
-    isTauri: native,
-    MessageChannel: Channel,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  })) {
-    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
-  }
-  const cleanup: (() => Promise<void>)[] = [];
-  t.after(async () => {
-    for (const task of cleanup) await task();
-    win.close();
-    for (const c of channels) {
-      c.port1.close();
-      c.port2.close();
-    }
-    for (const [key, value] of previous) {
-      if (value) Object.defineProperty(globalThis, key, value);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-    rmSync(folder, { recursive: true, force: true });
-  });
-  const mocks: Record<string, string> = {
-    "ui/select":
-      "export function Select({label,value,disabled,options,onValueChange}){return <select aria-label={label} disabled={disabled} value={value} onChange={e=>onValueChange(e.target.value)}>{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>}",
-    "ui/popover":
-      "export const Popover=({children})=><>{children}</>,PopoverContent=Popover,PopoverTrigger=Popover;",
-    "ui/button": "export const Button=({children})=><button>{children}</button>",
-    "ui/toast": "export const appToast={},notifyFailure=()=>{};",
-    "lib/runner-profiles":
-      "export const useRunnerProfiles=()=>({}),runnerProfileSelection=()=>({effectiveProfile:null});",
-    "lib/workspace": "export const nativeWorkspace=globalThis.isTauri,call=async()=>[];",
-    "lib/signals": "export const signals={runnerProfilesChange:{useOn(){}}};",
-    "lib/host-events": "export const useHostEvent=()=>{};",
-    "lib/hide-mode": "export const useHide=()=>({});",
-    orgs: "export const ORGS=[];",
-  };
-  await build({
-    stdin: {
-      loader: "tsx",
-      resolveDir: resolve(import.meta.dirname, ".."),
-      contents: `
+const mocks: Record<string, string> = {
+  "ui/select":
+    "export function Select({label,value,disabled,options,onValueChange}){return <select aria-label={label} disabled={disabled} value={value} onChange={e=>onValueChange(e.target.value)}>{options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>}",
+  "ui/popover":
+    "export const Popover=({children})=><>{children}</>,PopoverContent=Popover,PopoverTrigger=Popover;",
+  "ui/button": "export const Button=({children})=><button>{children}</button>",
+  "ui/toast": "export const appToast={},notifyFailure=()=>{};",
+  "lib/runner-profiles":
+    "export const useRunnerProfiles=()=>({}),runnerProfileSelection=()=>({effectiveProfile:null});",
+  "lib/workspace": "export const nativeWorkspace=globalThis.isTauri,call=async()=>[];",
+  "lib/signals": "export const signals={runnerProfilesChange:{useOn(){}}};",
+  "lib/host-events": "export const useHostEvent=()=>{};",
+  "lib/hide-mode": "export const useHide=()=>({});",
+  orgs: "export const ORGS=[];",
+};
+const bundle = bundleUi(
+  `
     import React,{act,useState} from "react";
     import {createRoot} from "react-dom/client";
-    import {ModelSettings} from "./src/components/model-settings";
-    export {startConversation} from "./src/lib/host-chat";
-    export {act};
-    import {useChatRoute} from "./src/components/model-settings";
+    import {ModelSettings} from "./components/model-settings";
+    import {startConversation} from "./lib/host-chat";
+    import {useChatRoute} from "./components/model-settings";
+    window.IS_REACT_ACT_ENVIRONMENT = true;
     function Restored({id}){
       const route=useChatRoute({id,provider:"claude"},"claude","personal");
       return <p>{route.selection?.customProfileId || "built-in"}</p>;
     }
-    export const restore=(id)=>act(async()=>root.render(<Restored id={id}/>));
-    export let selection;
+    let selection;
     function Composer(){
       const [current,change]=useState({model:"opus",effort:""});
       selection=current;
       return <ModelSettings compact openRequest={1} provider="claude" orgId="personal" {...current} onChange={change}/>;
     }
-    export const root=createRoot(document.querySelector("main"));
-    export const render=()=>act(async()=>root.render(<Composer/>));`,
-    },
+    const root=createRoot(document.getElementById("root"));
+    window.ui = {
+      act,
+      root,
+      startConversation,
+      restore: (id)=>act(async()=>root.render(<Restored id={id}/>)),
+      render: ()=>act(async()=>root.render(<Composer/>)),
+      get selection() { return selection; },
+    };`,
+  {
+    development: true,
     plugins: [
       {
         name: "controls",
@@ -142,16 +84,40 @@ async function mount(t: TestContext, native = true) {
         },
       },
     ],
-    alias: { "@": resolve(import.meta.dirname, "../src") },
-    bundle: true,
-    format: "esm",
-    jsx: "automatic",
-    outfile: file,
-    loader: { ".css": "empty", ".svg": "dataurl" },
-    define: { "process.env.NODE_ENV": '"test"', "import.meta.env.DEV": "false" },
+  },
+);
+
+async function mount(t: TestContext, native = true) {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const replies = new Map<string, unknown>([
+    ["custom_providers_list", [local]],
+    ["custom_provider_profiles_list", profiles],
+    ["workspace_mutate", null],
+    ["workspace_run", null],
+  ]);
+  const view = mountDesktop(
+    await bundle,
+    {
+      invoke: async (name: string, args: Record<string, unknown>) => {
+        calls.push({ name, args: structuredClone(args) });
+        const response = replies.get(name);
+        if (response instanceof Error) throw response;
+        if (!replies.has(name)) throw Error(`Command ${name} not found`);
+        return response;
+      },
+    },
+    {
+      configureWindow: (window: { isTauri: boolean }) => {
+        window.isTauri = native;
+      },
+    },
+  );
+  const win = view.doc.defaultView;
+  const { ui } = win;
+  t.after(async () => {
+    await ui.act(() => ui.root.unmount());
+    view.close();
   });
-  const ui = await import(pathToFileURL(file).href);
-  cleanup.push(() => ui.act(() => ui.root.unmount()));
   async function select(label: string, value: string) {
     const field = win.document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
     assert.ok(field, label);

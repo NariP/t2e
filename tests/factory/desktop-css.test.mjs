@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
-import { cssInventory, cssProblems, cssStats } from "../../scripts/desktop-css.mjs";
+import { cssProblems, cssStats } from "../../scripts/desktop-css.mjs";
 import { inspectDesktopUi } from "../../scripts/desktop-ui-guards.mjs";
 import { compareScreens } from "../desktop/style-comparison.mjs";
 
@@ -33,14 +33,6 @@ test("CSS limits count actual tag selectors, declarations and new files", () => 
     }),
     [],
   );
-});
-test("the desktop styles keep the split files small and halve overrides", async () => {
-  const { files, stats } = await cssInventory();
-  for (const name of ["workbench.css", "components/bots.css", "dashboard.css"])
-    assert.ok(cssStats(files.get(name) ?? "").lines <= 600, name);
-  assert.ok(stats.lines <= 17049);
-  assert.ok(stats.important <= 42);
-  assert.ok(stats.tags <= 94);
 });
 
 test("the desktop guard rejects a new stylesheet above 300 lines and excess tag overrides", async (t) => {

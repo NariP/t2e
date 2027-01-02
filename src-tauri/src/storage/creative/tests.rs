@@ -14,7 +14,7 @@ fn without_studio() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection) {
     let dir = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(dir.path().to_path_buf()).unwrap();
     let db = super::super::media_host::db(&root.0).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Assist','personal'),('b','bot','Secret','work');INSERT INTO threads(id,space,title) VALUES('a1','a','Requests'),('b1','b','Private');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Assist','personal'),('b','bot','Secret','work');INSERT INTO threads(id,space_id,title) VALUES('a1','a','Requests'),('b1','b','Private');").unwrap();
     (dir, root, db)
 }
 fn fresh() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection) {
@@ -52,6 +52,95 @@ fn studio_gallery_joins_conversation_media_project_outputs_and_filters_organizat
     assert_eq!(visible["items"].as_array().unwrap().len(), 1);
     assert_eq!(visible["items"][0]["name"], "poster.png");
     assert!(visible["threads"].as_array().unwrap().is_empty());
+}
+#[test]
+fn files_of_the_shared_today_conversation_are_listed_for_the_organization_they_were_made_for_or_for_all(
+) {
+    let (_dir, root, mut db) = fresh();
+    root.write(
+        "organizations",
+        &json!({"organizations":[{"id":"personal"},{"id":"work"}]}),
+    )
+    .unwrap();
+    let shared: String = db
+        .query_row("SELECT org FROM spaces WHERE id='today'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(shared, "");
+    db.execute(
+        "INSERT INTO threads(id,space_id,title) VALUES('t1','today','Shared')",
+        [],
+    )
+    .unwrap();
+    for (job, org, name) in [("j1", "personal", "made.png"), ("j2", "work", "other.png")] {
+        let file = super::super::media::store(&mut db, "t1", name, Cursor::new(name)).unwrap();
+        db.execute(
+            "INSERT INTO creative_jobs(id,thread_id,org,input,state,due,created_at) VALUES(?,'t1',?,'{}','done',0,0)",
+            [job, org],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO creative_outputs(job,thread_id,digest,name) VALUES(?,'t1',?,?)",
+            [job, file.digest.as_str(), name],
+        )
+        .unwrap();
+    }
+    super::super::media::store(&mut db, "t1", "attached.png", Cursor::new(b"attached")).unwrap();
+    let listed = |org: &str, search: &str, thread: Option<&str>| {
+        let list = results(&root, org, search, 0, thread, None).unwrap();
+        assert!(list["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|thread| thread["id"] != "t1"));
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let text = |key: &str| item[key].as_str().unwrap().to_owned();
+                (text("name"), text("thread"), text("category"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let item = |name: &str, thread: &str, category: &str| {
+        (name.to_owned(), thread.to_owned(), category.to_owned())
+    };
+    let made = item("made.png", "t1", "generated");
+    assert_eq!(listed("personal", "", None), std::slice::from_ref(&made));
+    assert_eq!(
+        listed("personal", "", Some("t1")),
+        std::slice::from_ref(&made)
+    );
+    assert_eq!(
+        listed("work", "", Some("t1")),
+        [item("other.png", "t1", "generated")]
+    );
+    assert!(listed("personal", "", Some("a1")).is_empty());
+    super::super::media::store(&mut db, "a1", "later.png", Cursor::new(b"later")).unwrap();
+    assert_eq!(
+        listed("personal", "", None),
+        [item("later.png", "a1", "attachment"), made.clone()]
+    );
+    assert_eq!(listed("personal", "MADE", None), [made]);
+    let attached = item("attached.png", "t1", "attachment");
+    assert_eq!(listed("all", "", None), std::slice::from_ref(&attached));
+    assert_eq!(
+        listed("all", "", Some("t1")),
+        std::slice::from_ref(&attached)
+    );
+    assert_eq!(listed("all", "ATTACH", None), [attached]);
+    assert!(listed("all", "made", None).is_empty());
+    assert!(listed("all", "", Some("a1")).is_empty());
+    assert!(results(&root, "nobody", "", 0, None, None).is_err());
+    db.execute("UPDATE threads SET archived=1 WHERE id='t1'", [])
+        .unwrap();
+    assert_eq!(
+        listed("personal", "", None),
+        [item("later.png", "a1", "attachment")]
+    );
+    assert!(listed("all", "", None).is_empty());
 }
 #[test]
 fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
@@ -98,7 +187,7 @@ fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
     assert_eq!(job_state(&db, "personal", Some("b1"), job).unwrap(), None);
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM messages WHERE thread='a1' AND role='assistant'",
+            "SELECT count(*) FROM messages WHERE thread_id='a1' AND role='assistant'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -229,7 +318,7 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
         json!({"connector":id,"kind":"image","prompt":"A lake \"at\" dawn","ratio":"16:9"});
     assert!(call(wanted.clone(), true)["error"].is_string());
     db.execute(
-        "INSERT INTO permissions(thread,mode) VALUES('a1','ask')",
+        "INSERT INTO permissions(thread_id,mode) VALUES('a1','ask')",
         [],
     )
     .unwrap();
@@ -240,7 +329,8 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
     let queued = call(wanted, false);
     assert_eq!(queued["queued"], true, "{queued}");
     let job = queued["job"].as_str().unwrap();
-    let now = chrono::Utc::now().timestamp() + 5;
+    let after_the_job_was_queued = crate::test_support::FAR;
+    let now = after_the_job_was_queued;
     for step in 0..5 {
         engine::tick(
             &root,
@@ -269,7 +359,7 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
         .iter()
         .any(|r| r.starts_with("GET /view?type=output&filename=a+b.png&subfolder=day ")));
     let said: Vec<String> = db
-        .prepare("SELECT body FROM messages WHERE thread='a1' AND role='assistant'")
+        .prepare("SELECT body FROM messages WHERE thread_id='a1' AND role='assistant'")
         .unwrap()
         .query_map([], |r| r.get(0))
         .unwrap()
@@ -316,6 +406,8 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
 #[test]
 fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_queued() {
     let (_dir, root, db) = without_studio();
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let manifest = music_manifest();
     let source=crate::artifacts::handle(&root.0,json!({"op":"install","origin":"local:mureka","context":{"organization":"personal"},"bundle":{"manifest":manifest,"files":{}}})).unwrap();
     let id = source["id"].as_str().unwrap();
@@ -351,7 +443,10 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
     assert!(card["warnings"][0].as_str().unwrap().contains("유료"));
     assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
     assert_eq!(call("generation_status", json!({}))["jobs"], json!([]));
-    assert_eq!(card["generationKey"]["connectorId"], id);
+    assert_eq!(
+        card["generationKey"],
+        json!({"connectorId":id,"org":"personal","origin":"https://api.mureka.ai"})
+    );
     assert!(crate::tickets::commit(&root.0, &ticket).is_err());
     assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
     root.write("organizations",&json!({"organizations":[{"id":"personal"}],"connectorBindings":[{"organization":"personal","connectorId":id,"service":"mureka","origin":"https://api.mureka.ai","keyId":"account"}],"accounts":[{"id":"account","scope":["personal"],"service":"mureka"}]})).unwrap();
@@ -378,8 +473,7 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
 #[test]
 fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
     let (_dir, root, db) = without_studio();
-    prepare(&db).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a2','a','Second')")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('a2','a','Second')")
         .unwrap();
     for (id, thread, state) in [
         ("a", "a1", "queued"),
@@ -388,7 +482,7 @@ fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
         ("d", "a1", "done"),
         ("e", "b1", "queued"),
     ] {
-        db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created,remote) VALUES(?,?,'personal',?,?,1,1,'saved')",params![id,thread,state,json!({"prompt":id,"model":"test","connector":"missing"}).to_string()]).unwrap();
+        db.execute("INSERT INTO creative_jobs(id,thread_id,org,state,input,due,created_at,remote) VALUES(?,?,'personal',?,?,1,1,'saved')",params![id,thread,state,json!({"prompt":id,"model":"test","connector":"missing"}).to_string()]).unwrap();
     }
     let act = |op: &str, id: &str| {
         handle(
@@ -424,4 +518,65 @@ fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
     )
     .unwrap();
     assert_eq!(list(None), json!([]));
+}
+
+#[test]
+fn a_stale_job_action_says_so_in_the_display_language() {
+    let (_dir, root, _db) = fresh();
+    let cancel = || {
+        super::handle(
+            &root,
+            super::Action::Cancel {
+                org: "personal".into(),
+                id: "missing".into(),
+            },
+        )
+        .unwrap_err()
+    };
+    assert_eq!(cancel(), "The task's status has changed. Check again.");
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(cancel(), "작업 상태가 바뀌었어요. 다시 확인해 주세요.");
+}
+
+#[test]
+fn outputs_of_an_archived_bot_task_stay_listed_while_the_bot_chat_that_assigned_it_is_live() {
+    let (dir, root, mut db) = fresh();
+    let site = dir.path().canonicalize().unwrap().join("Site");
+    std::fs::create_dir(&site).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,name,kind,org,path) VALUES('site','Site','project','personal',?)",
+        [site.to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org) VALUES('maker','Maker','bot','personal');
+         INSERT INTO threads(id,space_id,title) VALUES('lead','maker','Lead'),('job','site','Job');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('rq','lead','job','Make','archived');",
+    )
+    .unwrap();
+    super::super::media::store(&mut db, "job", "made.png", Cursor::new(b"made")).unwrap();
+    let names = || -> Vec<String> {
+        index(&root, "personal", "", 0).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["thread"] == "job")
+            .map(|item| item["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(), ["made.png"]);
+    db.execute("UPDATE threads SET archived=1 WHERE id='job'", [])
+        .unwrap();
+    assert_eq!(names(), ["made.png"]);
+    root.write(
+        "preferences",
+        &json!({"privacy":{"enabled":true,"organizations":[],"bots":["maker"]}}),
+    )
+    .unwrap();
+    assert!(names().is_empty());
+    root.write("preferences", &json!({})).unwrap();
+    db.execute("UPDATE threads SET archived=1 WHERE id='lead'", [])
+        .unwrap();
+    assert!(names().is_empty());
 }

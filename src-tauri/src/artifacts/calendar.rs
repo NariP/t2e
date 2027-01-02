@@ -5,18 +5,20 @@ use std::collections::BTreeSet;
 use url::Url;
 use uuid::Uuid;
 
-const BASE: &str = "https://www.googleapis.com/calendar/v3/";
-pub fn allowed(base: &str, id: &str, operation: &super::manifest::Operation) -> bool {
-    use super::manifest::Operation::*;
-    base == "https://www.googleapis.com"
-        && matches!(
-            (id, operation),
-            ("today" | "list" | "get", Read)
-                | ("create", Create)
-                | ("update", Update)
-                | ("delete", Delete)
-        )
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Schedule {
+    events_path: String,
+    source_id: String,
+    source_name: String,
+    cursor: String,
+    next_cursor: String,
+    excluded_status: String,
+    excluded_response: String,
+    list_query: std::collections::BTreeMap<String, String>,
+    event_query: std::collections::BTreeMap<String, String>,
 }
+
 fn field<'a>(data: &'a Value, key: &str) -> Result<&'a str, String> {
     data[key]
         .as_str()
@@ -31,23 +33,27 @@ fn date(raw: &str) -> Result<Value, String> {
         .map(|_| json!({"date":raw}))
         .map_err(|_| "Enter a date or a timestamp with its UTC offset".into())
 }
-fn collection(calendar: &str, event: Option<&str>) -> Result<Url, String> {
-    if [Some(calendar), event]
+fn collection(
+    mut url: Url,
+    config: &Schedule,
+    schedule: &str,
+    event: Option<&str>,
+) -> Result<Url, String> {
+    if [Some(schedule), event]
         .into_iter()
         .flatten()
         .any(|s| s.is_empty() || s == "." || s == ".." || s.chars().any(char::is_control))
     {
-        return Err("Invalid calendar or event identifier".into());
+        return Err("Invalid schedule or event identifier".into());
     }
-    let mut url = Url::parse(BASE).map_err(|e| e.to_string())?;
+
     let mut segments = url
         .path_segments_mut()
-        .map_err(|()| "Invalid calendar endpoint")?;
+        .map_err(|()| "Invalid schedule endpoint")?;
     segments
         .pop_if_empty()
-        .push("calendars")
-        .push(calendar)
-        .push("events");
+        .push(schedule)
+        .push(&config.events_path);
     if let Some(id) = event {
         segments.push(id);
     }
@@ -58,6 +64,7 @@ fn summary(data: &Value) -> Value {
     json!({"eventId":data["id"],"etag":data["etag"],"summary":data["summary"],"start":data["start"],"end":data["end"],"status":data["status"]})
 }
 fn pages(
+    config: &Schedule,
     base: &HttpAction,
     url: Url,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
@@ -71,30 +78,34 @@ fn pages(
         call.method = "GET";
         call.body = None;
         if let Some(token) = cursor {
-            call.url.query_pairs_mut().append_pair("pageToken", &token);
+            call.url
+                .query_pairs_mut()
+                .append_pair(&config.cursor, &token);
         }
         let data = send(&call)?;
         let items = data["items"]
             .as_array()
-            .ok_or("Calendar returned an invalid list")?;
+            .ok_or("Schedule returned an invalid list")?;
         rows.extend(items.iter().cloned());
         if rows.len() > 25_000 {
-            return Err("Calendar result is too large; choose a shorter interval".into());
+            return Err("Schedule result is too large; choose a shorter interval".into());
         }
-        let Some(next) = data["nextPageToken"]
+        let Some(next) = data[&config.next_cursor]
             .as_str()
             .filter(|token| !token.is_empty())
         else {
             return Ok(rows);
         };
         if !seen.insert(next.to_owned()) {
-            return Err("Calendar repeated a page token".into());
+            return Err("Schedule repeated a page token".into());
         }
         cursor = Some(next.to_owned());
     }
-    Err("Calendar did not finish paging".into())
+    Err("Schedule did not finish paging".into())
 }
 fn selected_snapshot(
+    config: &Schedule,
+    service: &crate::artifacts::services::Service,
     base: &HttpAction,
     action: &str,
     args: &Value,
@@ -108,46 +119,52 @@ fn selected_snapshot(
     if parse(start)? >= parse(end)? {
         return Err("End must follow start".into());
     }
-    let calendars = if action == "today" {
-        let url = Url::parse(BASE)
-            .and_then(|u| u.join("users/me/calendarList?maxResults=250"))
-            .map_err(|e| e.to_string())?;
-        pages(base, url, send)?
+    let schedules = if action == "today" {
+        let mut url = base.url.clone();
+        url.query_pairs_mut().extend_pairs(&config.list_query);
+        pages(config, base, url, send)?
             .into_iter()
             .filter(|row| row["selected"] == true || row["primary"] == true)
             .collect::<Vec<_>>()
     } else {
-        vec![json!({"id":field(args,"calendarId")?})]
+        vec![json!({"id":field(args,&config.source_id)?})]
     };
     let mut events = Vec::new();
-    for calendar in calendars {
-        let id = field(&calendar, "id")?;
-        let mut url = collection(id, None)?;
+    for schedule in schedules {
+        let id = field(&schedule, "id")?;
+        let mut url = collection(
+            base.url
+                .join(service.path("list")?)
+                .map_err(|e| e.to_string())?,
+            config,
+            id,
+            None,
+        )?;
         url.query_pairs_mut()
             .append_pair("timeMin", start)
             .append_pair("timeMax", end)
-            .append_pair("singleEvents", "true")
-            .append_pair("orderBy", "startTime")
-            .append_pair("maxResults", "2500");
-        for event in pages(base, url, send)? {
-            if event["status"] == "cancelled"
+            .extend_pairs(&config.event_query);
+        for event in pages(config, base, url, send)? {
+            if event["status"] == config.excluded_status
                 || event["attendees"].as_array().is_some_and(|attendees| {
-                    attendees
-                        .iter()
-                        .any(|a| a["self"] == true && a["responseStatus"] == "declined")
+                    attendees.iter().any(|a| {
+                        a["self"] == true && a["responseStatus"] == config.excluded_response
+                    })
                 })
             {
                 continue;
             }
             let mut row = summary(&event);
-            row["calendarId"] = json!(id);
-            row["calendarName"] = calendar["summary"].clone();
+            row[&config.source_id] = json!(id);
+            row[&config.source_name] = schedule["summary"].clone();
             events.push(row);
         }
     }
     Ok(json!({"events":events}))
 }
 pub fn run(
+    config: &Schedule,
+    service: &crate::artifacts::services::Service,
     base: &HttpAction,
     action: &str,
     args: &Value,
@@ -155,23 +172,23 @@ pub fn run(
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
     if action == "today" || action == "list" {
-        return selected_snapshot(base, action, args, send);
+        return selected_snapshot(config, service, base, action, args, send);
     }
-    let calendar_id = field(args, "calendarId")?;
+    let schedule_id = field(args, &config.source_id)?;
     let event_id = if action == "create" {
         None
     } else {
         Some(field(args, "eventId")?)
     };
     let mut call = base.clone();
-    call.url = collection(calendar_id, event_id)?;
+    call.url = collection(base.url.clone(), config, schedule_id, event_id)?;
     call.body = None;
     call.method = match action {
         "get" => "GET",
         "create" => "POST",
         "update" => "PATCH",
         "delete" => "DELETE",
-        _ => return Err("Unknown calendar action".into()),
+        _ => return Err("Unknown schedule action".into()),
     };
     if action == "delete" || action == "update" {
         let etag = field(args, "etag")?;

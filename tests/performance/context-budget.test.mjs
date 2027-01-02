@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fixedRules, offer } from "../../integrations/agent-bridge/app-tools.ts";
 import { CONTEXT_BUDGET_TOKENS } from "../../integrations/agent-bridge/context-budget.ts";
 import { composeFullContext } from "../../integrations/agent-bridge/context.ts";
 import { runApi, runApiLoop } from "../../integrations/agent-bridge/run-api.ts";
 import { runners } from "../../integrations/agent-bridge/runners.ts";
+import { declared as declarations } from "../bridge/fixtures/scripted-run.mjs";
 
 const api = { protocol: "anthropic-api", model: "fixture", baseUrl: "https://fixture.invalid" };
 
@@ -80,12 +80,6 @@ test("the API loop archives older images only on a crossing of 130000 last-reque
 
 for (const protocol of ["anthropic-api", "openai-compatible"]) {
   test(`${protocol} keeps tool definitions and system rules byte-identical before changing turn data`, async (t) => {
-    const declarations = JSON.parse(
-      await readFile(
-        new URL("../../src-tauri/declarations/core-tools.json", import.meta.url),
-        "utf8",
-      ),
-    );
     offer(
       declarations.map((tool) => tool.name),
       declarations,
@@ -102,15 +96,15 @@ for (const protocol of ["anthropic-api", "openai-compatible"]) {
     });
     const prefixes = [];
     for (const [time, event] of [
-      ["09:00", "요청 접수"],
-      ["14:15", "검토 완료"],
+      ["09:00", "request received"],
+      ["14:15", "review done"],
     ]) {
       const config = {
         api: { ...api, protocol },
         appTools: true,
-        context: "프로젝트 시스템 규칙",
-        prompt: "진행 상황을 알려 줘",
-        contextUpdate: `시각 ${time}\n최근 이벤트 ${event}`,
+        context: "Project system rules",
+        prompt: "Tell me the progress",
+        contextUpdate: `Time ${time}\nLatest event ${event}`,
       };
       const system = composeFullContext(config);
       const rules = fixedRules(config);

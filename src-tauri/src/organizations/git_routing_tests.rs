@@ -11,7 +11,6 @@ use std::{
     io::{BufRead, BufReader, Read},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
 };
 
 const TOKEN: &str = "synthetic-routing-token-7f3a91c2";
@@ -251,7 +250,7 @@ fn fixture() -> Fixture {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES(?1,'p','Routing')",
+        "INSERT INTO threads(id,space_id,title) VALUES(?1,'p','Routing')",
         [THREAD],
     )
     .unwrap();
@@ -358,6 +357,8 @@ fn run_in(f: &Fixture, cwd: &Path, script: &str) -> Outcome {
     let options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let agent = Agent {
+        overlay: false,
+        all_organizations: false,
         message: "Commit and push".into(),
         preface: String::new(),
         memory: vec![],
@@ -408,12 +409,46 @@ fn run_in(f: &Fixture, cwd: &Path, script: &str) -> Outcome {
 
 const COMMIT: &str = "cd \"$PWD\" && git commit -q --allow-empty -m routed && git log -1 --format='%an|%ae|%cn|%ce' > \"$OUT/identity\"";
 
+#[test]
+fn localized_shape_git_notice() {
+    let f = fixture();
+    let profile = ProfileRoot(f.root.clone());
+    let db = model::database(&f.root).unwrap();
+    for (code, expected) in [
+        ("en", "This organization has no Git profile."),
+        ("ko", "이 조직의 Git 프로필이 없어요"),
+    ] {
+        profile
+            .write("onboarding", &json!({"language":code}))
+            .unwrap();
+        notify(&f.root, THREAD).unwrap();
+        let body: String = db
+            .query_row(
+                "SELECT body FROM messages WHERE thread_id=?1 AND role='system'",
+                [THREAD],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(body, expected);
+        profile
+            .write("onboarding", &json!({"language":"ko"}))
+            .unwrap();
+        notify(&f.root, THREAD).unwrap();
+        assert_eq!(notices(&f), 1);
+        db.execute(
+            "DELETE FROM messages WHERE thread_id=?1 AND role='system'",
+            [THREAD],
+        )
+        .unwrap();
+    }
+}
+
 fn notices(f: &Fixture) -> i64 {
     model::database(&f.root)
         .unwrap()
         .query_row(
-            "SELECT count(*) FROM messages WHERE thread=?1 AND role='system' AND body=?2",
-            params![THREAD, NOTICE],
+            "SELECT count(*) FROM messages WHERE thread_id=?1 AND role='system' AND body IN (?2,?3)",
+            params![THREAD, "This organization has no Git profile.", "이 조직의 Git 프로필이 없어요"],
             |r| r.get(0),
         )
         .unwrap()
@@ -591,28 +626,19 @@ fn the_project_terminal_gets_the_same_identity_and_credential() {
             &["-c", "git commit -q --allow-empty -m terminal && git --no-pager log -1 --format='who=%an|%ce' && git push -q origin HEAD:main; printf 'pushed=%s\\n' \"$?\"; exec cat"],
             &TestKey,
             &[],
+            crate::language::Language::English,
         )
         .unwrap();
-    let start = Instant::now();
-    let output = loop {
+    let output = crate::test_support::until("the push to be reported", || {
         let read = terminals.read(&id, 0).unwrap();
-        let bytes: Vec<u8> = read["bytes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|b| b.as_u64().unwrap() as u8)
-            .collect();
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        if text.lines().any(|l| {
+        let text = String::from_utf8_lossy(&read.bytes).into_owned();
+        let pushed = text.lines().any(|l| {
             l.trim()
                 .strip_prefix("pushed=")
                 .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
-        }) {
-            break text;
-        }
-        assert!(start.elapsed() < Duration::from_secs(20), "{text}");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+        });
+        pushed.then_some(text)
+    });
     assert!(
         output.contains("who=Work Author|work@example.invalid"),
         "{output}"
@@ -707,7 +733,10 @@ esac
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
     FAKE.set(Some((gh, f.server.origin.clone())));
-    assert_eq!(accounts().unwrap(), ["active", "chosen"]);
+    assert_eq!(
+        accounts(crate::language::Language::English).unwrap(),
+        ["active", "chosen"]
+    );
     let profile = ProfileRoot(f.root.clone());
     let mut doc = profile.read("organizations").unwrap().unwrap();
     doc["accounts"] = json!([]);
@@ -777,10 +806,21 @@ git push origin HEAD:main > "$OUT/push" 2>&1; printf '%s' "$?" > "$OUT/status""#
     doc["git"]["profiles"][1]["cliLogin"] = json!("revoked");
     profile.write("organizations", &doc).unwrap();
     let requests = f.server.seen.lock().unwrap().requests;
+    profile
+        .write("onboarding", &json!({"language":"ko"}))
+        .unwrap();
     let failed = run_in(&f, &second, &push);
     assert_ne!(failed.files["status"], "0");
     assert!(failed.files["push"].contains("다시 연결"));
     assert!(!failed.files["push"].contains(OTHER_TOKEN));
+    profile
+        .write("onboarding", &json!({"language":"en"}))
+        .unwrap();
+    let english = run_in(&f, &second, &push);
+    assert_ne!(english.files["status"], "0");
+    assert!(english.files["push"]
+        .contains("Reconnect the selected GitHub account to verify its credentials."));
+    assert!(!english.files["push"].contains(OTHER_TOKEN));
     assert_eq!(requests, f.server.seen.lock().unwrap().requests);
     FAKE.set(None);
 }
@@ -887,6 +927,87 @@ fn a_project_folder_of_repositories_routes_each_child_repository_and_its_worktre
         .iter()
         .any(|(name, _)| name == "GIT_CONFIG_GLOBAL"));
     assert_eq!(terminal.masks().len(), 1);
+}
+
+#[test]
+fn gh_runs_as_the_account_a_repository_pins_in_its_own_credential_helper() {
+    use crate::organizations::gh_accounts::FAKE;
+    let f = fixture();
+    let gh = f.home.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            r#"#!/bin/sh
+set -eu
+test "$1 $2 $3" = "auth token --user"
+case "$4" in
+ pinned) echo {TOKEN};;
+ *) exit 1;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    FAKE.set(Some((gh, f.server.origin.clone())));
+    let pin = |login: &str| {
+        format!(
+            "!f() {{ t=$(gh auth token --user '{login}') && [ -n \"$t\" ] || exit 1; GH_TOKEN=\"$t\" gh auth git-credential \"$@\"; }}; f"
+        )
+    };
+    let folder = f.home.join("workspace");
+    let origin = format!("{}/acme/app.git", f.server.origin);
+    let own = child(&f, &folder, "repo-own", &origin);
+    git(&own, &["config", "credential.helper", &pin("pinned")]);
+    use_folder(&f, &folder);
+    let lookup = |_: &str| None;
+    let read = secret(&f);
+    let value = |routing: &Routing, name: &str| {
+        routing
+            .variables()
+            .iter()
+            .find(|(n, _)| n == name)
+            .and_then(|(_, v)| v.clone())
+            .map(PathBuf::from)
+    };
+    let routing = prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .unwrap();
+    let hosts =
+        fs::read_to_string(value(&routing, "GH_CONFIG_DIR").unwrap().join("hosts.yml")).unwrap();
+    assert!(
+        hosts.starts_with("127.0.0.1:") && hosts.contains(TOKEN),
+        "{hosts}"
+    );
+    assert!(routing
+        .variables()
+        .iter()
+        .any(|(name, value)| name == "GH_TOKEN" && value.is_none()));
+    let global = fs::read_to_string(value(&routing, "GIT_CONFIG_GLOBAL").unwrap()).unwrap();
+    assert!(!global.contains("credential"), "{global}");
+    assert_eq!(routing.masks().len(), 1);
+
+    settings(&f, json!([]));
+    let unbound = prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .unwrap();
+    assert!(value(&unbound, "GH_CONFIG_DIR").is_some());
+    assert!(value(&unbound, "GIT_CONFIG_GLOBAL").is_none());
+
+    let other = child(&f, &folder, "repo-other", &origin);
+    git(
+        &other,
+        &["config", "credential.helper", &pin("someone-else")],
+    );
+    assert!(prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .is_none());
+    git(&other, &["config", "--unset", "credential.helper"]);
+    git(&own, &["config", "credential.helper", "store"]);
+    assert!(prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .is_none());
+    FAKE.set(None);
 }
 
 #[test]

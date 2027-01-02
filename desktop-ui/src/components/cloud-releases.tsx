@@ -1,42 +1,60 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
+import type { CloudReleaseQueue, CloudReleaseReceipt, PreparedRelease } from "@/lib/ipc.generated";
 import { OrganizationName } from "@/lib/orgs";
+import { currentText } from "@/lib/translation";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { call } from "@/lib/workspace";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { z } from "zod";
+import {
+  domain,
+  auditFailure,
+  latestSource,
+  noPipelines,
+  noStages,
+  pipeline,
+  readOnly,
+  redeploy,
+  releaseConfirmation,
+  releaseError,
+  releaseLoadError,
+  releaseService,
+  releaseState,
+  session,
+  warning,
+} from "./cloud-releases-text-policy";
 import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { StatusBadge, type StatusTone } from "./ui/status-badge";
+import { StatusBadge } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
 import "./cloud-releases.css";
 import { withKeys } from "@/lib/keys";
-type Row = {
-  id: string;
-  name: string;
-  state: string;
-  target?: string;
-  branch?: string;
-  commit?: string;
-  stages?: { id: string; name: string }[];
-};
-export type ReleaseQueue = {
+const releaseStage = z.looseObject({ id: z.string().nullable(), name: z.string().nullable() });
+const releaseRow = z.looseObject({
+  id: z.string(),
+  name: z.string().nullable(),
+  state: z.string().nullable(),
+  target: z.string().nullish(),
+  branch: z.string().nullish(),
+  commit: z.string().nullish(),
+  stages: z.array(releaseStage).optional(),
+});
+type Row = z.infer<typeof releaseRow>;
+export type ReleaseQueue = Omit<CloudReleaseQueue, "kind" | "rows" | "pipelines"> & {
   kind: "cloud-releases";
-  org: string;
-  account: { id: string; label: string; service: string };
   rows: Row[];
   pipelines: Row[];
-  authentication: string;
-  limited: boolean;
-  checkedAt: string;
 };
-type Action =
+type ReleaseAction =
   | { action: "vercel_redeploy"; deployment: string; production: boolean; latest: boolean }
   | { action: "vercel_promote"; deployment: string }
   | { action: "oracle_run"; pipeline: string }
@@ -47,54 +65,29 @@ type Action =
       approve: boolean;
       reason: string;
     };
-type Summary = {
-  operation: string;
-  sourceMode?: string;
-  reason?: string;
-  environment?: string;
-  rebuild?: boolean;
-  note?: string;
-  deployment?: Row;
-  pipeline?: Row;
-  stage?: string;
-  stages?: { name: string; type: string }[];
+const releaseSummary = z.looseObject({
+  operation: z.string(),
+  sourceMode: z.string().optional(),
+  reason: z.string().optional(),
+  environment: z.string().optional(),
+  rebuild: z.boolean().optional(),
+  note: z.string().optional(),
+  deployment: releaseRow.optional(),
+  pipeline: releaseRow.optional(),
+  stage: z.string().optional(),
+  stages: z
+    .array(z.looseObject({ name: z.string().nullable(), type: z.string().nullable() }))
+    .optional(),
+});
+type Prepared = Omit<PreparedRelease, "summary"> & {
+  request: ReleaseAction;
+  summary: z.infer<typeof releaseSummary>;
 };
-type Prepared = {
-  ticket: string;
-  expiresAt: number;
-  org: string;
-  account: { label: string };
-  summary: Summary;
-};
-type Outcome = {
-  accepted: boolean;
-  message: string;
-  error?: string;
-  result?: Row;
-  auditSaved: boolean;
-};
-const releaseStates: Record<string, { label: string; tone: StatusTone }> = {
-  READY: { label: "준비됨", tone: "success" },
-  ERROR: { label: "실패", tone: "error" },
-  CANCELED: { label: "취소됨", tone: "neutral" },
-  BUILDING: { label: "빌드 중", tone: "info" },
-  QUEUED: { label: "대기 중", tone: "info" },
-  INITIALIZING: { label: "준비 중", tone: "info" },
-  ACTIVE: { label: "활성", tone: "success" },
-  IN_PROGRESS: { label: "진행 중", tone: "info" },
-  SUCCEEDED: { label: "성공", tone: "success" },
-  FAILED: { label: "실패", tone: "error" },
-  ACCEPTED: { label: "접수됨", tone: "info" },
-};
-const confirmationLabels: Record<string, string> = {
-  "운영 반영 승인": "확인하고 적용",
-  "배포 승인": "확인하고 승인",
-  "배포 거절": "확인하고 거절",
-};
+type Outcome = CloudReleaseReceipt;
 
-function State({ value }: { value: string }) {
-  const state = releaseStates[value];
-  return <StatusBadge tone={state?.tone ?? "neutral"}>{state?.label ?? value}</StatusBadge>;
+function State({ value }: { value: string | null }) {
+  const { label, tone } = releaseState(value, useDisplayLanguage());
+  return <StatusBadge tone={tone}>{label}</StatusBadge>;
 }
 
 export function CloudReleases({
@@ -110,6 +103,8 @@ export function CloudReleases({
   canExecute?: boolean;
   context?: DeploymentContext;
 }) {
+  const t = useText();
+  const language = useDisplayLanguage();
   const [queue, setQueue] = useState<ReleaseQueue | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
@@ -128,7 +123,7 @@ export function CloudReleases({
     const gen = version.current;
     await attempt(
       async () => {
-        const v = await call<ReleaseQueue>("cloud_release_list", {
+        const v = await call("cloud_release_list", {
           org,
           accountId,
           deploymentId: null,
@@ -136,15 +131,26 @@ export function CloudReleases({
         if (gen === version.current) {
           const filter = (rows: Row[]) =>
             scopeDeployments(
-              [{ account: v.account, target: "", rows: rows.map((r) => ({ ...r, url: "" })) }],
+              [
+                {
+                  account: v.account,
+                  target: "",
+                  rows: rows.map((r) => ({ ...r, name: r.name ?? "", url: "" })),
+                },
+              ],
               contextRef.current,
             )[0]?.rows || [];
-          setQueue({ ...v, rows: filter(v.rows), pipelines: filter(v.pipelines) });
+          setQueue({
+            ...v,
+            kind: "cloud-releases",
+            rows: filter(z.array(releaseRow).parse(v.rows)),
+            pipelines: filter(z.array(releaseRow).parse(v.pipelines)),
+          });
         }
       },
       (e) => {
         if (gen === version.current) {
-          setError(errorMessage(e, "릴리스 작업을 마치지 못했어요."));
+          setError(errorMessage(e, releaseError(currentText())));
           setQueue(null);
         }
       },
@@ -181,7 +187,7 @@ export function CloudReleases({
     const timer = setTimeout(() => setWatchUntil(0), Math.max(0, watchUntil - Date.now()));
     return () => clearTimeout(timer);
   }, [watchUntil]);
-  const review = async (request: Action) => {
+  const review = async (request: ReleaseAction) => {
     if (!canExecute || working.current) return;
     working.current = true;
     setBusy(true);
@@ -190,11 +196,12 @@ export function CloudReleases({
     const gen = version.current;
     await attempt(
       async () => {
-        const p = await call<Prepared>("cloud_release_prepare", { org, accountId, request });
-        if (gen === version.current) setPrepared(p);
+        const p = await call("cloud_release_prepare", { org, accountId, request });
+        if (gen === version.current)
+          setPrepared({ ...p, request, summary: releaseSummary.parse(p.summary) });
       },
       (e) => {
-        if (gen === version.current) setError(errorMessage(e, "릴리스 정보를 불러오지 못했어요."));
+        if (gen === version.current) setError(errorMessage(e, releaseLoadError(currentText())));
       },
       () => {
         working.current = false;
@@ -202,13 +209,16 @@ export function CloudReleases({
       },
     );
   };
+  const redeployTo = (deployment: string, production: boolean) =>
+    void review({ action: "vercel_redeploy", deployment, production, latest });
+  const decideStage = (deployment: string, stage: string | null, approve: boolean) =>
+    void review({ action: "oracle_approve", deployment, stage: stage ?? "", approve, reason });
   const confirm = () => {
     if (!canExecute || !prepared) return;
     void commitDeployment({
       lock: working,
       version,
-      work: () =>
-        call<Outcome>("cloud_release_commit", { org, accountId, ticket: prepared.ticket }),
+      work: () => call("cloud_release_commit", { org, accountId, ticket: prepared.ticket }),
       complete: (result) => {
         setOutcome(result);
         setWatchUntil(result.accepted ? Date.now() + 120000 : 0);
@@ -216,7 +226,7 @@ export function CloudReleases({
       setWorking: setBusy,
       close: () => setPrepared(null),
       report: setError,
-      failure: "릴리스 작업을 마치지 못했어요.",
+      failure: t("The release operation could not be completed.", "릴리스 작업을 마치지 못했어요."),
       reload: async (failed) => {
         if (!failed) await load();
       },
@@ -230,12 +240,12 @@ export function CloudReleases({
     const gen = version.current;
     await attempt(
       async () => {
-        const row = await call<Row>("cloud_release_list", { org, accountId, deploymentId: id });
+        const row = await call("cloud_release_list", { org, accountId, deploymentId: id });
         if (gen === version.current)
           setQueue((q) => (q ? { ...q, rows: q.rows.map((r) => (r.id === id ? row : r)) } : q));
       },
       (e) => {
-        if (gen === version.current) setError(errorMessage(e, "릴리스 정보를 불러오지 못했어요."));
+        if (gen === version.current) setError(errorMessage(e, releaseLoadError(currentText())));
       },
       () => {
         working.current = false;
@@ -243,7 +253,7 @@ export function CloudReleases({
       },
     );
   };
-  const released = outcome?.result;
+  const released = releaseRow.pick({ id: true }).safeParse(outcome?.result).data;
   const trackedRelease = released ? queue?.rows.find((r) => r.id === released.id) : null;
   const awaitingRelease = !!outcome?.accepted && !trackedRelease && watchUntil > 0;
   useDeploymentRefresh(
@@ -253,94 +263,91 @@ export function CloudReleases({
       !queue?.rows.some((r) => r.stages?.length) &&
       (awaitingRelease ||
         !!queue?.rows.some((r) =>
-          ["IN_PROGRESS", "BUILDING", "QUEUED", "INITIALIZING", "ACCEPTED"].includes(r.state),
+          ["IN_PROGRESS", "BUILDING", "QUEUED", "INITIALIZING", "ACCEPTED"].includes(r.state ?? ""),
         )),
     load,
   );
+  const declared = releaseService(service);
+  const provider = declared?.providerLabel ?? service;
+  const usesApi = declared?.kind === "api-key";
+  const usesCli = declared?.kind === "cli";
+  const confirmation = prepared && releaseConfirmation(prepared.request, language);
   const summary = prepared?.summary;
   const disabled = busy || !canExecute;
   return (
     <section
       className="build-approvals cloud-releases"
-      aria-label={`${service === "oci" ? "Oracle" : "Vercel"} 배포 실행·승인`}
+      aria-label={t("Run and approve {provider} deployments", "{provider} 배포 실행·승인", {
+        provider,
+      })}
     >
       <header>
         <div>
           <h3>
             <ShieldCheck size={16} />
-            배포 실행·승인
+            {t("Run and approve deployments", "배포 실행·승인")}
           </h3>
           <p>
-            {queue?.account.label || (service === "oci" ? "Oracle DevOps" : "Vercel")} ·{" "}
+            {queue?.account.label || (declared?.accountLabel ?? provider)} ·{" "}
             <OrganizationName id={org} />
           </p>
         </div>
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="배포 실행 목록 새로고침"
+          aria-label={t("Refresh deployment runs", "배포 실행 목록 새로고침")}
           disabled={busy}
           onClick={() => void load()}
         >
           <RefreshCw />
         </Button>
       </header>
-      {!canExecute && (
-        <p className="build-approval-note">
-          조회 전용 연결이에요. 실행 권한이 있는 기기에서 승인할 수 있어요.
-        </p>
-      )}
-      {service === "vercel" && (
-        <p className="build-approval-note">선택한 버전을 다시 배포하거나 실제 서비스에 적용해요.</p>
-      )}
-      {service === "vercel" && (
+      {!canExecute && <p className="build-approval-note">{readOnly(t)}</p>}
+      {usesApi && <p className="build-approval-note">{redeploy(t)}</p>}
+      {usesApi && (
         <Checkbox
           className="deployment-check"
           checked={latest}
           disabled={busy}
           onChange={(on) => setLatest(on)}
         >
-          재배포 시 해당 브랜치의 최신 커밋 사용
+          {latestSource(t)}
         </Checkbox>
       )}
       {queue?.authentication === "security_token" && (
-        <p className="build-approval-warning">
-          Oracle 임시 로그인 연결이에요. 만료되면 Mac에서 2차 인증이 필요해요. API 서명 키 프로필을
-          등록하면 반복 로그인을 줄일 수 있어요.
-        </p>
+        <p className="build-approval-warning">{session(t, provider)}</p>
       )}
       <ErrorLine>{error}</ErrorLine>
-      {busy && <output className="build-approval-note">확인 중…</output>}
+      {busy && <output className="build-approval-note">{t("Checking…", "확인 중…")}</output>}
       {outcome && (
         <output
           data-block="div"
           className={`build-approval-outcome ${outcome.accepted ? "confirmed" : "unconfirmed"}`}
         >
           <strong>{outcome.message}</strong>
-          {outcome.result?.id && <span>요청 대상 {outcome.result.id}</span>}
+          {outcome.result &&
+            typeof outcome.result === "object" &&
+            "id" in outcome.result &&
+            typeof outcome.result.id === "string" && (
+              <span>{t("Request target {id}", "요청 대상 {id}", { id: outcome.result.id })}</span>
+            )}
           {outcome.error && <span>{outcome.error}</span>}
-          {!outcome.auditSaved && (
-            <span>결과 기록 저장 실패. 재전송하지 말고 콘솔을 확인해 주세요.</span>
-          )}
+          {!outcome.auditSaved && <span>{auditFailure(t)}</span>}
         </output>
       )}
       {queue && (
         <>
           <p className="build-approval-note">
-            {formatDateTime(queue.checkedAt)} 확인
-            {queue.limited ? " · 일부 목록만 표시" : ""}
+            {t("Checked {date}", "{date} 확인", { date: formatDateTime(queue.checkedAt) })}
+            {queue.limited ? t(" · Partial list", " · 일부 목록만 표시") : ""}
           </p>
-          {service === "oci" && (
+          {usesCli && (
             <>
-              <h4>배포 파이프라인</h4>
-              <p className="build-approval-note">
-                등록된 기본 인자와 아티팩트로 실행해요. VM 재시작이 아닌 Oracle DevOps 파이프라인
-                배포입니다.
-              </p>
+              <h4>{t("Deployment pipelines", "배포 파이프라인")}</h4>
+              <p className="build-approval-note">{pipeline(t, provider)}</p>
               {!queue.pipelines.length && (
                 <p className="build-approval-empty">
-                  이 컴파트먼트에 배포 파이프라인이 없어요. 기존 GitHub Actions로 배포하는 서비스는
-                  GitHub Actions에서 실행해 주세요.
+                  {noPipelines(t, declared.workflowsLabel ?? "")}
                 </p>
               )}
               {queue.pipelines.map((p) => (
@@ -355,24 +362,28 @@ export function CloudReleases({
                     disabled={disabled || p.state !== "ACTIVE"}
                     onClick={() => void review({ action: "oracle_run", pipeline: p.id })}
                   >
-                    배포하기
+                    {t("Deploy", "배포하기")}
                   </Button>
                 </article>
               ))}
-              <h4>최근 배포 · 승인 대기</h4>
+              <h4>{t("Recent deployments · Waiting for approval", "최근 배포 · 승인 대기")}</h4>
               <label className="release-reason">
-                승인·거절 사유
+                {t("Reason for approval or denial", "승인·거절 사유")}
                 <Input
                   value={reason}
-                  maxLength={500}
+                  maxLength={declared.maxReasonLength}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="변경 내용 확인 완료"
+                  placeholder={t("Changes reviewed", "변경 내용 확인 완료")}
                   disabled={busy}
                 />
               </label>
             </>
           )}
-          {!queue.rows.length && <p className="build-approval-empty">표시할 최근 배포가 없어요.</p>}
+          {!queue.rows.length && (
+            <p className="build-approval-empty">
+              {t("There are no recent deployments to show.", "표시할 최근 배포가 없어요.")}
+            </p>
+          )}
           {queue.rows.map((r) => (
             <article className="release-row" key={r.id}>
               <div className="release-title">
@@ -385,37 +396,23 @@ export function CloudReleases({
                 {r.branch && ` · ${r.branch}`}
                 {r.commit && ` · ${r.commit.slice(0, 12)}`}
               </p>
-              {service === "vercel" ? (
+              {usesApi ? (
                 <div className="build-approval-actions">
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={disabled || !["READY", "ERROR", "CANCELED"].includes(r.state)}
-                    onClick={() =>
-                      void review({
-                        action: "vercel_redeploy",
-                        deployment: r.id,
-                        production: false,
-                        latest,
-                      })
-                    }
+                    disabled={disabled || !["READY", "ERROR", "CANCELED"].includes(r.state ?? "")}
+                    onClick={() => redeployTo(r.id, false)}
                   >
-                    미리보기 재배포
+                    {t("Redeploy preview", "미리보기 재배포")}
                   </Button>
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={disabled || !["READY", "ERROR", "CANCELED"].includes(r.state)}
-                    onClick={() =>
-                      void review({
-                        action: "vercel_redeploy",
-                        deployment: r.id,
-                        production: true,
-                        latest,
-                      })
-                    }
+                    disabled={disabled || !["READY", "ERROR", "CANCELED"].includes(r.state ?? "")}
+                    onClick={() => redeployTo(r.id, true)}
                   >
-                    서비스 재배포
+                    {t("Redeploy service", "서비스 재배포")}
                   </Button>
                   <Button
                     variant="outline"
@@ -423,7 +420,7 @@ export function CloudReleases({
                     disabled={disabled || r.state !== "READY"}
                     onClick={() => void review({ action: "vercel_promote", deployment: r.id })}
                   >
-                    서비스에 적용
+                    {t("Apply to service", "서비스에 적용")}
                   </Button>
                 </div>
               ) : (
@@ -435,51 +432,37 @@ export function CloudReleases({
                       disabled={busy}
                       onClick={() => void detail(r.id)}
                     >
-                      승인 단계 확인
+                      {t("Review approval stages", "승인 단계 확인")}
                     </Button>
                   )}
                   {r.stages?.map((stage) => (
                     <div key={stage.id} className="release-stage">
                       <strong>{stage.name || stage.id}</strong>
-                      <StatusBadge tone="warning">승인 대기</StatusBadge>
+                      <StatusBadge tone="warning">
+                        {t("Waiting for approval", "승인 대기")}
+                      </StatusBadge>
                       <div className="build-approval-actions">
                         <Button
                           size="sm"
                           variant="outline"
                           disabled={disabled || !reason.trim()}
-                          onClick={() =>
-                            void review({
-                              action: "oracle_approve",
-                              deployment: r.id,
-                              stage: stage.id,
-                              approve: false,
-                              reason,
-                            })
-                          }
+                          onClick={() => decideStage(r.id, stage.id, false)}
                         >
-                          거절
+                          {t("Deny", "거절")}
                         </Button>
                         <Button
                           size="sm"
                           variant="outline"
                           disabled={disabled || !reason.trim()}
-                          onClick={() =>
-                            void review({
-                              action: "oracle_approve",
-                              deployment: r.id,
-                              stage: stage.id,
-                              approve: true,
-                              reason,
-                            })
-                          }
+                          onClick={() => decideStage(r.id, stage.id, true)}
                         >
-                          승인
+                          {t("Approve", "승인")}
                         </Button>
                       </div>
                     </div>
                   ))}
                   {r.stages && r.stages.length === 0 && (
-                    <p className="build-approval-note">수동 승인 대기 단계가 없어요.</p>
+                    <p className="build-approval-note">{noStages(t)}</p>
                   )}
                 </>
               )}
@@ -492,31 +475,29 @@ export function CloudReleases({
         busy={busy}
         disabled={disabled}
         confirmLabel={
-          busy ? "처리 중…" : (confirmationLabels[summary?.operation ?? ""] ?? "확인하고 배포")
+          busy
+            ? t("Working…", "처리 중…")
+            : (confirmation?.confirm ?? t("Confirm and deploy", "확인하고 배포"))
         }
-        countdown="남음 · 한 번 사용"
+        countdown={(time) => t("{time} left · Single use", "{time} 남음 · 한 번 사용", { time })}
         onCancel={() => setPrepared(null)}
         onConfirm={confirm}
       >
         <DialogHeader>
-          <DialogTitle>
-            {summary?.operation === "운영 반영 승인" ? "서비스에 적용" : summary?.operation} 확인
-          </DialogTitle>
-          <DialogDescription>
-            아래 대상에 한 번 실행해요. 운영 서비스와 비용에 영향을 줄 수 있으니 확인해 주세요.
-          </DialogDescription>
+          <DialogTitle>{confirmation?.title}</DialogTitle>
+          <DialogDescription>{warning(t)}</DialogDescription>
         </DialogHeader>
         {prepared && summary && (
           <>
             <dl className="build-approval-details">
               <div>
-                <dt>조직 · 계정</dt>
+                <dt>{t("Organization · Account", "조직 · 계정")}</dt>
                 <dd>
                   <OrganizationName id={prepared.org} /> · {prepared.account.label}
                 </dd>
               </div>
               <div>
-                <dt>대상</dt>
+                <dt>{t("Target", "대상")}</dt>
                 <dd>
                   {summary.deployment?.name || summary.pipeline?.name}
                   <br />
@@ -525,13 +506,17 @@ export function CloudReleases({
               </div>
               {summary.environment && (
                 <div>
-                  <dt>환경</dt>
-                  <dd>{summary.environment === "production" ? "실제 서비스" : "미리보기"}</dd>
+                  <dt>{t("Environment", "환경")}</dt>
+                  <dd>
+                    {summary.environment === "production"
+                      ? t("Production", "실제 서비스")
+                      : t("Preview", "미리보기")}
+                  </dd>
                 </div>
               )}
               {summary.sourceMode && (
                 <div>
-                  <dt>배포 소스</dt>
+                  <dt>{t("Deployment source", "배포 소스")}</dt>
                   <dd>
                     {summary.sourceMode}
                     {summary.deployment?.branch && ` · ${summary.deployment.branch}`}
@@ -540,27 +525,27 @@ export function CloudReleases({
               )}
               {summary.deployment?.commit && (
                 <div>
-                  <dt>소스 커밋</dt>
+                  <dt>{t("Source commit", "소스 커밋")}</dt>
                   <dd>{summary.deployment.commit}</dd>
                 </div>
               )}
               {summary.stage && (
                 <div>
-                  <dt>승인 단계</dt>
+                  <dt>{t("Approval stage", "승인 단계")}</dt>
                   <dd>{summary.stage}</dd>
                 </div>
               )}
               {summary.reason && (
                 <div>
-                  <dt>사유</dt>
+                  <dt>{t("Reason", "사유")}</dt>
                   <dd>{summary.reason}</dd>
                 </div>
               )}
               {summary.rebuild !== undefined && (
                 <div>
-                  <dt>처리 방식</dt>
+                  <dt>{t("Method", "처리 방식")}</dt>
                   <dd>
-                    {summary.rebuild ? "새로 빌드 후 배포" : "선택한 운영 배포로 도메인 변경"}
+                    {summary.rebuild ? t("Build again and deploy", "새로 빌드 후 배포") : domain(t)}
                   </dd>
                 </div>
               )}
@@ -586,10 +571,11 @@ export function CloudReleaseDisclosure(props: {
   service: string;
   canExecute?: boolean;
 }) {
+  const t = useText();
   const [opened, setOpened] = useState(false);
   return (
     <details className="release-controls" onToggle={(e) => setOpened(e.currentTarget.open)}>
-      <summary>배포 관리</summary>
+      <summary>{t("Manage deployments", "배포 관리")}</summary>
       {opened && <CloudReleases {...props} />}
     </details>
   );

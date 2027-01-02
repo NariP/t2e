@@ -21,12 +21,6 @@ impl RunnerAdapter for Gemini {
     fn id(&self) -> RunnerId {
         RunnerId::Gemini
     }
-    fn name(&self) -> &'static str {
-        "gemini"
-    }
-    fn label(&self) -> &'static str {
-        "Gemini"
-    }
     fn auth(&self) -> &'static dyn RunnerAuthAdapter {
         &GeminiAuthAdapter
     }

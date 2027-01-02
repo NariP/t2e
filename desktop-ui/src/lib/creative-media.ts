@@ -1,4 +1,6 @@
+import type { Text } from "@/features/organizations/language";
 import { fileReference } from "./file-reference.ts";
+import { currentText } from "./translation.ts";
 import type { Workspace } from "./workspace";
 export type MediaKind = "image" | "video" | "audio";
 export type MediaItem = {
@@ -44,6 +46,10 @@ function localPath(value: string): string | null {
     return null;
   }
 }
+function outputName() {
+  const t = currentText();
+  return t("Output", "결과물");
+}
 export function mediaReference(
   raw: string,
   projectId: string,
@@ -64,13 +70,13 @@ export function mediaReference(
       projectId,
       ...(sessionId ? { sessionId } : {}),
       path: value,
-      name: name || value.split("/").pop() || "결과물",
+      name: name || value.split("/").pop() || outputName(),
       kind: type,
     };
   try {
     const u = new URL(raw);
     if (!["https:", "http:"].includes(u.protocol) || u.username || u.password) return null;
-    return { id: u.href, projectId, url: u.href, name: name || "결과물", kind: type };
+    return { id: u.href, projectId, url: u.href, name: name || outputName(), kind: type };
   } catch {
     return null;
   }
@@ -93,6 +99,12 @@ function sharedMedia(text: string, projectId: string, sessionId?: string) {
   }
   return rows;
 }
+export function fileMedia(path: string, projectId: string, sessionId: string): MediaItem | null {
+  const kind = mediaKind(path);
+  if (!kind) return null;
+  const name = path.split("/").pop() ?? path;
+  return { id: `${projectId}:${path}`, projectId, sessionId, path, name, kind };
+}
 export function writtenMedia(raw: string, projectId: string, sessionId: string): MediaItem | null {
   const text = raw.trim();
   const absolute = /^(?:file:\/\/)?\/(?!\/)[^\n]+\.\w{2,5}$/iu.test(text);
@@ -101,10 +113,8 @@ export function writtenMedia(raw: string, projectId: string, sessionId: string):
     return item && { ...item, mentioned: true };
   }
   const path = fileReference(text)?.path;
-  const kind = path && mediaKind(path);
-  if (!kind) return null;
-  const name = path.split("/").pop() ?? path;
-  return { id: `${projectId}:${path}`, projectId, sessionId, path, name, kind, mentioned: true };
+  const item = path ? fileMedia(path, projectId, sessionId) : null;
+  return item && { ...item, mentioned: true };
 }
 function mentions(text: string, projectId: string, sessionId: string, linked: MediaItem[]) {
   const prose = text.replace(/```[\s\S]*?(?:```|$)/g, "");
@@ -126,7 +136,7 @@ export function linkedMedia(text: string, projectId: string, sessionId: string):
     ),
   );
 }
-export function conversationMedia(data: Workspace): MediaItem[] {
+export function conversationMedia(data: Workspace, t: Text): MediaItem[] {
   const rows = new Map<string, MediaItem>();
   for (const session of data.sessions) {
     const project = data.projects.find((p) => p.id === session.projectId);
@@ -144,7 +154,7 @@ export function conversationMedia(data: Workspace): MediaItem[] {
           name: file.name,
           kind: kind as MediaKind,
           org: project.org,
-          source: "채팅 첨부",
+          source: t("Chat attachment", "채팅 첨부"),
           sessionTitle: session.title,
         });
       }
@@ -153,7 +163,7 @@ export function conversationMedia(data: Workspace): MediaItem[] {
         rows.set(`${project.id}:${item.id}`, {
           ...item,
           org: project.org,
-          source: "대화에서 공유",
+          source: t("Shared in a chat", "대화에서 공유"),
           sessionTitle: session.title,
         });
       }

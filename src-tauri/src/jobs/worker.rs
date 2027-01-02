@@ -1,5 +1,5 @@
 use crate::{profile::ProfileRoot, workspace::model::database};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -104,32 +104,6 @@ impl Service for LocalService<'_> {
             .ok_or("Share the current site from a paired Chrome profile first".into())
     }
 }
-fn config(root: &Path) -> Result<Connection> {
-    let mut db = database(root)?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias))").map_err(err)?;
-    let columns = tx
-        .prepare("PRAGMA table_info(worker_hosts)")
-        .map_err(err)?
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    for column in ["connector_id", "account_id"] {
-        if !columns.iter().any(|name| name == column) {
-            tx.execute(
-                &format!("ALTER TABLE worker_hosts ADD COLUMN {column} TEXT"),
-                [],
-            )
-            .map_err(err)?;
-        }
-    }
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS disabled_workers(id TEXT PRIMARY KEY REFERENCES worker_hosts(id) ON DELETE CASCADE);").map_err(err)?;
-    tx.commit().map_err(err)?;
-    Ok(db)
-}
 fn ssh(alias: &str, input: Input) -> Result<Value> {
     known_alias(alias)?;
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
@@ -158,9 +132,10 @@ fn ssh(alias: &str, input: Input) -> Result<Value> {
         alias,
         "exec ~/.local/bin/t2e-worker rpc",
     ]);
-    exchange(command, &input, Duration::from_secs(18))
+    let deadline = Instant::now() + Duration::from_secs(18);
+    exchange(command, &input, || Instant::now() >= deadline)
 }
-fn exchange(mut command: Command, input: &Input, limit: Duration) -> Result<Value> {
+fn exchange(mut command: Command, input: &Input, late: impl Fn() -> bool) -> Result<Value> {
     use std::os::unix::process::CommandExt;
     let bytes = serde_json::to_vec(input).map_err(err)?;
     if bytes.len() > 65536 {
@@ -188,11 +163,10 @@ fn exchange(mut command: Command, input: &Input, limit: Duration) -> Result<Valu
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let until = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(exit)) => break exit,
-            Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(40)),
+            Ok(None) if !late() => thread::sleep(Duration::from_millis(40)),
             _ => {
                 return Err("Worker timed out. Reconnect to check the same request ID.".into());
             }
@@ -229,6 +203,54 @@ pub(super) fn connect_with(
     connect_with_source(root, org, name, alias, None, None, transport)
 }
 
+fn validate_org_account(
+    root: &Path,
+    org: &str,
+    connector_id: Option<&str>,
+    account_id: Option<&str>,
+) -> Result<()> {
+    let Some(account_id) = account_id else {
+        return Ok(());
+    };
+    let Some(connector_id) = connector_id else {
+        return Err("Choose a cloud connector before selecting an account".into());
+    };
+    #[derive(Deserialize)]
+    struct OrgSettings {
+        #[serde(default)]
+        accounts: Vec<OrgAccount>,
+    }
+    #[derive(Deserialize)]
+    struct OrgAccount {
+        id: String,
+        #[serde(default)]
+        owner: Option<String>,
+        #[serde(default)]
+        scope: Vec<String>,
+        service: String,
+        #[serde(default)]
+        archived: bool,
+        #[serde(default, rename = "needsReconnect")]
+        needs_reconnect: bool,
+    }
+    let path = root.join("settings/organizations.json");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| "Choose an account saved in this organization's vault".to_owned())?;
+    let settings: OrgSettings =
+        serde_json::from_str(&text).map_err(|_| "Invalid organization account settings.")?;
+    let valid = settings.accounts.iter().any(|account| {
+        account.id == account_id
+            && !account.archived
+            && !account.needs_reconnect
+            && account.service == connector_id
+            && (account.owner.as_deref() == Some(org) || account.scope.iter().any(|s| s == org))
+    });
+    if !valid {
+        return Err("Choose an active account for this connector in the organization".into());
+    }
+    Ok(())
+}
+
 fn connect_with_source(
     root: &Path,
     org: &str,
@@ -241,6 +263,7 @@ fn connect_with_source(
     t2e_worker::validate_id(org)?;
     let connector_id = source_id(connector_id)?;
     let account_id = source_id(account_id)?;
+    validate_org_account(root, org, connector_id, account_id)?;
     known_alias(alias)?;
     if name.trim().is_empty() || name.chars().count() > 80 {
         return Err("Enter a worker name".into());
@@ -256,7 +279,7 @@ fn connect_with_source(
     }
     let caps: Capabilities = serde_json::from_value(remote["capabilities"].clone())
         .map_err(|_| "Invalid worker capabilities")?;
-    let mut db = config(root)?;
+    let mut db = database(root)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -280,16 +303,16 @@ fn connect_with_source(
             |r| r.get(0),
         )
         .map_err(err)?;
-    tx.execute("DELETE FROM disabled_workers WHERE id=?", [&id])
+    tx.execute("UPDATE worker_hosts SET disabled=0 WHERE id=?", [&id])
         .map_err(err)?;
     tx.commit().map_err(err)?;
     Ok(id)
 }
 pub fn locations(root: &Path, org: &str) -> Result<Value> {
     t2e_worker::validate_id(org)?;
-    let db = config(root)?;
+    let db = database(root)?;
     let mut st = db
-        .prepare("SELECT id,name,capabilities,connector_id,account_id FROM worker_hosts WHERE org=? AND id NOT IN(SELECT id FROM disabled_workers) ORDER BY name,id")
+        .prepare("SELECT id,name,capabilities,connector_id,account_id FROM worker_hosts WHERE org=? AND disabled=0 ORDER BY name,id")
         .map_err(err)?;
     let mut result = vec![
         json!({"id":"mac","name":"This Mac","capabilities":LocalService::new(root).capabilities(org)}),
@@ -328,10 +351,10 @@ pub(super) fn send_with(
         t2e_worker::tick(&mut db, &local, now)?;
         return Ok(result);
     }
-    let db = config(root)?;
+    let db = database(root)?;
     let alias: String = db
         .query_row(
-            "SELECT alias FROM worker_hosts WHERE org=? AND id=? AND id NOT IN(SELECT id FROM disabled_workers)",
+            "SELECT alias FROM worker_hosts WHERE org=? AND id=? AND disabled=0",
             params![org, location],
             |r| r.get(0),
         )
@@ -362,8 +385,7 @@ pub(super) fn next(root: &Path) -> Result<Option<i64>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(err)?;
+    let db = t2e_worker::read_workspace(&root.join("worker"))?;
     db.query_row(
         "SELECT MIN(MAX(due,lease)) FROM work WHERE due IS NOT NULL",
         [],
@@ -461,7 +483,7 @@ pub fn run_with(
             operation,
         } => {
             let db = crate::workspace::model::database(root)?;
-            let space:Option<(String,String)>=db.query_row("SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.archived=0 AND s.org=? AND s.connected=1 AND s.kind IN ('project','bot')",params![thread,organization],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(err)?;
+            let space:Option<(String,String)>=db.query_row("SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.archived=0 AND s.org=? AND s.connected=1 AND s.kind IN ('project','bot')",params![thread,organization],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(err)?;
             let (space, kind) =
                 space.ok_or("Choose a conversation in the selected organization")?;
             let prefs = ProfileRoot(root.into())
@@ -557,9 +579,9 @@ pub fn run_with(
             organization,
             location,
         } => {
-            config(root)?
+            database(root)?
                 .execute(
-                    "INSERT OR IGNORE INTO disabled_workers SELECT id FROM worker_hosts WHERE org=? AND id=?",
+                    "UPDATE worker_hosts SET disabled=1 WHERE org=? AND id=?",
                     params![organization, location],
                 )
                 .map_err(err)?;
@@ -598,13 +620,10 @@ mod guard_tests {
         let input = Input::Describe {
             organization: "org".into(),
         };
-        let started = std::thread::spawn({
-            let dir = temp.path().to_owned();
-            move || read_pid(&dir.join("child"))
-        });
-        let failed = exchange(command, &input, Duration::from_secs(5));
+        let both_started = || temp.path().join("child").exists();
+        let failed = exchange(command, &input, both_started);
         assert!(failed.unwrap_err().contains("timed out"));
-        let child = started.join().unwrap();
+        let child = read_pid(&temp.path().join("child"));
         let grandchild = read_pid(&temp.path().join("grandchild"));
         assert!(!alive(child));
         assert!(gone_soon(grandchild));
@@ -640,12 +659,13 @@ mod source_tests {
     #[test]
     fn migrates_legacy_hosts_once_without_losing_worker_data() {
         let root = tempfile::tempdir().unwrap();
-        database(root.path()).unwrap().execute_batch(
-            "CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias));
+        crate::test_support::legacy_database(root.path()).execute_batch(
+            "DROP TABLE disabled_workers; DROP TABLE worker_hosts;
+             CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias));
              INSERT INTO worker_hosts VALUES('old','personal','Old','work','{\"journal\":true}');"
         ).unwrap();
         for _ in 0..2 {
-            let db = config(root.path()).unwrap();
+            let db = database(root.path()).unwrap();
             let row: (String, Option<String>, Option<String>) = db
                 .query_row(
                     "SELECT alias,connector_id,account_id FROM worker_hosts WHERE id='old'",
@@ -654,18 +674,44 @@ mod source_tests {
                 )
                 .unwrap();
             assert_eq!(row, ("work".into(), None, None));
+            let reply = locations(root.path(), "personal").unwrap();
             assert_eq!(
-                locations(root.path(), "personal").unwrap()[1],
+                reply[1],
                 json!({
                     "id":"old","name":"Old","capabilities":{"journal":true},"connectorId":null,"accountId":null
                 })
             );
+            let typed = super::super::decode::<Vec<super::super::Location>>(reply.clone()).unwrap();
+            assert_eq!(serde_json::to_value(typed).unwrap(), reply);
         }
+    }
+
+    fn seed_org_accounts(root: &Path, accounts: Value) {
+        let dir = root.join("settings");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("organizations.json"),
+            serde_json::to_string(&json!({"accounts": accounts})).unwrap(),
+        )
+        .unwrap();
     }
 
     #[test]
     fn connector_and_account_round_trip_and_replace_by_organization_and_alias() {
         let root = tempfile::tempdir().unwrap();
+        seed_org_accounts(
+            root.path(),
+            json!([
+                {
+                    "id": "team:dev-1",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "gcp",
+                    "archived": false,
+                    "needsReconnect": false
+                }
+            ]),
+        );
         let id = connect(
             root.path(),
             json!({"connectorId":"gcp","accountId":"team:dev-1"}),
@@ -694,6 +740,68 @@ mod source_tests {
             locations(root.path(), "personal").unwrap()[1]["connectorId"],
             Value::Null
         );
+    }
+
+    #[test]
+    fn rejects_unmatched_or_inactive_organization_accounts_before_transport() {
+        let root = tempfile::tempdir().unwrap();
+        seed_org_accounts(
+            root.path(),
+            json!([
+                {
+                    "id": "acc-ok",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "gcp"
+                },
+                {
+                    "id": "acc-other-org",
+                    "owner": "work",
+                    "scope": ["work"],
+                    "service": "gcp"
+                },
+                {
+                    "id": "acc-archived",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "gcp",
+                    "archived": true
+                },
+                {
+                    "id": "acc-reconnect",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "gcp",
+                    "needsReconnect": true
+                },
+                {
+                    "id": "acc-oci",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "oci"
+                }
+            ]),
+        );
+        for extra in [
+            json!({"accountId":"acc-ok"}),
+            json!({"connectorId":"gcp","accountId":"acc-missing"}),
+            json!({"connectorId":"gcp","accountId":"acc-other-org"}),
+            json!({"connectorId":"gcp","accountId":"acc-archived"}),
+            json!({"connectorId":"gcp","accountId":"acc-reconnect"}),
+            json!({"connectorId":"gcp","accountId":"acc-oci"}),
+        ] {
+            let mut request =
+                json!({"kind":"connect","organization":"personal","name":"Server","alias":"work"});
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let action = serde_json::from_value(request).unwrap();
+            assert!(
+                run_with(root.path(), action, &|_, _| panic!("unexpected transport")).is_err(),
+                "expected rejection for {extra}"
+            );
+        }
     }
 
     #[test]

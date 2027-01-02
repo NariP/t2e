@@ -2,15 +2,17 @@ use super::media::*;
 use rusqlite::Connection;
 use std::io::Cursor;
 use tempfile::tempdir;
-fn profile() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT,draft TEXT,archived INTEGER);CREATE TABLE messages(id INTEGER PRIMARY KEY, thread TEXT REFERENCES threads(id) ON DELETE CASCADE, role TEXT, body TEXT,feedback TEXT);CREATE TABLE deliveries(request TEXT PRIMARY KEY,thread TEXT REFERENCES threads(id) ON DELETE CASCADE,text TEXT,state TEXT);INSERT INTO threads VALUES('a','one','',0),('b','two','',0);").unwrap();
-    setup(&conn).unwrap();
-    conn
+fn profile() -> (tempfile::TempDir, Connection) {
+    let (profile, db) = crate::test_support::profile_database();
+    db.execute_batch(
+        "INSERT INTO threads(id,space_id,title) VALUES('a','today','one'),('b','today','two');",
+    )
+    .unwrap();
+    (profile, db)
 }
 #[test]
 fn deleting_archived_thread_preserves_referenced_blob_and_original() {
-    let mut conn = profile();
+    let (_profile, mut conn) = profile();
     let fixture = tempdir().unwrap();
     let original = fixture.path().join("input.png");
     std::fs::write(&original, b"shared").unwrap();
@@ -46,7 +48,7 @@ fn deleting_archived_thread_preserves_referenced_blob_and_original() {
 }
 #[test]
 fn new_references_invalidate_confirmation_and_active_sessions_cannot_be_removed() {
-    let mut conn = profile();
+    let (_profile, mut conn) = profile();
     assert!(plan_sessions(&conn, &["a".into()]).is_err());
     store(&mut conn, "a", "mine.png", Cursor::new(b"data")).unwrap();
     conn.execute("UPDATE threads SET archived=1 WHERE id='a'", [])
@@ -59,7 +61,7 @@ fn new_references_invalidate_confirmation_and_active_sessions_cannot_be_removed(
 }
 #[test]
 fn media_chunks_and_names_are_scoped_and_deduplicated() {
-    let mut conn = profile();
+    let (_profile, mut conn) = profile();
     let bytes = vec![42; CHUNK + 11];
     let media = store(&mut conn, "a", "photo.png", Cursor::new(&bytes)).unwrap();
     store(&mut conn, "a", "photo.png", Cursor::new(&bytes)).unwrap();
@@ -76,12 +78,12 @@ fn media_chunks_and_names_are_scoped_and_deduplicated() {
 
 #[test]
 fn usage_includes_live_text_and_counts_shared_bytes_once() {
-    let mut db = profile();
+    let (_profile, mut db) = profile();
     for id in ["a", "b"] {
         store(&mut db, id, "shared.png", Cursor::new(b"01234567")).unwrap();
     }
     db.execute(
-        "INSERT INTO messages(thread,role,body,feedback) VALUES ('a','assistant','한글','')",
+        "INSERT INTO messages(thread_id,role,body,feedback) VALUES ('a','assistant','한글','')",
         [],
     )
     .unwrap();
@@ -89,12 +91,129 @@ fn usage_includes_live_text_and_counts_shared_bytes_once() {
 }
 #[test]
 fn running_delivery_keeps_archived_thread_out_of_cleanup() {
-    let db = profile();
+    let (_profile, db) = profile();
     db.execute(
-        "INSERT INTO deliveries VALUES('request','a','work','submitted')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES('request','a','work','submitted')",
         [],
     )
     .unwrap();
     db.execute("UPDATE threads SET archived=1", []).unwrap();
     assert!(plan_sessions(&db, &["a".into()]).is_err());
+}
+
+#[test]
+fn s7_cleanup_protects_pending_writes_and_keeps_orphans_for_a_day() {
+    let (profile, mut db) = profile();
+    let bytes = vec![42; 2 * CHUNK + 379];
+    let upload = store(&mut db, "a", "shared.png", Cursor::new(&bytes)).unwrap();
+    store(&mut db, "b", "shared.png", Cursor::new(&bytes)).unwrap();
+    let media = super::media_database::writer(profile.path()).unwrap();
+    let now = crate::test_support::NOW;
+    media
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+        .unwrap();
+    let before_bytes = std::fs::metadata(profile.path().join(super::media_database::FILE))
+        .unwrap()
+        .len();
+    let day = super::media_database::DAY;
+    let lock = super::media_database::keep_objects(profile.path()).unwrap();
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now).unwrap(),
+        None
+    );
+    drop(lock);
+    media
+        .execute(
+            "UPDATE media_objects SET unlinked_at=? WHERE digest=?",
+            rusqlite::params![now - day, upload.digest],
+        )
+        .unwrap();
+    super::media_database::verify_references(&db).unwrap();
+    db.execute("DELETE FROM threads WHERE id='a'", []).unwrap();
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now).unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        read_chunk(&db, "b", &upload.digest, 0).unwrap(),
+        &bytes[..CHUNK]
+    );
+    db.execute("DELETE FROM threads WHERE id='b'", []).unwrap();
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now).unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now + day - 1).unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now + day).unwrap(),
+        Some(1)
+    );
+    let rows: i64 = media
+        .query_row("SELECT count(*) FROM media_chunks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+    let after = std::fs::metadata(profile.path().join(super::media_database::FILE))
+        .unwrap()
+        .len();
+    let page_size: i64 = media
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .unwrap();
+    let free: i64 = media
+        .pragma_query_value(None, "freelist_count", |row| row.get(0))
+        .unwrap();
+    assert_eq!(free, 0);
+    assert!(before_bytes - after >= bytes.len() as u64 - page_size as u64);
+}
+
+#[test]
+fn s7_export_reads_the_linked_attachment_from_the_second_database() {
+    let (profile, mut db) = profile();
+    let file = store(&mut db, "a", "preview.png", Cursor::new(b"fixture")).unwrap();
+    let root = crate::profile::ProfileRoot(profile.path().to_owned());
+    let exported = super::renderer_files::attachment(&root, "today", &file.digest, true).unwrap();
+    assert_eq!(exported, "data:image/png;base64,Zml4dHVyZQ==");
+    assert!(super::renderer_files::attachment(&root, "another", &file.digest, true).is_err());
+}
+
+#[test]
+fn s7_a_failed_link_leaves_a_reclaimable_orphan() {
+    let (profile, mut db) = profile();
+    let mut objects = ObjectWrites::open(&db).unwrap();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let bytes = b"Saved before the link";
+    assert!(store_in(
+        &tx,
+        &mut objects,
+        "absent",
+        "orphan.png",
+        Cursor::new(bytes)
+    )
+    .is_err());
+    drop(tx);
+    drop(objects);
+    let media = super::media_database::writer(profile.path()).unwrap();
+    let digest = crate::sha256_hex(bytes);
+    let body: Vec<u8> = media
+        .query_row(
+            "SELECT data FROM media_chunks WHERE digest=?",
+            [&digest],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(body, bytes);
+    let now = crate::test_support::NOW;
+    let day = super::media_database::DAY;
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now).unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now + day).unwrap(),
+        Some(1)
+    );
 }

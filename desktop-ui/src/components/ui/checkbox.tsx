@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { Check } from "lucide-react";
 import { Checkbox as Primitive } from "radix-ui";
 import type { ReactNode } from "react";
@@ -33,5 +34,18 @@ export function Checkbox({
       </Primitive.Root>
       <span>{children}</span>
     </label>
+  );
+}
+export function CheckMark({ checked }: { checked: boolean }) {
+  const t = useText();
+  return (
+    <span
+      role="img"
+      aria-label={checked ? t("Done", "완료") : t("Not done", "미완료")}
+      className="ui-checkbox-box ui-checkbox-mark"
+      data-state={checked ? "checked" : "unchecked"}
+    >
+      {checked && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+    </span>
   );
 }

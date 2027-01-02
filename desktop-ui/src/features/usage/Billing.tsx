@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { textFor } from "@/lib/translation";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { readProfileSection } from "../bridge/profile";
@@ -13,9 +14,9 @@ import type { ChromeProfile, GuideState } from "../onboarding/model";
 type Amount = { service: string; value: string; unit: string };
 export function ReadConsole({
   org,
-  ko,
+  language,
   services,
-}: { org: string; ko: boolean; services: string[] }) {
+}: { org: string; language: "en" | "ko"; services: string[] }) {
   const [profiles, setProfiles] = useState<ChromeProfile[]>([]);
   const [profile, choose] = useState("");
   const [result, setResult] = useState<Amount | null>(null);
@@ -23,7 +24,7 @@ export function ReadConsole({
   const [armed, arm] = useState(false);
   const [busy, work] = useState(false);
   const [error, report] = useState("");
-  const t = (en: string, kr: string) => (ko ? kr : en);
+  const t = textFor(language);
   const profilesFailed = t("Could not read Chrome profiles.", "Chrome 프로필을 읽지 못했어요.");
   useEffect(() => {
     let live = true;
@@ -93,8 +94,9 @@ export function ReadConsole({
       <CardContent className="flex flex-col gap-4 px-5">
         <p className="text-[13px] leading-relaxed text-muted-foreground">
           {t(
-            `Select one currency amount on a billing page this add-on declares: ${services.join(", ")}.`,
-            `이 애드온이 선언한 결제 페이지(${services.join(", ")})에서 통화 기호와 금액 하나를 선택하세요.`,
+            "Select one currency amount on a billing page this add-on declares: {services}.",
+            "이 애드온이 선언한 결제 페이지({services})에서 통화 기호와 금액 하나를 선택하세요.",
+            { services: services.join(", ") },
           )}
         </p>
         <div>

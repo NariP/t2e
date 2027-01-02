@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
 import { registeredCommands } from "../../scripts/desktop-commands.mjs";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { mountDesktop as mountWithProfile } from "./dom-fixture.mjs";
 
 import { argumentContracts } from "../../scripts/tauri-arguments.mjs";
@@ -42,16 +41,15 @@ function mountDesktop(code, profile, options) {
     },
   };
 }
-const bundle = build({
-  stdin: {
-    contents: `
+const bundle = bundleUi(
+  `
     import React from "react";
     import { createRoot } from "react-dom/client";
-    import { BotsPanel } from "./desktop-ui/src/components/bots-panel";
-    import { SettingsPanel } from "./desktop-ui/src/components/settings-panel";
-    import { hostCommand } from "./desktop-ui/src/lib/host-commands";
+    import { BotsPanel } from "./components/bots-panel";
+    import { SettingsPanel } from "./components/settings-panel";
+    import { hostCommand } from "./lib/host-commands";
     window.testHost = hostCommand;
-    import { ConnectionGuide, ConnectionGuideLabel } from "./desktop-ui/src/components/connection-guide";
+    import { ConnectionGuide, ConnectionGuideLabel } from "./components/connection-guide";
     function Fixture() {
       const [id,select] = React.useState("");
       if(location.hash==="#settings")return <SettingsPanel initialTab="organizations"/>;
@@ -60,31 +58,26 @@ const bundle = build({
     }
     createRoot(document.getElementById("root")).render(<Fixture/>);
   `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-  plugins: [
-    {
-      name: "unrelated-bot-details",
-      setup(builder) {
-        builder.onResolve({ filter: /^\.\/(bot-settings|bot-home|chat-blocks\/bot)$/ }, (args) => ({
-          path: args.path,
-          namespace: "unrelated",
-        }));
-        builder.onLoad({ filter: /.*/, namespace: "unrelated" }, () => ({
-          contents: "export const BotSettings=()=>null, BotHome=()=>null, ChatBot=()=>null;",
-        }));
+  {
+    plugins: [
+      {
+        name: "unrelated-bot-details",
+        setup(builder) {
+          builder.onResolve(
+            { filter: /^\.\/(bot-settings|bot-home|chat-blocks\/bot)$/ },
+            (args) => ({
+              path: args.path,
+              namespace: "unrelated",
+            }),
+          );
+          builder.onLoad({ filter: /.*/, namespace: "unrelated" }, () => ({
+            contents: "export const BotSettings=()=>null, BotHome=()=>null, ChatBot=()=>null;",
+          }));
+        },
       },
-    },
-  ],
-}).then((result) => result.outputFiles[0].text);
+    ],
+  },
+);
 
 function fixture(code, language, path, calls = []) {
   return mountDesktop(
@@ -137,7 +130,7 @@ test("a finished guide stays open and changes language immediately and after reo
   );
   t.after(ui.close);
   const w = ui.doc.defaultView;
-  await ui.button("봇 만들기");
+  await ui.button("Create bot");
   const open = () => w.dispatchEvent(new w.Event("t2e:open-guide"));
   open();
   await ui.button("Close");
@@ -187,6 +180,35 @@ test("browser controls use the installed host contract and the selected organiza
   assert.equal((await host("browser_login_spaces", { org })).selected, org);
 });
 
+test("a profile pack translates an open desktop and can be removed without restarting", async (t) => {
+  const state = { runner: "codex", language: "en", guideFinished: true, chrome: {} };
+  const ui = mountDesktop(
+    await bundle,
+    {
+      async invoke(command, args) {
+        if (command === "read_profile_section" && args.section === "onboarding") return state;
+        if (command === "read_language_pack")
+          return { code: "ja", name: "日本語", entries: { "Create bot": "作成", Close: "閉じる" } };
+        return null;
+      },
+    },
+    { path: "/#bots" },
+  );
+  t.after(ui.close);
+  const win = ui.doc.defaultView;
+  const sync = () =>
+    win.dispatchEvent(new win.StorageEvent("storage", { key: "t2e.profile.onboarding" }));
+  await ui.button("Create bot");
+  state.languagePack = "ja";
+  sync();
+  await ui.button("作成");
+  win.dispatchEvent(new win.Event("t2e:open-guide"));
+  await ui.button("閉じる");
+  state.languagePack = null;
+  sync();
+  await ui.button("Close");
+});
+
 test("an open guide reloads the language saved in a second settings tab", async (t) => {
   let language = "en";
   const ui = mountDesktop(
@@ -202,7 +224,7 @@ test("an open guide reloads the language saved in a second settings tab", async 
   );
   t.after(ui.close);
   const w = ui.doc.defaultView;
-  await ui.button("봇 만들기");
+  await ui.button("Create bot");
   w.dispatchEvent(new w.Event("t2e:open-guide"));
   await ui.button("Close");
   language = "ko";
@@ -256,7 +278,9 @@ test("renderer passes the reviewed archive ticket and the exact queue edit preco
     {
       async invoke(command, args) {
         calls.push([command, args]);
-        if (command === "archived_preview") return { ticket: "review-1" };
+        if (command === "archived_preview") {
+          return { ticket: "review-1", warnings: ["local files"] };
+        }
         if (command === "archived_clean" || command === "workspace_mutate") return null;
         throw Error(`Unexpected native command: ${command}`);
       },
@@ -265,7 +289,13 @@ test("renderer passes the reviewed archive ticket and the exact queue edit preco
   );
   t.after(ui.close);
   const host = ui.doc.defaultView.testHost;
-  await host("delete_archived_sessions", { sessionIds: ["archived-a"] });
+  const preview = await host("preview_archived_sessions", { sessionIds: ["archived-a"] });
+  assert.deepEqual(Array.from(preview.warnings), ["local files"]);
+  assert.equal(
+    calls.some(([command]) => command === "archived_clean"),
+    false,
+  );
+  await host("delete_archived_sessions", { sessionIds: ["archived-a"], ticket: preview.ticket });
   await host("edit_followup", {
     sessionId: "chat-b",
     messageId: "12",

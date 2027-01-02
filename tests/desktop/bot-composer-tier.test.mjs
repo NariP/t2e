@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { botApp, helpers, noErrors, screen, until } from "./bot-helpers.mjs";
+import { computedStyles } from "../support/ui.mjs";
+import { botApp, helpers, noErrors, screen, settledRender, until } from "./bot-helpers.mjs";
 
 test("a bot composer follows the model table, keeps sign-in in place and lets one chat differ until it is reset", async (t) => {
   const app = await botApp(t);
@@ -39,6 +40,10 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
     () => runs().length > 0 && shown("Gemini", "지휘 · Gemini 4 Neon medium"),
     "AI from the table",
   );
+  assert.ok(
+    pane().querySelector(".bot-tasks-bar + .work-compose"),
+    "the task button sits right above the composer",
+  );
   assert.notEqual(runs().at(-1).args.manualRunner, true);
   assert.equal(runs().at(-1).args.options.model, "");
   assert.ok(!pane().querySelector('[aria-label^="실행 권한"]'), "no permission menu in a bot chat");
@@ -53,7 +58,11 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
     const list = [...s.doc().querySelectorAll(".bot-tier-popover li")];
     return list.length === 5 && list.map((row) => row.textContent);
   }, "model for each kind of work");
-  assert.deepEqual(rows.slice(0, 2), ["지휘Gemini 4 Neonmedium", "설계Gemini 4 Neonhigh"]);
+  assert.deepEqual(rows.slice(0, 2), [
+    "지휘Gemini 4 Neonmedium",
+    "설계지정 안 함 (대화의 AI 그대로)Gemini 4 Neonhigh",
+  ]);
+  assert.ok(!rows.some((row) => row.startsWith("윤문")), "polishing is not a bot's work");
   await s.shows("등급표 바꾸기");
   s.doc().dispatchEvent(
     new (s.w().KeyboardEvent)("keydown", { key: "Escape", bubbles: true, cancelable: true }),
@@ -86,11 +95,16 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
   assert.deepEqual(noErrors(app), []);
 });
 
-test("the project and bot composer uses the same button gap as Today", async () => {
-  const css = await readFile("desktop-ui/src/components/chat-composer.css", "utf8");
-  const spaced = [...css.matchAll(/([^{}]+)\{[^}]*\bgap:\s*12px/gu)].map(([, head]) => head.trim());
-  for (const head of spaced.filter((head) => head.startsWith(".work-compose >")))
-    assert.ok(head.includes(":not(.compact-composebar)"), head);
+test("the project and bot composer uses the same button gap as Today", async (t) => {
+  const style = await computedStyles(
+    t,
+    `<form class="work-compose"><div class="work-compose-toolbar compact-composebar"></div></form>
+     <form class="today-composer"><div class="today-composebar compact-composebar"></div></form>`,
+    "desktop-ui/src/components/chat-composer.css",
+  );
+  const { gap } = style(".today-composebar");
+  assert.ok(gap);
+  assert.equal(style(".work-compose-toolbar").gap, gap);
 });
 
 test("an asynchronous run failure appears only in the affected chat", async (t) => {
@@ -105,16 +119,16 @@ test("an asynchronous run failure appears only in the affected chat", async (t) 
   const fail = (id, reason) =>
     app.view.emit("t2e:run-error", { thread: id, request: crypto.randomUUID(), reason });
   fail(other, "unrelated failure");
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settledRender(app.view);
   assert.ok(!s.text().includes("unrelated failure"));
   fail(thread, "saving the result failed");
-  await until(() => s.text().includes("saving the result failed"), "run failure", 2500);
+  await until(() => s.text().includes("saving the result failed"), "run failure");
+  assert.ok(!s.text().includes("unrelated failure"), "the other chat's failure stays out");
   await s.openBot("Reviewer");
-  await until(() => s.text().includes("unrelated failure"), "other failure", 2500);
+  await until(() => s.text().includes("unrelated failure"), "other failure");
   await until(
     () => !s.text().includes("saving the result failed"),
     "the first chat's failure leaves with it",
-    2500,
   );
   assert.deepEqual(noErrors(app), []);
 });

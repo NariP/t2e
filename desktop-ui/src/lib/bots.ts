@@ -1,11 +1,13 @@
 import type { BotAvatarSpec, BotMood } from "@/components/bot-avatar";
-import type { Plan } from "@/lib/plan-view";
+import type { Text } from "@/features/organizations/language";
 import type { Provider } from "@/lib/providers";
+import type { Plan } from "@/lib/task-list";
 import { useSyncExternalStore } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { type StoreApi, createStore } from "zustand/vanilla";
 import { optionalSync } from "./error-text.ts";
 import { useHide, visibleWorkspace } from "./hide-mode";
+import { projectBot, projectTaskSessions } from "./project-tasks";
 import { lastReplyLine } from "./reply-line";
 import { signals } from "./signals";
 import { readStoredJson, writeStoredJson } from "./stored";
@@ -13,28 +15,42 @@ import { type Project, type Session, type Workspace, remoteWorkspace } from "./w
 import { workspaceStore } from "./workspace-store";
 
 export type BotAskKind = "publish" | "merge" | "send" | "delete-outside";
-export const BOT_ASK_OPTIONS: { id: BotAskKind; label: string; hint: string }[] = [
-  {
-    id: "publish",
-    label: "배포·게시",
-    hint: "문서·패키지·설정 등을 외부에 올릴 때 다시 묻지 않아요.",
-  },
-  {
-    id: "merge",
-    label: "브랜치 병합",
-    hint: "작업을 마친 코드를 기본 브랜치에 합칠 때 다시 묻지 않아요.",
-  },
-  {
-    id: "send",
-    label: "외부 전송·답장",
-    hint: "정해진 봇 흐름 안의 외부 전송·답장을 다시 묻지 않아요. (커넥터 쓰기는 별도 확인)",
-  },
-  {
-    id: "delete-outside",
-    label: "작업 폴더 밖 삭제",
-    hint: "프로젝트 폴더 바깥 파일을 지울 때 다시 묻지 않아요.",
-  },
-];
+export function botAskOptions(t: Text): { id: BotAskKind; label: string; hint: string }[] {
+  return [
+    {
+      id: "publish",
+      label: t("Publish and release", "배포·게시"),
+      hint: t(
+        "Doesn't ask again before putting documents, packages or settings online.",
+        "문서·패키지·설정 등을 외부에 올릴 때 다시 묻지 않아요.",
+      ),
+    },
+    {
+      id: "merge",
+      label: t("Merge branches", "브랜치 병합"),
+      hint: t(
+        "Doesn't ask again before merging finished code into the default branch.",
+        "작업을 마친 코드를 기본 브랜치에 합칠 때 다시 묻지 않아요.",
+      ),
+    },
+    {
+      id: "send",
+      label: t("Send and reply outside", "외부 전송·답장"),
+      hint: t(
+        "Doesn't ask again before sending or replying outside within a set bot flow. (Connector writes are confirmed separately.)",
+        "정해진 봇 흐름 안의 외부 전송·답장을 다시 묻지 않아요. (커넥터 쓰기는 별도 확인)",
+      ),
+    },
+    {
+      id: "delete-outside",
+      label: t("Delete outside the work folder", "작업 폴더 밖 삭제"),
+      hint: t(
+        "Doesn't ask again before deleting files outside the project folder.",
+        "프로젝트 폴더 바깥 파일을 지울 때 다시 묻지 않아요.",
+      ),
+    },
+  ];
+}
 export type BotScope =
   | { kind: "all" }
   | { kind: "orgs"; orgs: string[] }
@@ -174,15 +190,34 @@ export type Suggestion = {
   field?: string;
   value?: unknown;
 };
-export const AUTONOMY: { id: BotAutonomy; label: string; hint: string }[] = [
-  { id: "quiet", label: "조용히", hint: "결과를 기록만 하고 먼저 말 걸지 않아요." },
-  { id: "suggest", label: "제안", hint: "다음 할 일을 버튼으로 제안하고, 고르면 진행해요." },
-  {
-    id: "auto",
-    label: "알아서",
-    hint: "범위 안에서 다음 일을 직접 맡겨요. 세 번 이어지면 멈추고 물어봐요.",
-  },
-];
+export function autonomyOptions(t: Text): { id: BotAutonomy; label: string; hint: string }[] {
+  return [
+    {
+      id: "quiet",
+      label: t("Quiet", "조용히"),
+      hint: t(
+        "Only records results and doesn't speak first.",
+        "결과를 기록만 하고 먼저 말 걸지 않아요.",
+      ),
+    },
+    {
+      id: "suggest",
+      label: t("Suggest", "제안"),
+      hint: t(
+        "Suggests the next task as buttons and goes ahead when you choose one.",
+        "다음 할 일을 버튼으로 제안하고, 고르면 진행해요.",
+      ),
+    },
+    {
+      id: "auto",
+      label: t("On its own", "알아서"),
+      hint: t(
+        "Assigns the next task itself within its scope. Stops and asks after three in a row.",
+        "범위 안에서 다음 일을 직접 맡겨요. 세 번 이어지면 멈추고 물어봐요.",
+      ),
+    },
+  ];
+}
 
 const emptyWorkspace: Workspace = { projects: [], sessions: [] };
 const remoteStore = createStore<{ data: Workspace }>(() => ({ data: emptyWorkspace }));
@@ -199,9 +234,6 @@ const noSuggestions: Suggestion[] = [];
 function useView<T>(select: (data: Workspace) => T, same: (a: T, b: T) => boolean = Object.is) {
   const hide = useHide();
   return useStoreWithEqualityFn(store, (state) => select(visibleWorkspace(state.data, hide)), same);
-}
-export function useBotWorkspace() {
-  return useView((data) => data);
 }
 export function useWorkspacePart<T>(select: (data: Workspace) => T) {
   return useView(select);
@@ -263,7 +295,18 @@ export function useSessionsById(ids: string[]) {
   }, sameList);
 }
 export type BotView = { loaded: boolean; bot?: BotRow; sessions: Session[] };
+const botViews = new WeakMap<Workspace, Map<string, BotView>>();
 function botView(data: Workspace, bot: BotRow | undefined, also?: string): BotView {
+  if (also !== undefined || !bot) return readBotView(data, bot, also);
+  const cache = botViews.get(data) ?? new Map<string, BotView>();
+  botViews.set(data, cache);
+  const cached = cache.get(bot.id);
+  if (cached) return cached;
+  const view = readBotView(data, bot);
+  cache.set(bot.id, view);
+  return view;
+}
+function readBotView(data: Workspace, bot: BotRow | undefined, also?: string): BotView {
   if (!bot) return { loaded: !!data.bots, bot, sessions: [] };
   const steps = (
     (bot as BotRow & { plans?: { steps: { sessionId?: string }[] }[] }).plans ?? []
@@ -277,14 +320,70 @@ function botView(data: Workspace, bot: BotRow | undefined, also?: string): BotVi
 }
 const sameView = (a: BotView, b: BotView) =>
   a.loaded === b.loaded && a.bot === b.bot && sameList(a.sessions, b.sessions);
-export function useBotView(botId: string): BotView {
-  return useWorkspaceSelect(
-    (data) => botView(data, botId ? data.bots?.find((b) => b.id === botId) : undefined),
-    sameView,
+const projectViews = new WeakMap<Workspace, Map<string, BotView>>();
+function projectTasks(data: Workspace, projectId: string): BotView {
+  const cache = projectViews.get(data) ?? new Map<string, BotView>();
+  projectViews.set(data, cache);
+  const prior = cache.get(projectId);
+  if (prior) return prior;
+  const project = data.projects.find((p) => p.id === projectId && !p.assistant);
+  const sessions = projectTaskSessions(data.sessions, projectId);
+  const selected = new Map((data.bots ?? []).map((b) => [b.id, b]));
+  const byTask = new Map(
+    (data.bots ?? []).flatMap((b) => b.sessionIds.map((id) => [id, b] as const)),
   );
+  const origin = (s: Session) => selected.get(s.botId || "") ?? byTask.get(s.id);
+  const bot = sessions.map(origin).find((b) => !!b);
+  const taskInfo: Record<string, BotTaskInfo> = {};
+  for (const s of sessions) {
+    const info = origin(s)?.taskInfo?.[s.id];
+    taskInfo[s.id] = info ?? {
+      createdAt: s.updatedAt,
+      projectId,
+      requestId: s.id,
+      origin: s.botId || "",
+    };
+  }
+  const view: BotView = {
+    loaded: true,
+    sessions,
+    bot: project
+      ? {
+          ...projectBot(project, bot),
+          sessionIds: sessions.map((s) => s.id),
+          taskInfo,
+          plans: (data.bots ?? [])
+            .flatMap((b) => b.plans ?? [])
+            .filter((p) => p.steps.some((st) => st.sessionId && taskInfo[st.sessionId])),
+        }
+      : undefined,
+  };
+  cache.set(projectId, view);
+  return view;
 }
-export function useBotViewOfChat(sessionId: string): BotView {
+export function useBotView(botId: string, projectId?: string, sessionId?: string): BotView {
   return useWorkspaceSelect((data) => {
+    const session = sessionIndex(data.sessions).get(sessionId || "");
+    const id = botId || session?.botId;
+    if (
+      !botId &&
+      projectId &&
+      data.projects.some(
+        (p) => p.id === projectId && !p.assistant && !data.bots?.some((b) => b.id === projectId),
+      )
+    )
+      return projectTasks(data, projectId);
+    const chat = data.bots?.find(
+      (b) => b.id === id || b.id === projectId || (!!sessionId && b.chatSessionId === sessionId),
+    );
+    if (chat) return botView(data, chat);
+    if (session) return projectTasks(data, session.projectId);
+    return botView(data, undefined);
+  }, sameView);
+}
+export function useBotViewOfChat(sessionId: string, projectId?: string): BotView {
+  return useWorkspaceSelect((data) => {
+    if (projectId) return projectTasks(data, projectId);
     const chat = sessionIndex(data.sessions).get(sessionId);
     return botView(
       data,
@@ -295,6 +394,16 @@ export function useBotViewOfChat(sessionId: string): BotView {
 }
 export const currentBots = () => read().bots ?? noBots;
 export const currentWorkspace = () => read();
+export function useMentionBots(open: boolean) {
+  return useWorkspaceSelect((data) => (open ? (data.bots ?? noBots) : noBots), sameList);
+}
+const mentionNames = perWorkspace((data) =>
+  (data.bots ?? noBots).map((bot) => mentionOf(bot.name)),
+);
+const emptyNames: string[] = [];
+export function useMentionNames(enabled: boolean) {
+  return useWorkspaceSelect((data) => (enabled ? mentionNames(data) : emptyNames), sameList);
+}
 export function useBots() {
   return useView((data) => data.bots ?? noBots);
 }
@@ -336,12 +445,6 @@ export function scopeProjects(bot: Pick<BotRow, "scope" | "projectId">, projects
   if (scope.kind === "orgs") return own.filter((p) => scope.orgs.includes(p.org));
   return own.filter((p) => scope.ids.includes(p.id));
 }
-export function scopeLabel(bot: Pick<BotRow, "scope" | "projectId">, projects: Project[]) {
-  const scope = bot.scope ?? { kind: "projects", ids: [bot.projectId] };
-  if (scope.kind === "all") return "전체 프로젝트";
-  if (scope.kind === "orgs") return scope.orgs.join(", ");
-  return [...new Set(scopeProjects(bot, projects).map((p) => p.org))].join(", ") || "프로젝트 없음";
-}
 export function taskSessions(bot: BotRow, sessions: Session[]) {
   const index = sessionIndex(sessions);
   return (bot.sessionIds || []).map((id) => index.get(id)).filter((s): s is Session => !!s);
@@ -354,7 +457,7 @@ export type BotState = {
   at: string;
   waiting?: string;
 };
-export function botState(bot: BotRow, sessions: Session[], now = Date.now()): BotState {
+export function botState(bot: BotRow, sessions: Session[], t: Text, now = Date.now()): BotState {
   const tasks = taskSessions(bot, sessions);
   const chat = bot.chatSessionId ? sessionIndex(sessions).get(bot.chatSessionId) : undefined;
   const latest = [...tasks, ...(chat ? [chat] : [])].sort((a, b) =>
@@ -368,17 +471,20 @@ export function botState(bot: BotRow, sessions: Session[], now = Date.now()): Bo
     const w = flowWait.waiting;
     const at = flowWait.updatedAt || "";
     const label = {
-      approve: "승인 대기",
-      decide: "결정 대기",
-      todo: "내가 할 일",
-      failed: "실패",
-      approval: "결정 대기",
+      approve: t("Waiting for approval", "승인 대기"),
+      decide: t("Waiting for a decision", "결정 대기"),
+      todo: t("Your to-do", "내가 할 일"),
+      failed: t("Failed", "실패"),
+      approval: t("Waiting for a decision", "결정 대기"),
     }[w.kind];
     return {
       mood: w.kind === "failed" ? "fail" : "wait",
       waitingMinutes: minutes(at, now),
       idleMinutes: 0,
-      line: w.kind === "approve" ? `${flowWait.title} — 승인해 주세요` : w.text,
+      line:
+        w.kind === "approve"
+          ? t("{title} — please approve", "{title} — 승인해 주세요", { title: flowWait.title })
+          : w.text,
       at,
       waiting: label,
     };
@@ -389,14 +495,13 @@ export function botState(bot: BotRow, sessions: Session[], now = Date.now()): Bo
   const waiting = waits[0];
   if (waiting) {
     const title = waiting.approvals?.[0]?.title;
-    const more = waits.length > 1 ? ` 외 ${waits.length - 1}건` : "";
     return {
       mood: "wait",
       waitingMinutes: minutes(waiting.updatedAt, now),
       idleMinutes: 0,
-      line: (title ? `${title} — 확인해 주세요` : `${waiting.title} 확인이 필요해요`) + more,
+      line: waitLine(t, title, waiting.title, waits.length - 1),
       at: waiting.updatedAt,
-      waiting: "결정 대기",
+      waiting: t("Waiting for a decision", "결정 대기"),
     };
   }
   const failed = tasks.find(
@@ -411,9 +516,11 @@ export function botState(bot: BotRow, sessions: Session[], now = Date.now()): Bo
       mood: "fail",
       waitingMinutes: 0,
       idleMinutes: 0,
-      line: `실패: ${failed.error?.split("\n")[0] || failed.title}`,
+      line: t("Failed: {reason}", "실패: {reason}", {
+        reason: failed.error?.split("\n")[0] || failed.title,
+      }),
       at: failed.updatedAt,
-      waiting: "실패",
+      waiting: t("Failed", "실패"),
     };
   const working = tasks.filter(busy).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   if (working)
@@ -421,7 +528,9 @@ export function botState(bot: BotRow, sessions: Session[], now = Date.now()): Bo
       mood: "work",
       waitingMinutes: 0,
       idleMinutes: 0,
-      line: working.activities?.at(-1)?.text || `${working.title} 진행 중`,
+      line:
+        working.activities?.at(-1)?.text ||
+        t("{title} in progress", "{title} 진행 중", { title: working.title }),
       at: working.updatedAt,
     };
   const done = tasks.find((s) => s.status === "completed" && minutes(s.updatedAt, now) < 5);
@@ -430,7 +539,7 @@ export function botState(bot: BotRow, sessions: Session[], now = Date.now()): Bo
       mood: "done",
       waitingMinutes: 0,
       idleMinutes: 0,
-      line: `${done.title} 끝났어요`,
+      line: t("{title} is done", "{title} 끝났어요", { title: done.title }),
       at: done.updatedAt,
     };
   if (chat && (busy(chat) || chat.status === "waiting"))
@@ -438,21 +547,43 @@ export function botState(bot: BotRow, sessions: Session[], now = Date.now()): Bo
       mood: "think",
       waitingMinutes: 0,
       idleMinutes: 0,
-      line: chat?.status === "queued" ? "순서를 기다리는 중…" : "생각 중…",
+      line:
+        chat?.status === "queued"
+          ? t("Waiting for its turn…", "순서를 기다리는 중…")
+          : t("Thinking…", "생각 중…"),
       at: chat.updatedAt,
     };
   const line = latest
     ? lastReplyLine(latest) || latest.title
     : (bot.responsibility.split("\n")[0] ?? "");
   if (bot.status === "paused")
-    return { mood: "paused", waitingMinutes: 0, idleMinutes: 0, line: "일시정지됨", at };
+    return {
+      mood: "paused",
+      waitingMinutes: 0,
+      idleMinutes: 0,
+      line: t("Paused", "일시정지됨"),
+      at,
+    };
   return { mood: "idle", waitingMinutes: 0, idleMinutes: latest ? minutes(at, now) : 0, line, at };
 }
-export const botMood = (bot: BotRow, sessions: Session[]) => botState(bot, sessions).mood;
-export const waitingMinutes = (bot: BotRow, sessions: Session[]) =>
-  botState(bot, sessions).waitingMinutes;
-export const idleMinutes = (bot: BotRow, sessions: Session[]) =>
-  botState(bot, sessions).idleMinutes;
+export const waitingMinutes = (bot: BotRow, sessions: Session[], t: Text) =>
+  botState(bot, sessions, t).waitingMinutes;
+export const idleMinutes = (bot: BotRow, sessions: Session[], t: Text) =>
+  botState(bot, sessions, t).idleMinutes;
+function waitLine(t: Text, approval: string | undefined, task: string, more: number) {
+  if (approval && more > 0)
+    return t("{title} — please review, and {count} more", "{title} — 확인해 주세요 외 {count}건", {
+      title: approval,
+      count: more,
+    });
+  if (approval) return t("{title} — please review", "{title} — 확인해 주세요", { title: approval });
+  if (more > 0)
+    return t("{title} needs review, and {count} more", "{title} 확인이 필요해요 외 {count}건", {
+      title: task,
+      count: more,
+    });
+  return t("{title} needs review", "{title} 확인이 필요해요", { title: task });
+}
 export type BotTask = { session: Session; project?: Project; info?: BotTaskInfo; elapsed: number };
 export function botTasks(
   bot: BotRow,
@@ -482,40 +613,52 @@ export function botTasks(
     });
 }
 export { taskTitle } from "./task-title";
-export function relativeTime(at: string, now = Date.now()) {
+export function relativeTime(text: Text, at: string, now = Date.now()) {
   const t = Date.parse(at);
   if (!Number.isFinite(t)) return "";
   const m = Math.floor((now - t) / 60000);
-  if (m < 1) return "방금";
-  if (m < 60) return `${m}분`;
+  if (m < 1) return text("Just now", "방금");
+  if (m < 60) return text("{minutes} min", "{minutes}분", { minutes: m });
   const d = new Date(t);
   const today = new Date(now);
   if (d.toDateString() === today.toDateString())
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
-export function duration(ms: number) {
+export function duration(text: Text, ms: number) {
   const m = Math.round(ms / 60000);
-  if (m < 1) return "1분 미만";
-  if (m < 60) return `${m}분`;
-  return `${Math.floor(m / 60)}시간 ${m % 60}분`;
+  if (m < 1) return text("Under 1 min", "1분 미만");
+  if (m < 60) return text("{minutes} min", "{minutes}분", { minutes: m });
+  return text("{hours} hr {minutes} min", "{hours}시간 {minutes}분", {
+    hours: Math.floor(m / 60),
+    minutes: m % 60,
+  });
 }
-export const taskStatusLabel: Record<string, string> = {
-  completed: "완료",
-  running: "진행 중",
-  waiting: "확인 대기",
-  queued: "대기 중",
-  sleeping: "기다리는 중",
-  failed: "실패",
-  stopped: "중단",
-};
-export const botStatusLabel: Record<BotRow["status"], string> = {
-  proposed: "만들기 확인 전",
-  active: "사용 중",
-  paused: "일시정지",
-  dismissed: "숨김",
-};
-export const isBotChat = (s: Pick<Session, "kind">) => s.kind === "bot-chat";
+function taskStatusLabels(t: Text): Record<string, string> {
+  return {
+    completed: t("Done", "완료"),
+    running: t("In progress", "진행 중"),
+    waiting: t("Waiting for review", "확인 대기"),
+    queued: t("Waiting", "대기 중"),
+    sleeping: t("Waiting to continue", "기다리는 중"),
+    failed: t("Failed", "실패"),
+    stopped: t("Stopped", "중단"),
+  };
+}
+export const taskStatusLabel = (t: Text, status: string): string | undefined =>
+  taskStatusLabels(t)[status];
+export function botStatusLabel(t: Text, status: BotRow["status"]): string {
+  switch (status) {
+    case "proposed":
+      return t("Not yet confirmed", "만들기 확인 전");
+    case "active":
+      return t("In use", "사용 중");
+    case "paused":
+      return t("Paused", "일시정지");
+    default:
+      return t("Hidden", "숨김");
+  }
+}
 export const mentionOf = (name: string) => (/\s/.test(name) ? `@{${name}}` : `@${name}`);
 export function useSyncedProjects() {
   return useView((data) => data.projects);

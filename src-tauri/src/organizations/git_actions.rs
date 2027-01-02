@@ -19,6 +19,7 @@ use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
@@ -62,7 +63,7 @@ pub(super) fn run_location(root: &Path, thread: &str) -> Result<Location> {
 }
 fn place(root: &Path, thread: &str, folder: bool) -> Result<Location> {
     let db = model::database(root)?;
-    let (project,org,space):(String,String,String)=db.query_row("SELECT s.path,s.org,s.id FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",[thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Select an active project conversation.")?;
+    let (project,org,space):(String,String,String)=db.query_row("SELECT s.path,s.org,s.id FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",[thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Select an active project conversation.")?;
     let source = PathBuf::from(&project).canonicalize().map_err(err)?;
     let current = run_directory(&db, thread, Some(project))?.ok_or("No project folder.")?;
     let top = match line(Path::new(&current), &["rev-parse", "--show-toplevel"]) {
@@ -472,16 +473,68 @@ impl Cards {
         Ok(json!({"operation":op,"head":oid(cwd,"HEAD")?,"conflict":conflict}))
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitOverview {
+    organization: String,
+    project: String,
+    head: String,
+    branch: String,
+    branches: Vec<String>,
+    rebasing: bool,
+    remote: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitActionSubject {
+    operation: Operation,
+    repository: String,
+    branch: String,
+    head: String,
+    target: String,
+    target_commit: Option<String>,
+    upstream: String,
+    message: String,
+    remote: Option<String>,
+    organization: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitActionReview {
+    token: Uuid,
+    subject: GitActionSubject,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitActionResult {
+    operation: Operation,
+    head: String,
+    conflict: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum GitActionReply {
+    Overview(GitOverview),
+    Review(GitActionReview),
+    Applied(GitActionResult),
+}
+
 #[tauri::command]
 pub async fn project_git_action(
     root: tauri::State<'_, ProfileRoot>,
     thread: String,
     action: Action,
-) -> Result<Value> {
+) -> Result<GitActionReply> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || run_card(&root, &thread, action))
+    let value = tauri::async_runtime::spawn_blocking(move || run_card(&root, &thread, action))
         .await
-        .map_err(err)?
+        .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }
 
 pub(crate) fn run_card(root: &Path, thread: &str, action: Action) -> Result<Value> {

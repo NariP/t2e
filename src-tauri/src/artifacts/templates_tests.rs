@@ -23,8 +23,16 @@ fn sample(id: &str) -> Value {
 fn shipped_templates_are_valid_declared_connectors() {
     let items = list(&shipped()).unwrap();
     let ids: Vec<_> = items.iter().map(|t| t["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["mixpanel", "mixpanel-export"]);
-    for item in &items {
+    assert_eq!(
+        ids,
+        [
+            "mixpanel",
+            "mixpanel-export",
+            "muse-peer",
+            "openpickle-peer"
+        ]
+    );
+    for item in &items[..2] {
         assert_eq!(item["regions"], json!(["us", "eu", "in"]));
         assert!(item["authHint"].as_str().is_some_and(|h| !h.is_empty()));
         assert!(item["manifest"].get("regions").is_none());

@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 fn seeds_default_profile_per_runner_and_supports_manual_crud_switching() {
     let root = tempfile::tempdir().unwrap();
     let claude = active_profile(root.path(), RunnerId::Claude).unwrap();
-    assert_eq!(claude.label, "기본");
+    assert_eq!(claude.label, "Default");
     assert!(claude.is_active);
     assert!(claude
         .dir
@@ -40,7 +40,7 @@ fn seeds_default_profile_per_runner_and_supports_manual_crud_switching() {
     assert!(!work.dir.exists());
 
     let reseeded = delete_profile(root.path(), &claude.id).unwrap();
-    assert_eq!(reseeded.label, "기본");
+    assert_eq!(reseeded.label, "Default");
     assert!(reseeded.is_active);
 }
 
@@ -55,15 +55,15 @@ fn busy_runner_blocks_profile_switch_logout_and_delete_until_run_finishes() {
         assert!(is_busy(RunnerId::Codex));
         assert_eq!(
             activate_profile(root.path(), RunnerId::Codex, &second.id),
-            Err(BUSY_ERROR.into())
+            Err(Refusal::Busy.said(crate::language::Language::English))
         );
         assert_eq!(
             logout_profile(root.path(), &first.id),
-            Err(BUSY_ERROR.into())
+            Err(Refusal::Busy.said(crate::language::Language::English))
         );
         assert_eq!(
             delete_profile(root.path(), &first.id),
-            Err(BUSY_ERROR.into())
+            Err(Refusal::Busy.said(crate::language::Language::English))
         );
         assert!(!is_busy(RunnerId::Claude));
     }
@@ -216,4 +216,100 @@ sys.exit(9)
         Some(fake_home.path()),
     );
     assert_eq!(after_logout.subscription, Subscription::Inactive);
+}
+
+fn profile_in(saved: Option<&str>) -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    if let Some(language) = saved {
+        ProfileRoot(root.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+    }
+    root
+}
+
+#[test]
+fn a_new_default_profile_is_named_in_the_display_language() {
+    use crate::language::{pretend_system_language, Language};
+    pretend_system_language(Language::Korean);
+    let english = profile_in(Some("en"));
+    assert_eq!(
+        active_profile(english.path(), RunnerId::Claude)
+            .unwrap()
+            .label,
+        "Default"
+    );
+    let unsaved = profile_in(None);
+    assert_eq!(
+        active_profile(unsaved.path(), RunnerId::Codex)
+            .unwrap()
+            .label,
+        "기본"
+    );
+    pretend_system_language(Language::English);
+    let korean = profile_in(Some("ko"));
+    assert_eq!(
+        active_profile(korean.path(), RunnerId::Gemini)
+            .unwrap()
+            .label,
+        "기본"
+    );
+    let unsaved = profile_in(None);
+    assert_eq!(
+        active_profile(unsaved.path(), RunnerId::Claude)
+            .unwrap()
+            .label,
+        "Default"
+    );
+}
+
+#[test]
+fn an_existing_default_profile_keeps_its_name_when_the_language_changes() {
+    let root = profile_in(Some("ko"));
+    let first = active_profile(root.path(), RunnerId::Claude).unwrap();
+    assert_eq!(first.label, "기본");
+    ProfileRoot(root.path().to_owned())
+        .write("onboarding", &json!({ "language": "en" }))
+        .unwrap();
+    ensure_defaults(&open(root.path()).unwrap()).unwrap();
+    assert_eq!(
+        active_profile(root.path(), RunnerId::Claude).unwrap().label,
+        "기본"
+    );
+    let reseeded = delete_profile(root.path(), &first.id).unwrap();
+    assert_eq!(reseeded.label, "Default");
+}
+
+#[test]
+fn profile_errors_follow_the_saved_language() {
+    use crate::language::Language;
+    for (saved, language) in [("en", Language::English), ("ko", Language::Korean)] {
+        let root = profile_in(Some(saved));
+        let path = root.path();
+        let claude = active_profile(path, RunnerId::Claude).unwrap();
+        assert_eq!(
+            create_profile(path, RunnerId::Claude, "  ", None, false),
+            Err(Refusal::NoName.said(language))
+        );
+        assert_eq!(
+            update_profile(path, &claude.id, "\n", None),
+            Err(Refusal::NoName.said(language))
+        );
+        assert_eq!(
+            profile_by_id(path, "bad id"),
+            Err(Refusal::InvalidId.said(language))
+        );
+        assert_eq!(
+            profile_dir(path, RunnerId::Claude, "../escape"),
+            Err(Refusal::InvalidId.said(language))
+        );
+        assert_eq!(
+            profile_by_id(path, "prof_missing"),
+            Err(Refusal::NotFound.said(language))
+        );
+        assert_eq!(
+            resolve_profile(path, RunnerId::Codex, Some(&claude.id)),
+            Err(Refusal::OtherProvider.said(language))
+        );
+    }
 }

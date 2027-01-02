@@ -1,9 +1,14 @@
 use super::{organization, Context, Result, Scope};
 use crate::profile::ProfileRoot;
-use crate::renderer::deployment::commands::{chat_read, ChatRead, Probe};
+use crate::renderer::deployment::commands::{chat_read, required_param, ChatRead, Probe};
 use serde_json::{json, Value};
 
+const WITHOUT_THE_ADD_ON: &str = "The Deployment dashboard add-on is not installed, so this tool cannot run. Reach the same goal with the service's own CLI in the terminal, which asks the user with its own approval. The user can install the add-on from the deployments panel to use this tool.";
+
 pub(super) fn call(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> Result<Value> {
+    if !crate::renderer::deployment::has_add_on(&ProfileRoot(ctx.root.to_path_buf())) {
+        return Err(WITHOUT_THE_ADD_ON.into());
+    }
     if args.get("request").is_some() {
         if crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?.is_some() {
             return Err(
@@ -28,14 +33,13 @@ pub(super) fn call_with(
 ) -> Result<Value> {
     let root = ProfileRoot(ctx.root.to_path_buf());
     let org = organization(ctx.root, scope, args)?;
-    let account = text(args, "accountId")
-        .ok_or("Name the accountId. deployments:{} lists the saved accounts.")?;
+    let account = text(args, "accountId").ok_or_else(|| required_param(action, "accountId"))?;
     let request = match action {
         "github_actions" => ChatRead::Actions {
-            repo: text(args, "repo").ok_or("Name the repo as owner/name.")?,
+            repo: text(args, "repo").ok_or_else(|| required_param(action, "repo"))?,
         },
         "cloud_builds" => ChatRead::Builds {
-            project: text(args, "project").ok_or("Name the GCP project ID.")?,
+            project: text(args, "project").ok_or_else(|| required_param(action, "project"))?,
             region: text(args, "region").unwrap_or("global"),
         },
         "cloud_releases" => ChatRead::Releases,

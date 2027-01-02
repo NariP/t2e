@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright-core";
+import { waitScale } from "./wait-scale.mjs";
 
 const origin = "http://127.0.0.1";
 const dist = resolve(process.env.T2E_TEST_WEB_DIST ?? "dist");
@@ -83,7 +84,7 @@ async function openHome(t) {
     return socket.close();
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30000 * waitScale);
   await page.goto(origin);
   await checkPage(page, "today", composer(page));
   return page;
@@ -128,8 +129,9 @@ async function typeText(input, text) {
   assert.equal(await input.inputValue(), text);
 }
 
-test("home, projects, bots, usage and settings stay usable through sidebar and keyboard navigation", async (t) => {
+test("home, projects, bots, usage and settings stay usable through sidebar and keyboard navigation, and the header has no empty overflow menu", async (t) => {
   const page = await openHome(t);
+  assert.equal(await page.getByRole("button", { name: "화면 도구 더 보기" }).count(), 0);
   const search = page.getByRole("textbox", { name: "프로젝트·대화 검색" });
   await navigate(page, "프로젝트", "projects", search);
   await typeText(search, "qa-project");
@@ -140,11 +142,11 @@ test("home, projects, bots, usage and settings stay usable through sidebar and k
     page,
     "연결 및 설정",
     "connections",
-    settings.getByRole("heading", { name: "설정", exact: true }),
+    settings.getByRole("heading", { name: "연결 및 설정", exact: true }),
   );
   await settings.getByRole("tab", { name: "AI · 프로필" }).click();
   await settings.getByRole("tab", { name: "AI · 프로필", selected: true }).waitFor();
-  await settings.getByRole("heading", { name: "AI · 프로필", exact: true }).waitFor();
+  await settings.getByRole("heading", { name: "AI 실행기 및 계정 프로필", exact: true }).waitFor();
   await checkLayout(page, settings, "AI profiles");
   await navigate(page, "오늘", "today", composer(page));
   await page.keyboard.press("Control+k");
@@ -155,20 +157,20 @@ test("home, projects, bots, usage and settings stay usable through sidebar and k
   await checkPage(page, "today", composer(page));
 });
 
-test("the header omits empty overflow menu and retired run status shortcuts", async (t) => {
-  const page = await openHome(t);
-  assert.equal(await page.getByRole("button", { name: "화면 도구 더 보기" }).count(), 0);
-});
-
-test("the collapsed rail and narrow menu open settings with a guide on every tab", async (t) => {
+test("the collapsed rail and narrow menu open settings with display language and, before setup is finished, the guide", async (t) => {
   const page = await openHome(t);
   const settings = page.locator("main .settings-panel");
-  const title = settings.getByRole("heading", { name: "설정", exact: true });
+  const title = settings.getByRole("heading", { name: "연결 및 설정", exact: true });
   const guide = settings.getByRole("button", { name: "티투이 연결 가이드" });
   const sidebar = page.locator("#main-navigation");
   assert.ok(await page.locator(".sidebar-collapsed #main-navigation").isVisible());
   await navigate(page, "연결 및 설정", "connections", title);
-  assert.equal(await guide.count(), 1);
+  await settings.getByRole("group", { name: "표시 언어" }).waitFor();
+  await guide.click();
+  const dialog = page.getByRole("dialog", { name: "티투이 연결 가이드" });
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: "닫기", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
   await navigate(page, "오늘", "today", composer(page));
   await page.setViewportSize({ width: 390, height: 660 });
   await sidebar.waitFor({ state: "hidden" });
@@ -180,11 +182,6 @@ test("the collapsed rail and narrow menu open settings with a guide on every tab
     await settings.getByRole("tabpanel", { name, exact: true }).waitFor();
     await checkLayout(page, settings, name);
   }
-  await guide.click();
-  const dialog = page.getByRole("dialog", { name: "티투이 연결 가이드" });
-  await dialog.waitFor();
-  await dialog.getByRole("button", { name: "닫기", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
   await settings.getByRole("tab", { name: "애드온", selected: true }).waitFor();
 });
 

@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { executionApproval } from "../../integrations/agent-bridge/execution-approval.ts";
+import { childNetworkEnv } from "../fixtures/network-guard.mjs";
 import { launch } from "./fixtures/scripted-run.mjs";
+
+const sleepsEndAtOnce = [
+  childNetworkEnv().NODE_OPTIONS,
+  `--import=${new URL("./fixtures/instant-sleep.mjs", import.meta.url)}`,
+]
+  .filter(Boolean)
+  .join(" ");
 
 const codeMode = async (t, config, env) => {
   const run = launch(t, { config, env });
@@ -77,7 +85,11 @@ test("guarded code mode checks each risky call inside the code, not only the cod
 
 test("code mode cannot loop on wait past the run's limit", async (t) => {
   const wait = { app: { action: "wait", input: { seconds: 1, reason: "page" } } };
-  const run = launch(t, { steps: [wait, wait, wait, wait], config: { enableCodeMode: true } });
+  const run = launch(t, {
+    steps: [wait, wait, wait, wait],
+    config: { enableCodeMode: true },
+    env: { NODE_OPTIONS: sleepsEndAtOnce },
+  });
   await run.done();
   const waits = run.records().filter((entry) => entry.app === "wait");
   assert.deepEqual(

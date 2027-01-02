@@ -2,13 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   ask,
-  conversationApp,
-  dom,
   hold,
   problems,
-  projectWith,
   release,
   releaseFollowup,
+  runningQueue,
   runs,
   steerAck,
   until,
@@ -24,32 +22,7 @@ const controls = [
 ];
 
 async function running(t, waiting) {
-  const app = await conversationApp(t);
-  await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
-  await ui.send("Fixture long run: build");
-  await ui.button("작업 중단");
-  const item = (text) =>
-    ui
-      .all(".followup-message")
-      .find((el) => el.querySelector(".followup-text")?.textContent === text);
-  for (const text of waiting) {
-    await ui.send(text);
-    await until(() => item(text), `${text} waiting`);
-  }
-  const [thread] = await until(async () => {
-    const rows = await ask(app, { kind: "projects" });
-    const list = await ask(app, {
-      kind: "threads",
-      space: rows[0].id,
-      search: "",
-      archived: false,
-    });
-    return list.length ? list : null;
-  }, "conversation");
+  const { app, ui, item, thread } = await runningQueue(t, waiting);
   const queue = async () =>
     (await ask(app, { kind: "followups", id: thread.id })).map((row) => [row.text, row.state]);
   const heading = (text) => item(text)?.querySelector(".followup-heading > span")?.textContent;

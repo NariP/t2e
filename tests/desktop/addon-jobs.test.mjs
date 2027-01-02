@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
   installFromFolder,
   openConversation,
-  pause,
   sampleAddon,
   seedConversation,
   ui,
   writePackage,
 } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { ask, ledger, settledRender } from "./conversation-helpers.mjs";
 
 const connectorBundle = (requiresAuth) => ({
   manifest: {
@@ -51,13 +51,7 @@ function addonWithScript(connector) {
   });
 }
 
-async function connectorCalls(root) {
-  const text = await readFile(join(root, "fixture-connector-calls.jsonl"), "utf8").catch(() => "");
-  return text
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
+const connectorCalls = (app) => ledger(app, "fixture-connector-calls.jsonl");
 
 test("a job started in an add-on tab keeps running after the tab closes and the reopened tab shows its single finished run", async (t) => {
   const app = await openApp(t, { language: "ko" });
@@ -85,7 +79,12 @@ test("a job started in an add-on tab keeps running after the tab closes and the 
       app.backend.calls.some((c) => c.command === "artifact_script" && c.args.request.op === "run"),
     "run continues without the tab",
   );
-  await pause(100);
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
+  assert.equal(
+    (await connectorCalls(app)).length,
+    1,
+    "the run reached the connector while the tab was closed",
+  );
   await view.click("Board");
   const output = await view.find(
     () =>
@@ -97,7 +96,7 @@ test("a job started in an add-on tab keeps running after the tab closes and the 
   assert.match(output.textContent, /완료 \(1\/1\)/);
   assert.match(output.textContent, /Fixture response/);
   assert.equal((await readdir(join(app.root, "script-runs"))).length, 1);
-  assert.equal((await connectorCalls(app.root)).length, 1);
+  assert.equal((await connectorCalls(app)).length, 1);
 });
 
 test("one installed add-on opens in a company marketing project and in Personal; its connector call uses the company account and stops before any call in Personal", async (t) => {
@@ -167,7 +166,7 @@ test("one installed add-on opens in a company marketing project and in Personal;
     () => h.activeBody()?.querySelector(".addon-script output")?.textContent.startsWith("완료"),
     "company run",
   );
-  const calls = await connectorCalls(app.root);
+  const calls = await connectorCalls(app);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].account, "acct-company");
   assert.equal(calls[0].url, "https://records.example.invalid/records");
@@ -184,7 +183,7 @@ test("one installed add-on opens in a company marketing project and in Personal;
     "personal stop",
   );
   assert.match(stopped.textContent, /허용되지 않은 커넥터라 외부 호출 전에 멈췄어요/);
-  assert.equal((await connectorCalls(app.root)).length, 1, "no external call from Personal");
+  assert.equal((await connectorCalls(app)).length, 1, "no external call from Personal");
   assert.equal(
     app.backend.calls.filter(
       (c) => c.command === "artifact_script" && c.args.request.context?.organization === "personal",

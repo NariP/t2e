@@ -1,36 +1,28 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
 import { planPresentation } from "../../integrations/agent-bridge/approval-plan.ts";
 import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
+import { showIn } from "../../integrations/agent-bridge/language.ts";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 
 test("desktop and phone expose the same decisions, readable code, long preview and unknown inputs", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const { outputFiles } = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const code = await bundleUi(
+    `
  import {createRoot} from "react-dom/client";
  import {flushSync} from "react-dom";
  import {ApprovalCard} from "./components/approval-card";
- import {PhoneApprovalCard} from "./components/phone-approval-card";
  const root=createRoot(document.querySelector("#root"));
  window.draw=(approval)=>flushSync(()=>root.render(<>
  <ApprovalCard key={"d"+approval.id} approval={approval} onAnswer={async()=>{}}/>
- <PhoneApprovalCard key={"p"+approval.id} approval={approval} disabled answers={{}} answer={()=>{}} onChange={()=>{}}/>
+ <ApprovalCard key={"p"+approval.id} approval={approval} disabled onAnswer={async()=>{}}/>
  </>));`,
-    },
-    alias: { "@": src },
-    loader: { ".css": "empty" },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-  });
-  const view = mountDesktop(outputFiles[0].text, {}, { events: true });
+    { development: true },
+  );
+  const view = mountDesktop(code, {}, { events: true });
   t.after(() => view.close());
+  showIn("ko");
+  t.after(() => showIn(undefined));
   const { doc } = view;
   let id = 0;
   const draw = (presentation) => {
@@ -41,16 +33,14 @@ test("desktop and phone expose the same decisions, readable code, long preview a
       details: "legacy",
       presentation,
     });
-    const cards = [...doc.querySelectorAll(".approval-card,.tool-card")];
+    const cards = [...doc.querySelectorAll(".approval-card")];
     assert.equal(cards.length, 2);
     assert.equal(
       cards[0].querySelector(".approval-preview").textContent,
       cards[1].querySelector(".approval-preview").textContent,
     );
-    assert.ok(
-      [...cards[1].querySelectorAll(".inline-card-actions > button")].filter((b) => b.disabled)
-        .length === 2,
-    );
+    const phoneButtons = [...cards[1].querySelectorAll(".inline-card-actions > button")];
+    assert.ok(phoneButtons.length >= 2 && phoneButtons.every((b) => b.disabled));
     return cards;
   };
   for (const card of draw(presentApproval("terminal", { id: "local", text: "make demo" }))) {
@@ -82,30 +72,36 @@ test("desktop and phone expose the same decisions, readable code, long preview a
     assert.ok(card.textContent.includes("recent"));
   }
 
-  const { presentation } = planPresentation(
-    {
-      summary: "Run CLI deploy with guarded fallback",
-      options: ["cli-deploy (4s completed)", "browser-ui (45s failed)"],
-      chosen: "cli-deploy",
-      reason: "cli-deploy completed in 4s while browser-ui failed in 45s",
-      evidenceBasis: "run_evidence:deploy:cli",
-      probe: { tool: "Bash", command: "vercel whoami", summary: "Verify CLI session" },
-      steps: [{ tool: "Bash", command: "pnpm build", summary: "Build bundle" }],
-      fallback: [
-        {
-          tool: "Bash",
-          command: "git push origin feat/smart-fast-bots",
-          summary: "Push fallback branch",
-        },
-      ],
-    },
-    { cwd: "/tmp", evidenceObserved: true },
-  );
-  for (const card of draw(presentation)) {
+  const plan = {
+    summary: "Run CLI deploy with guarded fallback",
+    options: ["cli-deploy (4s completed)", "browser-ui (45s failed)"],
+    chosen: "cli-deploy",
+    reason: "cli-deploy completed in 4s while browser-ui failed in 45s",
+    evidenceBasis: "run_evidence:deploy:cli",
+    probe: { tool: "Bash", command: "vercel whoami", summary: "Verify CLI session" },
+    steps: [{ tool: "Bash", command: "pnpm build", summary: "Build bundle" }],
+    fallback: [
+      {
+        tool: "Bash",
+        command: "git push origin feat/smart-fast-bots",
+        summary: "Push fallback branch",
+      },
+    ],
+  };
+  const observed = { cwd: "/tmp", evidenceObserved: true };
+  for (const card of draw(planPresentation(plan, observed).presentation)) {
     assert.ok(card.textContent.includes("비교한 후보"));
     assert.ok(card.textContent.includes("1. cli-deploy (4s completed)"));
     assert.ok(card.textContent.includes("[사전 확인]"));
     assert.ok(card.textContent.includes("[대체 경로]"));
     assert.ok(card.textContent.includes("주의:"));
+  }
+  showIn("en");
+  for (const card of draw(planPresentation(plan, observed).presentation)) {
+    assert.ok(card.textContent.includes("Options compared"));
+    assert.ok(card.textContent.includes("1. cli-deploy (4s completed)"));
+    assert.ok(card.textContent.includes("[Check first]"));
+    assert.ok(card.textContent.includes("[Fallback]"));
+    assert.ok(card.textContent.includes("Caution:"));
   }
 });

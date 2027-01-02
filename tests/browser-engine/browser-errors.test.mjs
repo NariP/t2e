@@ -9,6 +9,7 @@ test("protocol error does not leak script or form values", () => {
     ),
   );
   assert.ok(text.includes("document_changed"));
+  assert.match(text, /Read the same tab again/);
   assert.ok(text.includes("Runtime.evaluate"));
   assert.ok(!text.includes("SECRET"));
   assert.ok(!text.includes("private.example"));

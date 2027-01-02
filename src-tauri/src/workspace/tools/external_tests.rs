@@ -197,6 +197,13 @@ fn import_sync_and_stop_enforce_read_only_approval_and_project_scoping() {
         .unwrap()
         .to_owned();
     assert_eq!(asked["approvalRequired"]["operation"], "create");
+    let title = asked["approvalRequired"]["title"].as_str().unwrap();
+    assert!(title.starts_with("Import external chat · "), "{title}");
+    let details = asked["approvalRequired"]["details"].as_str().unwrap();
+    assert!(
+        details.starts_with("Project: ") && details.contains("\nFile: "),
+        "{details}"
+    );
 
     let imported = run(
         &f,

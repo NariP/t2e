@@ -111,16 +111,18 @@ test("reproduction: ungrounded estimates are rejected before run_evidence, and r
   assert.equal(approvals.length, 1);
   const presentation = approvals[0].presentation;
   assert.ok(
-    presentation.blocks.some((b) => b.label === "비교한 후보" && b.body.includes("cli-deploy")),
+    presentation.blocks.some(
+      (b) => b.label === "Options compared" && b.body.includes("cli-deploy"),
+    ),
   );
   assert.ok(
     presentation.targets.some(
-      (tgt) => tgt.label === "판단 근거" && tgt.value === "run_evidence:deploy:cli",
+      (tgt) => tgt.label === "Basis" && tgt.value === "run_evidence:deploy:cli",
     ),
   );
-  assert.match(presentation.steps[0].summary, /^\[사전 확인\]/);
-  assert.match(presentation.steps[2].summary, /^\[대체 경로\]/);
-  assert.match(presentation.steps[2].caution, /^주의:/);
+  assert.match(presentation.steps[0].summary, /^\[Check first\]/);
+  assert.match(presentation.steps[2].summary, /^\[Fallback\]/);
+  assert.match(presentation.steps[2].caution, /^Caution:/);
 
   const toolCalls = records.filter((r) => r.tool === "Bash");
   assert.equal(toolCalls.length, 3);

@@ -1,18 +1,24 @@
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
+import type { WorkflowListItem } from "@/lib/ipc.generated";
 import { useOrganizations } from "@/lib/orgs";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorLine } from "../ui/error-line";
 import { Select } from "../ui/select";
-import { type Risk, type Run, WorkflowCard, request, riskText } from "./workflow";
+import {
+  type Run,
+  WorkflowCard,
+  readFlow,
+  readRisks,
+  readRun,
+  request,
+  riskText,
+} from "./workflow";
 import { FlowButton } from "./workflow-flow";
 import { AutoSwitch } from "./workflow-parts";
-type Item = {
-  id: string;
-  title: string;
-  auto: boolean;
-  risks: Risk[];
-  canToggle: boolean;
-  run?: Run;
+type Item = Omit<WorkflowListItem, "risks" | "run"> & {
+  risks: ReturnType<typeof readRisks>;
+  run: Run | null;
 };
 export function WorkflowList({
   thread,
@@ -25,6 +31,7 @@ export function WorkflowList({
   projectId: string;
   canExecute: boolean;
 }) {
+  const t = useText();
   const organizations = useOrganizations();
   const [selected, setSelected] = useState("");
   const chosen = org && org !== "all" ? org : selected || organizations[0]?.id;
@@ -35,7 +42,11 @@ export function WorkflowList({
     if (!thread || !chosen) return;
     await attempt(async () => {
       setItems(
-        (await request<{ workflows: Item[] }>(thread, { action: "list", org: chosen })).workflows,
+        (await request(thread, { action: "list", org: chosen })).workflows.map((item) => ({
+          ...item,
+          risks: readRisks(item.risks),
+          run: item.run ? readRun(item.run) : null,
+        })),
       );
       setProblem(null);
     }, setProblem);
@@ -44,11 +55,11 @@ export function WorkflowList({
     void refresh();
   }, [refresh]);
   return (
-    <section className="tool-pane" aria-label="워크플로우">
-      <h2>워크플로우</h2>
+    <section className="tool-pane" aria-label={t("Workflow", "워크플로우")}>
+      <h2>{t("Workflow", "워크플로우")}</h2>
       {(!org || org === "all") && chosen && (
         <Select
-          label="조직"
+          label={t("Organization", "조직")}
           value={chosen}
           onValueChange={setSelected}
           options={organizations.map(({ id, name }) => ({ value: id, label: name }))}
@@ -71,7 +82,7 @@ export function WorkflowList({
               <strong>{item.title}</strong>
               <FlowButton
                 title={item.title}
-                load={() => request(thread, { action: "flow", id: item.id, org: chosen })}
+                load={() => readFlow(thread, { id: item.id, org: chosen ?? "" })}
               />
               <AutoSwitch
                 auto={item.auto}
@@ -105,8 +116,13 @@ export function WorkflowList({
           )}
         </article>
       ))}
-      {!problem && items.length === 0 && <p>저장된 워크플로우가 없어요.</p>}
-      <ErrorLine failed="워크플로우를 읽지 못했어요." error={problem} />
+      {!problem && items.length === 0 && (
+        <p>{t("No saved workflows.", "저장된 워크플로우가 없어요.")}</p>
+      )}
+      <ErrorLine
+        failed={t("Couldn't read the workflows.", "워크플로우를 읽지 못했어요.")}
+        error={problem}
+      />
     </section>
   );
 }

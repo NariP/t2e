@@ -9,11 +9,7 @@ export function useTaskProgress(id: string | undefined, on: boolean) {
   useVisibleInterval(
     () => {
       if (!id) return;
-      ignoreOptional(
-        call<Record<string, Progress>>("task_progress", { ids: [id] }).then((rows) =>
-          setProgress(rows[id]),
-        ),
-      );
+      ignoreOptional(call("task_progress", { ids: [id] }).then((rows) => setProgress(rows[id])));
     },
     3000,
     { on: on && !!id },

@@ -5,6 +5,11 @@
     "adapter": "cli",
     "url": "https://github.com/login",
     "capabilities": ["계정 확인", "저장소 조회"],
+    "translations": {
+      "en": {
+        "capabilities": ["Check account", "List repositories"]
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "baseUrl": "https://api.github.com",
@@ -29,6 +34,11 @@
     "url": "https://console.cloud.google.com/",
     "workerSource": true,
     "capabilities": ["계정 확인", "프로젝트 조회"],
+    "translations": {
+      "en": {
+        "capabilities": ["Check account", "List projects"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -37,6 +47,11 @@
     "adapter": "cli",
     "url": "https://vercel.com/dashboard",
     "capabilities": ["계정 확인", "프로젝트 조회"],
+    "translations": {
+      "en": {
+        "capabilities": ["Check account", "List projects"]
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "baseUrl": "https://api.vercel.com",
@@ -60,6 +75,11 @@
     "adapter": "cli",
     "url": "https://cloud.oracle.com/",
     "capabilities": ["프로필 확인", "컴파트먼트 조회"],
+    "translations": {
+      "en": {
+        "capabilities": ["Check profile", "List compartments"]
+      }
+    },
     "workerSource": true,
     "schemaVersion": 1
   },
@@ -69,6 +89,11 @@
     "adapter": "cli",
     "url": "https://console.aws.amazon.com/",
     "capabilities": ["계정 확인", "리소스 조회"],
+    "translations": {
+      "en": {
+        "capabilities": ["Check account", "List resources"]
+      }
+    },
     "workerSource": true,
     "schemaVersion": 1
   },
@@ -78,6 +103,11 @@
     "adapter": "browser",
     "url": "https://accounts.google.com/AccountChooser",
     "capabilities": ["브라우저 열기"],
+    "translations": {
+      "en": {
+        "capabilities": ["Open browser"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -86,6 +116,23 @@
     "adapter": "api-key",
     "url": "https://platform.minimax.io/",
     "capabilities": ["영상 생성", "작업 상태 조회", "키체인 보관"],
+    "translations": {
+      "en": {
+        "capabilities": ["Generate video", "Check job status", "Store in Keychain"],
+        "inputFields": {
+          "duration": "Video duration (seconds)",
+          "resolution": "Resolution",
+          "ratio": "Aspect ratio"
+        },
+        "mediaRoles": {
+          "first_frame": "First frame",
+          "last_frame": "Last frame",
+          "reference_image": "Reference image",
+          "reference_video": "Reference video",
+          "reference_audio": "Reference audio"
+        }
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "balance": {
@@ -184,6 +231,23 @@
     "adapter": "api-key",
     "url": "https://console.volcengine.com/ark",
     "capabilities": ["영상 생성", "작업 상태 조회", "키체인 보관"],
+    "translations": {
+      "en": {
+        "capabilities": ["Generate video", "Check job status", "Store in Keychain"],
+        "inputFields": {
+          "duration": "Video duration (seconds)",
+          "resolution": "Resolution",
+          "ratio": "Aspect ratio"
+        },
+        "mediaRoles": {
+          "first_frame": "First frame",
+          "last_frame": "Last frame",
+          "reference_image": "Reference image",
+          "reference_video": "Reference video",
+          "reference_audio": "Reference audio"
+        }
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "billingConsole": {
@@ -282,6 +346,11 @@
     "adapter": "browser",
     "url": "http://127.0.0.1:8188",
     "capabilities": ["워크플로 실행", "결과 조회", "브라우저 열기"],
+    "translations": {
+      "en": {
+        "capabilities": ["Run a workflow", "View results", "Open browser"]
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "baseUrl": "http://127.0.0.1:8188",
@@ -314,6 +383,11 @@
     "adapter": "api-key",
     "url": "https://www.mureka.ai/",
     "capabilities": ["음악 생성", "작업 상태 조회", "잔액 조회"],
+    "translations": {
+      "en": {
+        "capabilities": ["Generate music", "Check job status", "Read balance"]
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "baseUrl": "https://api.mureka.ai",
@@ -357,6 +431,11 @@
     "adapter": "subscription",
     "url": "https://claude.ai/",
     "capabilities": ["구독 실행"],
+    "translations": {
+      "en": {
+        "capabilities": ["Run with subscription"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -365,6 +444,11 @@
     "adapter": "subscription",
     "url": "https://chatgpt.com/",
     "capabilities": ["구독 실행"],
+    "translations": {
+      "en": {
+        "capabilities": ["Run with subscription"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -373,6 +457,12 @@
     "adapter": "browser",
     "url": "https://chatgpt.com/",
     "capabilities": ["웹 대화 열기"],
+    "translations": {
+      "en": {
+        "name": "ChatGPT Web",
+        "capabilities": ["Open web chat"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -381,6 +471,11 @@
     "adapter": "browser",
     "url": "https://www.figma.com/files/",
     "capabilities": ["브라우저 열기"],
+    "translations": {
+      "en": {
+        "capabilities": ["Open browser"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -388,7 +483,12 @@
     "name": "Gemini",
     "url": "https://aistudio.google.com/",
     "adapter": "api-key",
-    "capabilities": ["윤문 실행", "키 보관"],
+    "capabilities": ["키 보관"],
+    "translations": {
+      "en": {
+        "capabilities": ["Store key"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -397,6 +497,11 @@
     "url": "https://www.pinterest.com/",
     "adapter": "browser",
     "capabilities": ["레퍼런스 탐색", "브라우저 열기"],
+    "translations": {
+      "en": {
+        "capabilities": ["Browse references", "Open browser"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -405,6 +510,12 @@
     "url": "https://www.facebook.com/ads/library/",
     "adapter": "browser",
     "capabilities": ["광고 레퍼런스 탐색", "브라우저 열기"],
+    "translations": {
+      "en": {
+        "name": "Meta Ad Library",
+        "capabilities": ["Browse ad references", "Open browser"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -413,6 +524,12 @@
     "url": "https://adstransparency.google.com/",
     "adapter": "browser",
     "capabilities": ["광고 레퍼런스 탐색", "브라우저 열기"],
+    "translations": {
+      "en": {
+        "name": "Google Ads Transparency Center",
+        "capabilities": ["Browse ad references", "Open browser"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -421,6 +538,12 @@
     "adapter": "password",
     "url": "https://passwords.google.com/",
     "capabilities": ["키체인 보관", "브라우저 CSV 가져오기"],
+    "translations": {
+      "en": {
+        "name": "Saved passwords",
+        "capabilities": ["Store in Keychain", "Import browser CSV"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -429,6 +552,12 @@
     "adapter": "local",
     "url": "app://git-profiles",
     "capabilities": ["조직별 Git 작성자·계정 조회"],
+    "translations": {
+      "en": {
+        "name": "Git profiles",
+        "capabilities": ["View Git authors and accounts by organization"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -437,6 +566,12 @@
     "adapter": "local",
     "url": "app://system-status",
     "capabilities": ["디스크·메모리·배터리 조회"],
+    "translations": {
+      "en": {
+        "name": "System status",
+        "capabilities": ["Check disk, memory and battery"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -445,6 +580,18 @@
     "adapter": "local",
     "url": "app://keep-awake",
     "capabilities": ["잠자기 방지 상태", "Mac만 깨우기", "화면도 켜두기", "1시간 유지", "끄기"],
+    "translations": {
+      "en": {
+        "name": "Keep awake",
+        "capabilities": [
+          "Check keep awake status",
+          "Keep Mac awake",
+          "Keep display on too",
+          "Keep for one hour",
+          "Turn off"
+        ]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -453,6 +600,11 @@
     "adapter": "api-key",
     "url": "https://api.slack.com/apps",
     "capabilities": ["멘션·DM 수집", "키체인 보관"],
+    "translations": {
+      "en": {
+        "capabilities": ["Collect mentions and DMs", "Store in Keychain"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -466,6 +618,16 @@
       "오늘 메일 수집",
       "키체인 자동 갱신"
     ],
+    "translations": {
+      "en": {
+        "capabilities": [
+          "Sign in with Google OAuth",
+          "Read-only Gmail access",
+          "Collect today's mail",
+          "Automatically refresh credentials in Keychain"
+        ]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -478,6 +640,15 @@
       "일정 조회 · 권한 승인 시 추가·수정·삭제",
       "오늘 일정 브리핑"
     ],
+    "translations": {
+      "en": {
+        "capabilities": [
+          "Sign in with Google OAuth",
+          "View events and add, edit or delete them with permission",
+          "Brief me on today's events"
+        ]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -486,6 +657,11 @@
     "adapter": "api-key",
     "url": "https://www.notion.so/profile/integrations",
     "capabilities": ["지정 페이지 댓글 수집", "키체인 보관"],
+    "translations": {
+      "en": {
+        "capabilities": ["Collect comments from a specified page", "Store in Keychain"]
+      }
+    },
     "schemaVersion": 1
   },
   {
@@ -494,7 +670,13 @@
     "name": "기타 API 키",
     "adapter": "api-key",
     "url": "https://localhost",
-    "capabilities": ["금고 보관 · 실행 연결 별도"]
+    "capabilities": ["금고 보관 · 실행 연결 별도"],
+    "translations": {
+      "en": {
+        "name": "Other API keys",
+        "capabilities": ["Store in Vault \u00b7 Connect separately to run"]
+      }
+    }
   },
   {
     "schemaVersion": 1,
@@ -502,7 +684,12 @@
     "name": "Telegram",
     "adapter": "subscription",
     "url": "https://my.telegram.org",
-    "capabilities": ["선택한 대화 조회", "common-channel 메시지 전송"]
+    "capabilities": ["선택한 대화 조회", "common-channel 메시지 전송"],
+    "translations": {
+      "en": {
+        "capabilities": ["View selected chats", "Send common-channel messages"]
+      }
+    }
   },
   {
     "id": "sentry",
@@ -510,6 +697,11 @@
     "adapter": "api-key",
     "url": "https://sentry.io/",
     "capabilities": ["프로젝트 조회", "오류·발생 횟수 조회"],
+    "translations": {
+      "en": {
+        "capabilities": ["List projects", "View errors and occurrence counts"]
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "baseUrl": "https://sentry.io",
@@ -533,6 +725,14 @@
     "adapter": "api-key",
     "url": "https://clarity.microsoft.com/",
     "capabilities": ["최근 24시간 사용자 행동 지표", "분노 클릭·스크롤·방문 지표"],
+    "translations": {
+      "en": {
+        "capabilities": [
+          "User behavior metrics for the last 24 hours",
+          "Rage click, scroll and visit metrics"
+        ]
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "baseUrl": "https://www.clarity.ms",
@@ -557,6 +757,11 @@
     "adapter": "api-key",
     "url": "https://typesafe.ai/",
     "capabilities": ["브라우저 다음 동작 판단", "동작·대상 동시 선택"],
+    "translations": {
+      "en": {
+        "capabilities": ["Decide the next browser action", "Choose the action and target together"]
+      }
+    },
     "api": {
       "billingConsole": {
         "url": "https://console.typesafe.ai/settings/billing",
@@ -577,6 +782,11 @@
     "adapter": "api-key",
     "url": "https://platform.deepseek.com",
     "capabilities": ["모델 조회", "키체인 보관"],
+    "translations": {
+      "en": {
+        "capabilities": ["List models", "Store in Keychain"]
+      }
+    },
     "schemaVersion": 1,
     "api": {
       "balance": {

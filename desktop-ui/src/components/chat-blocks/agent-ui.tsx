@@ -1,4 +1,3 @@
-import { ErrorLine } from "@/components/ui/error-line";
 import { agentUiCatalog, parseAgentUi, requestFromUi } from "@/lib/agent-ui-catalog";
 import { attemptSync } from "@/lib/attempt";
 import { formatNumber } from "@/lib/format";
@@ -11,6 +10,7 @@ import { Input } from "../ui/input";
 import { Select } from "../ui/select";
 import { StatusBadge } from "../ui/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { AgentUiPending, InsertedNote, StepStateLabel, stepMarks } from "./agent-ui-notes";
 import { ChatBot } from "./bot";
 import { ChatBotTasks } from "./bot-tasks";
 import { ChatChart } from "./chart";
@@ -52,13 +52,6 @@ function formatCell(value: unknown) {
   if (typeof value === "number") return formatNumber(value);
   return value === undefined ? "" : String(value);
 }
-const stepStates: Record<"done" | "current" | "todo" | "failed", { label: string; mark?: string }> =
-  {
-    done: { label: "완료", mark: "✓" },
-    current: { label: "진행 중" },
-    todo: { label: "예정" },
-    failed: { label: "실패", mark: "!" },
-  };
 const { registry } = defineRegistry(agentUiCatalog, {
   components: {
     Stack: ({ props, children }) => (
@@ -238,13 +231,13 @@ const { registry } = defineRegistry(agentUiCatalog, {
         {withKeys(props.items, (it) => it.title).map(({ key, item: it }, i) => (
           <li key={key} className={it.status}>
             <span className="agent-ui-step-mark" aria-hidden="true">
-              {stepStates[it.status].mark ?? i + 1}
+              {stepMarks[it.status] ?? i + 1}
             </span>
             <div>
               <strong>{it.title}</strong>
               {it.detail && <small>{it.detail}</small>}
             </div>
-            <span className="sr-only">{stepStates[it.status].label}</span>
+            <StepStateLabel status={it.status} />
           </li>
         ))}
       </ol>
@@ -304,9 +297,7 @@ const { registry } = defineRegistry(agentUiCatalog, {
               {o.label}
             </Button>
           ))}
-          {picked && (
-            <output data-inline="small">입력창에 넣었어요. 확인하고 전송해 주세요.</output>
-          )}
+          {picked && <InsertedNote />}
         </div>
       );
     },
@@ -332,9 +323,7 @@ const { registry } = defineRegistry(agentUiCatalog, {
           >
             {props.label}
           </Button>
-          {inserted && (
-            <output data-inline="small">입력창에 넣었어요. 내용을 확인하고 전송해 주세요.</output>
-          )}
+          {inserted && <InsertedNote withValues />}
         </div>
       );
     },
@@ -359,18 +348,13 @@ export function ChatAgentUi({
                 { label: e.props.label as string, value: (e.props.initial as string) || "" },
               ]),
           );
-          return { spec, initial, error: "" };
+          return { spec, initial };
         },
-        () => ({
-          spec: null,
-          initial: {},
-          error:
-            "화면 구성을 확인하고 있어요. 작성이 끝난 뒤에도 표시되지 않으면 다시 작성해 달라고 요청해 주세요.",
-        }),
+        () => ({ spec: null, initial: {} }),
       ),
     [source],
   );
-  if (!parsed.spec) return <ErrorLine>{parsed.error}</ErrorLine>;
+  if (!parsed.spec) return <AgentUiPending />;
   return (
     <AgentUiContent
       key={source}

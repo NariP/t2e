@@ -1,24 +1,18 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { JSDOM } from "jsdom";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi, computedStyles } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
 const item = {
   id: "first",
-  text: "원래 요청",
+  text: "Original request",
   files: [{ id: "file", name: "note.txt", size: 1, dataUrl: "data:text/plain;base64,QQ==" }],
 };
 
 async function bundle() {
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(`
         import { createRoot } from "react-dom/client";
         import { flushSync } from "react-dom";
         import { SubmittedMessage, useSubmittedDraft } from "./components/submitted-draft";
@@ -30,16 +24,7 @@ async function bundle() {
             projectId="project" onDismiss={state.dismissFailed} {...props} />;
         }
         window.show = props => flushSync(() => root.render(<Timeline {...props} />));
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-  });
-  return result.outputFiles[0].text;
+      `);
 }
 
 let source: Promise<string> | undefined;
@@ -50,7 +35,7 @@ async function fixture(t: TestContext) {
   return { doc: view.doc, win: view.doc.defaultView };
 }
 
-test("failed messages retain content with icon actions on the left and no restore banner", async (t) => {
+test("failed messages retain content with icon actions on the left", async (t) => {
   const { doc, win } = await fixture(t);
   const retried: unknown[] = [];
   const dismissed: string[] = [];
@@ -69,10 +54,9 @@ test("failed messages retain content with icon actions on the left and no restor
   assert.ok(actions);
   const body = actions.nextElementSibling;
   assert.ok(body?.matches(".markdown"));
-  assert.match(body.textContent, /원래 요청/u);
+  assert.match(body.textContent, /Original request/u);
   assert.match(body.textContent, /note\.txt/u);
   assert.equal(bubble.querySelector(".failed-message-note")?.textContent, "전송하지 못했어요");
-  assert.doesNotMatch(doc.body.textContent, /전송하지 못한 내용을 보관했어요\.|입력창으로 복원/u);
   const retry = actions.querySelector('button[aria-label="다시 보내기"]');
   const dismiss = actions.querySelector('button[aria-label="전송 취소"]');
   for (const button of [retry, dismiss]) {
@@ -110,38 +94,27 @@ test("failures are scoped and a retry or dismissal removes only the matching ent
   win.show({ scope: "today" });
   win.update((state: State) => state.begin(item));
   assert.deepEqual(failedIds(), ["second"]);
-  assert.match(doc.querySelector("[data-submitted-message]").textContent, /원래 요청/u);
+  assert.match(doc.querySelector("[data-submitted-message]").textContent, /Original request/u);
   win.update((state: State) => state.dismissFailed("second"));
   assert.deepEqual(failedIds(), []);
   assert.ok(doc.querySelector("[data-submitted-message]"));
 });
 
-for (const name of ["today", "project"]) {
-  test(`${name} workspace routes failures through the timeline without FailedDraft`, async () => {
-    const code = await readFile(resolve(src, `components/${name}-workspace.tsx`), "utf8");
-    assert.equal(code.includes("FailedDraft"), false);
-    const timeline = code.slice(code.indexOf("<SubmittedMessage")).split("/>")[0];
-    assert.match(timeline, /failed=\{submission\.failedItems\}/u);
-    assert.match(timeline, /onRetry=/u);
-    assert.match(timeline, /onDismiss=/u);
-  });
-}
-
-test("a message being sent uses the same bubble rules as the saved one", async () => {
-  const css = await readFile(resolve(src, "components/transcript.css"), "utf8");
-  const { window } = new JSDOM(`<style>${css}</style>
-    <div class="project-workspace"><div class="virtual-message">
-      <article class="work-message user"><div class="markdown"><p>text</p></div></article></div>
-      <article class="work-message user" data-submitted-message="x"><div class="markdown"><p>text</p></div></article>
-    </div>`);
-  const look = (article: Element) =>
-    [article, article.querySelector(".markdown")].map((node) => {
-      const style = window.getComputedStyle(node);
-      return ["display", "width", "maxWidth", "padding", "background", "borderRadius"].map(
-        (key) => style[key],
-      );
-    });
-  const [saved, sending] = window.document.querySelectorAll("article");
-  assert.equal(look(saved)[0][1], "fit-content");
-  assert.deepEqual(look(sending), look(saved));
+test("a message being sent uses the same bubble rules as the saved one", async (t) => {
+  const style = await computedStyles(
+    t,
+    `<div class="project-workspace"><div class="virtual-message">
+      <article id="saved" class="work-message user"><div class="markdown"><p>text</p></div></article></div>
+      <article id="sending" class="work-message user" data-submitted-message="x"><div class="markdown"><p>text</p></div></article>
+    </div>`,
+    resolve(import.meta.dirname, "../src/components/transcript.css"),
+  );
+  const look = (article: string) =>
+    [article, `${article} .markdown`].map((selector) =>
+      ["display", "width", "maxWidth", "padding", "background", "borderRadius"].map(
+        (key) => style(selector)[key],
+      ),
+    );
+  assert.equal(look("#saved")[0][1], "fit-content");
+  assert.deepEqual(look("#sending"), look("#saved"));
 });

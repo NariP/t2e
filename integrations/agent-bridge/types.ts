@@ -20,6 +20,8 @@ export interface ApiConfig {
 }
 export interface ApiUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 
+export interface SkillTag { name: string; insert: string }
+
 export interface RunConfig {
   api?: ApiConfig;
   cwd?: string;
@@ -28,6 +30,7 @@ export interface RunConfig {
   context?: string;
   systemHint?: string;
   attachments?: Attachment[];
+  skills?: SkillTag[];
   provider?: string;
   model?: string | null;
   effort?: string | null;
@@ -42,6 +45,7 @@ export interface RunConfig {
   allowedSkills?: string[];
   allowedMcps?: string[];
   appTools?: boolean;
+  overlay?: boolean;
   actions?: string[];
   tools?: ToolDeclaration[];
   agyPath?: string;
@@ -50,20 +54,21 @@ export interface RunConfig {
   runId?: string;
   devServerRoot?: string;
   org?: string;
+  allOrganizations?: boolean;
+  language?: string;
+  languagePack?: Record<string, string>;
   claudePath?: string;
   codexPath?: string;
-  packet?: unknown;
   codexStorageRoot?: string;
   runnerProfileId?: string;
   runnerProfileDir?: string;
   runnerProfileDirs?: Partial<Record<'claude' | 'codex' | 'gemini', string>>;
   allowActions?: string[];
   workDirs?: string[];
-  catalog?: boolean;
-  limits?: boolean;
-  capabilities?: boolean;
   contextRevision?: unknown;
   contextUpdate?: string;
+  foundFiles?: { name: string; path: string; kind: string }[];
+  untrustedContext?: { appName: string; bundleId: string; windowTitle: string; windowId: string | null; pid: number; windows?: { appName: string; bundleId: string; windowTitle: string }[] };
   conversationHistory?: unknown;
   givenHelp?: Record<string, string>;
 }
@@ -122,16 +127,6 @@ export interface Attachment {
   path: string;
   mime: string;
 }
-export interface LimitWindow {
-  usedPercent: number;
-  windowDurationMins: number;
-  resetsAt: number | null;
-}
-export interface LimitBucket {
-  limitName: string;
-  primary: LimitWindow | null;
-  secondary?: LimitWindow | null;
-}
 
 export interface AskReply {
   allow: boolean;
@@ -142,13 +137,6 @@ export interface AskReply {
 export type Ask = (kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
 
 export type AppRequest = (action: string, input: unknown, timeoutMs?: number) => Promise<unknown>;
-
-export interface HistoryMessage {
-  id: string;
-  role: string;
-  text: string;
-  attachments: unknown[];
-}
 
 export interface ToolEvent {
   tool_name: string;

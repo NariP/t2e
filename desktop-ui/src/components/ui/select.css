@@ -46,6 +46,12 @@
   background: transparent;
   padding: 6px 8px;
 }
+.select-small {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+  line-height: 20px;
+}
 .select-content {
   z-index: 100;
   min-width: var(--radix-select-trigger-width);

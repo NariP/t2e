@@ -1,6 +1,6 @@
 use crate::profile::ProfileRoot;
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::OpenFlags;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,7 +18,8 @@ type Result<T> = std::result::Result<T, String>;
 const SECTION: &str = "browser-chrome-import";
 const WINDOWS_EPOCH: i64 = 11_644_473_600;
 
-#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     id: String,
     label: String,
@@ -150,7 +151,8 @@ struct Row {
 }
 fn read_rows(path: &Path, now: i64) -> Result<(i64, Vec<Row>, usize)> {
     let fail = |_| "Chrome logins are unreadable. Quit Chrome and try again.".to_string();
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
+    let db =
+        crate::sqlite::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
     db.busy_timeout(Duration::from_secs(3)).map_err(fail)?;
     let version: i64 = db
         .query_row(
@@ -334,7 +336,8 @@ fn replace(store: &mut impl CookieStore, cookies: &[Cookie]) -> Result<()> {
     })
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Imported {
     imported: usize,
     sites: usize,
@@ -396,19 +399,34 @@ fn listing(app: &AppHandle, org: &str, root: &Path) -> Result<Value> {
         remembered(&app.state::<ProfileRoot>(), org).filter(|id| rows.iter().any(|p| &p.id == id));
     Ok(json!({"profiles":rows,"remembered":saved}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportProfiles {
+    profiles: Vec<Profile>,
+    remembered: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ChromeImportReply {
+    Profiles(ImportProfiles),
+    Imported(Imported),
+}
+
 #[tauri::command]
 pub async fn browser_chrome_import(
     app: AppHandle,
     webview: Webview,
     org: String,
     action: Action,
-) -> Result<Value> {
+) -> Result<ChromeImportReply> {
     if webview.label() != "main" {
         return Err("Import Chrome logins from the t2e window.".into());
     }
     super::scope(&app, &org)?;
     let root = chrome_root()?;
-    match action {
+    let reply = match action {
         Action::Profiles {} => {
             tauri::async_runtime::spawn_blocking(move || listing(&app, &org, &root))
                 .await
@@ -438,12 +456,13 @@ pub async fn browser_chrome_import(
         })
         .await
         .map_err(|e| e.to_string())?,
-    }
+    }?;
+    serde_json::from_value(reply).map_err(crate::err)
 }
 #[cfg(target_os = "macos")]
 fn run_import(app: &AppHandle, org: &str, root: &Path, profile: &str) -> Result<Value> {
     let mut store = native::OrganizationStore::open(app, super::scope(app, org)?)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let profile_root = app.state::<ProfileRoot>();
     let result = import(
         root,

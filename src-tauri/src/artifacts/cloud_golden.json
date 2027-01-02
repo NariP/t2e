@@ -1,0 +1,2493 @@
+{
+  "google": [
+    {
+      "case": "run status",
+      "result": {
+        "ok": [
+          {
+            "actions": [],
+            "id": "s1",
+            "state": "CONDITION_SUCCEEDED",
+            "title": "s1"
+          },
+          {
+            "actions": [],
+            "id": "s2",
+            "state": null,
+            "title": "s2"
+          }
+        ]
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://run.googleapis.com/v2/projects/p1/locations/us-central1/services"
+        }
+      ]
+    },
+    {
+      "case": "run empty",
+      "result": {
+        "ok": []
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://run.googleapis.com/v2/projects/p1/locations/us-central1/services"
+        }
+      ]
+    },
+    {
+      "case": "compute status",
+      "result": {
+        "ok": [
+          {
+            "actions": [],
+            "id": "1",
+            "state": "RUNNING",
+            "title": "vm"
+          },
+          {
+            "actions": [],
+            "id": "2",
+            "state": "",
+            "title": "db"
+          }
+        ]
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://compute.googleapis.com/compute/v1/projects/p1/aggregated/instances"
+        }
+      ]
+    },
+    {
+      "case": "build status",
+      "result": {
+        "ok": [
+          {
+            "actions": [
+              "approve",
+              "reject"
+            ],
+            "id": "b1",
+            "state": "PENDING",
+            "title": "b1",
+            "version": "t1"
+          }
+        ]
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://cloudbuild.googleapis.com/v1/projects/p1/locations/global/builds?filter=status%3DPENDING&pageSize=100"
+        }
+      ]
+    },
+    {
+      "case": "build approve",
+      "result": {
+        "ok": {
+          "name": "operation"
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://cloudbuild.googleapis.com/v1/projects/p1/locations/global/builds/b1"
+        },
+        {
+          "body": {
+            "approvalResult": {
+              "decision": "APPROVED"
+            }
+          },
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://cloudbuild.googleapis.com/v1/projects/p1/locations/global/builds/b1:approve"
+        }
+      ]
+    },
+    {
+      "case": "build reject",
+      "result": {
+        "ok": {
+          "name": "operation"
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://cloudbuild.googleapis.com/v1/projects/p1/locations/global/builds/b1"
+        },
+        {
+          "body": {
+            "approvalResult": {
+              "decision": "REJECTED"
+            }
+          },
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://cloudbuild.googleapis.com/v1/projects/p1/locations/global/builds/b1:approve"
+        }
+      ]
+    },
+    {
+      "case": "build already decided",
+      "result": {
+        "err": "The build is no longer awaiting this decision."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://cloudbuild.googleapis.com/v1/projects/p1/locations/global/builds/b1"
+        }
+      ]
+    },
+    {
+      "case": "build version changed",
+      "result": {
+        "err": "The build is no longer awaiting this decision."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://cloudbuild.googleapis.com/v1/projects/p1/locations/global/builds/b1"
+        }
+      ]
+    },
+    {
+      "case": "build another id",
+      "result": {
+        "err": "The build is no longer awaiting this decision."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://cloudbuild.googleapis.com/v1/projects/p1/locations/global/builds/b2"
+        }
+      ]
+    },
+    {
+      "case": "build unsafe id",
+      "result": {
+        "err": "Select a deployment resource."
+      },
+      "sent": []
+    }
+  ],
+  "regional": [
+    {
+      "case": "instances",
+      "result": {
+        "ok": [
+          {
+            "actions": [],
+            "id": "i1",
+            "state": "RUNNING",
+            "title": "vm"
+          }
+        ]
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": true,
+          "url": "https://iaas.us-ashburn-1.oraclecloud.com/20160918/instances/ocid1.compartment.x"
+        }
+      ]
+    },
+    {
+      "case": "pipeline status",
+      "result": {
+        "ok": [
+          {
+            "actions": [
+              "release"
+            ],
+            "id": "ocid1.pipeline.x",
+            "state": "ACTIVE",
+            "title": "Ship"
+          }
+        ]
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": true,
+          "url": "https://devops.us-ashburn-1.oci.oraclecloud.com/20210630/deployPipelines/ocid1.pipeline.x"
+        }
+      ]
+    },
+    {
+      "case": "pipeline swapped",
+      "result": {
+        "err": "Oracle pipeline is unavailable."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": true,
+          "url": "https://devops.us-ashburn-1.oci.oraclecloud.com/20210630/deployPipelines/ocid1.pipeline.x"
+        }
+      ]
+    },
+    {
+      "case": "pipeline release",
+      "result": {
+        "ok": {
+          "data": {
+            "id": "d1"
+          }
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": true,
+          "url": "https://devops.us-ashburn-1.oci.oraclecloud.com/20210630/deployPipelines/ocid1.pipeline.x"
+        },
+        {
+          "body": {
+            "pipelineId": "ocid1.pipeline.x"
+          },
+          "method": "POST",
+          "regionalCli": true,
+          "url": "https://devops.us-ashburn-1.oci.oraclecloud.com/20210630/deployPipelines/ocid1.pipeline.x"
+        }
+      ]
+    },
+    {
+      "case": "pipeline inactive",
+      "result": {
+        "err": "Oracle pipeline is not active."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": true,
+          "url": "https://devops.us-ashburn-1.oci.oraclecloud.com/20210630/deployPipelines/ocid1.pipeline.x"
+        }
+      ]
+    },
+    {
+      "case": "pipeline another id",
+      "result": {
+        "err": "Oracle pipeline is not active."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": true,
+          "url": "https://devops.us-ashburn-1.oci.oraclecloud.com/20210630/deployPipelines/ocid1.pipeline.x"
+        }
+      ]
+    },
+    {
+      "case": "pipeline swapped before release",
+      "result": {
+        "err": "Oracle pipeline is unavailable."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": true,
+          "url": "https://devops.us-ashburn-1.oci.oraclecloud.com/20210630/deployPipelines/ocid1.pipeline.x"
+        }
+      ]
+    },
+    {
+      "case": "pipeline without id",
+      "result": {
+        "err": "Select a deployment resource."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": true,
+          "url": "https://devops.us-ashburn-1.oci.oraclecloud.com/20210630/deployPipelines/ocid1.pipeline.x"
+        }
+      ]
+    }
+  ],
+  "releases": [
+    {
+      "case": "release status",
+      "result": {
+        "ok": [
+          {
+            "actions": [
+              "redeploy",
+              "promote"
+            ],
+            "id": "dpl_1",
+            "project": "prj_1",
+            "state": "READY",
+            "title": "site",
+            "version": 100
+          }
+        ]
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v6/deployments?projectId=prj_1&limit=30&teamId=team_9"
+        }
+      ]
+    },
+    {
+      "case": "release status without a team",
+      "result": {
+        "ok": [
+          {
+            "actions": [
+              "redeploy",
+              "promote"
+            ],
+            "id": "dpl_1",
+            "project": "prj_1",
+            "state": "READY",
+            "title": "site",
+            "version": 100
+          }
+        ]
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v6/deployments?projectId=prj_1&limit=30"
+        }
+      ]
+    },
+    {
+      "case": "release project missing",
+      "result": {
+        "err": "Vercel project is unavailable."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        }
+      ]
+    },
+    {
+      "case": "redeploy preview",
+      "result": {
+        "ok": {
+          "id": "dpl_2"
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments/dpl_1?teamId=team_9"
+        },
+        {
+          "body": {
+            "deploymentId": "dpl_1",
+            "meta": {
+              "action": "redeploy"
+            },
+            "name": "Site"
+          },
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments?teamId=team_9"
+        }
+      ]
+    },
+    {
+      "case": "redeploy production",
+      "result": {
+        "ok": {
+          "id": "dpl_2"
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments/dpl_1"
+        },
+        {
+          "body": {
+            "deploymentId": "dpl_1",
+            "meta": {
+              "action": "redeploy"
+            },
+            "name": "site",
+            "target": "production"
+          },
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments"
+        }
+      ]
+    },
+    {
+      "case": "promote preview",
+      "result": {
+        "ok": {
+          "id": "dpl_2"
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments/dpl_1"
+        },
+        {
+          "body": {
+            "deploymentId": "dpl_1",
+            "meta": {
+              "action": "promote"
+            },
+            "name": "site",
+            "target": "production"
+          },
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments"
+        }
+      ]
+    },
+    {
+      "case": "promote production",
+      "result": {
+        "ok": {
+          "id": "dpl_2"
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments/dpl_1?teamId=team_9"
+        },
+        {
+          "body": {},
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v10/projects/prj_1/promote/dpl_1?teamId=team_9"
+        }
+      ]
+    },
+    {
+      "case": "release version changed",
+      "result": {
+        "err": "Vercel deployment changed after review."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments/dpl_1?teamId=team_9"
+        }
+      ]
+    },
+    {
+      "case": "release other project",
+      "result": {
+        "err": "Vercel deployment changed after review."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments/dpl_1?teamId=team_9"
+        }
+      ]
+    },
+    {
+      "case": "release moved project",
+      "result": {
+        "err": "Vercel deployment changed after review."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments/dpl_1?teamId=team_9"
+        }
+      ]
+    },
+    {
+      "case": "release another id",
+      "result": {
+        "err": "Vercel deployment changed after review."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v13/deployments/dpl_1?teamId=team_9"
+        }
+      ]
+    },
+    {
+      "case": "release unsafe id",
+      "result": {
+        "err": "Select a deployment resource."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects/site"
+        }
+      ]
+    }
+  ],
+  "resources": [
+    {
+      "case": "repositories",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "octo/app",
+              "name": "octo/app",
+              "status": "Private"
+            },
+            {
+              "id": "Other/site",
+              "name": "Other/site",
+              "status": "Public"
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": {
+            "scope": ""
+          },
+          "method": "CLI-GITHUB",
+          "regionalCli": false,
+          "url": "https://api.github.com/user/repos"
+        }
+      ]
+    },
+    {
+      "case": "repositories of one owner",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "octo/app",
+              "name": "octo/app",
+              "status": "Private"
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": {
+            "scope": "OCTO"
+          },
+          "method": "CLI-GITHUB",
+          "regionalCli": false,
+          "url": "https://api.github.com/user/repos"
+        }
+      ]
+    },
+    {
+      "case": "unsafe scope",
+      "result": {
+        "err": "Invalid resource scope."
+      },
+      "sent": []
+    },
+    {
+      "case": "projects capped",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "p0",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p1",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p2",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p3",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p4",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p5",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p6",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p7",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p8",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p9",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p10",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p11",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p12",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p13",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p14",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p15",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p16",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p17",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p18",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p19",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p20",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p21",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p22",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p23",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p24",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p25",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p26",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p27",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p28",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p29",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p30",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p31",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p32",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p33",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p34",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p35",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p36",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p37",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p38",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p39",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p40",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p41",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p42",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p43",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p44",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p45",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p46",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p47",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p48",
+              "name": "N",
+              "status": "ACTIVE"
+            },
+            {
+              "id": "p49",
+              "name": "N",
+              "status": "ACTIVE"
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": {
+            "scope": ""
+          },
+          "method": "CLI-GCP",
+          "regionalCli": false,
+          "url": "https://cloudresourcemanager.googleapis.com/v1/projects"
+        }
+      ]
+    },
+    {
+      "case": "one project",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "p3",
+              "name": "N",
+              "status": "ACTIVE"
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": {
+            "scope": "p3"
+          },
+          "method": "CLI-GCP",
+          "regionalCli": false,
+          "url": "https://cloudresourcemanager.googleapis.com/v1/projects"
+        }
+      ]
+    },
+    {
+      "case": "team projects",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "v1",
+              "name": "Site",
+              "status": "nextjs"
+            },
+            {
+              "id": "v2",
+              "name": "Bare",
+              "status": ""
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": {
+            "scope": "team-one"
+          },
+          "method": "CLI-VERCEL",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects"
+        }
+      ]
+    },
+    {
+      "case": "bare project list",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "v1",
+              "name": "Site",
+              "status": ""
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": {
+            "scope": ""
+          },
+          "method": "CLI-VERCEL",
+          "regionalCli": false,
+          "url": "https://api.vercel.com/v9/projects"
+        }
+      ]
+    },
+    {
+      "case": "compartments",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "c1",
+              "name": "C",
+              "status": "ACTIVE"
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": {
+            "scope": "ocid1.tenancy.oc1..x"
+          },
+          "method": "CLI-ORACLE",
+          "regionalCli": false,
+          "url": "https://cloud.oracle.com/compartments"
+        }
+      ]
+    },
+    {
+      "case": "compartments without a list",
+      "result": {
+        "err": "Unexpected resource list from this service."
+      },
+      "sent": [
+        {
+          "body": {
+            "scope": "ocid1.compartment.x"
+          },
+          "method": "CLI-ORACLE",
+          "regionalCli": false,
+          "url": "https://cloud.oracle.com/compartments"
+        }
+      ]
+    },
+    {
+      "case": "compartments elsewhere",
+      "result": {
+        "err": "Choose a tenancy or compartment OCID."
+      },
+      "sent": []
+    },
+    {
+      "case": "compartments without a scope",
+      "result": {
+        "err": "Choose a tenancy or compartment OCID."
+      },
+      "sent": []
+    },
+    {
+      "case": "error projects",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "7",
+              "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+              "status": "rust"
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://sentry.io/api/0/organizations/work-team/projects/"
+        }
+      ]
+    },
+    {
+      "case": "error projects without a slug",
+      "result": {
+        "err": "Enter the Sentry organization slug as the resource scope."
+      },
+      "sent": []
+    },
+    {
+      "case": "error projects without a scope",
+      "result": {
+        "err": "Enter the Sentry organization slug as the resource scope."
+      },
+      "sent": []
+    },
+    {
+      "case": "metrics capped",
+      "result": {
+        "ok": {
+          "rows": [
+            {
+              "id": "m0/0/a",
+              "name": "m0 · a",
+              "status": "0"
+            },
+            {
+              "id": "m0/0/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/1/a",
+              "name": "m0 · a",
+              "status": "1"
+            },
+            {
+              "id": "m0/1/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/2/a",
+              "name": "m0 · a",
+              "status": "2"
+            },
+            {
+              "id": "m0/2/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/3/a",
+              "name": "m0 · a",
+              "status": "3"
+            },
+            {
+              "id": "m0/3/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/4/a",
+              "name": "m0 · a",
+              "status": "4"
+            },
+            {
+              "id": "m0/4/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/5/a",
+              "name": "m0 · a",
+              "status": "5"
+            },
+            {
+              "id": "m0/5/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/6/a",
+              "name": "m0 · a",
+              "status": "6"
+            },
+            {
+              "id": "m0/6/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/7/a",
+              "name": "m0 · a",
+              "status": "7"
+            },
+            {
+              "id": "m0/7/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/8/a",
+              "name": "m0 · a",
+              "status": "8"
+            },
+            {
+              "id": "m0/8/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/9/a",
+              "name": "m0 · a",
+              "status": "9"
+            },
+            {
+              "id": "m0/9/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/10/a",
+              "name": "m0 · a",
+              "status": "10"
+            },
+            {
+              "id": "m0/10/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/11/a",
+              "name": "m0 · a",
+              "status": "11"
+            },
+            {
+              "id": "m0/11/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/12/a",
+              "name": "m0 · a",
+              "status": "12"
+            },
+            {
+              "id": "m0/12/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/13/a",
+              "name": "m0 · a",
+              "status": "13"
+            },
+            {
+              "id": "m0/13/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/14/a",
+              "name": "m0 · a",
+              "status": "14"
+            },
+            {
+              "id": "m0/14/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/15/a",
+              "name": "m0 · a",
+              "status": "15"
+            },
+            {
+              "id": "m0/15/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/16/a",
+              "name": "m0 · a",
+              "status": "16"
+            },
+            {
+              "id": "m0/16/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/17/a",
+              "name": "m0 · a",
+              "status": "17"
+            },
+            {
+              "id": "m0/17/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/18/a",
+              "name": "m0 · a",
+              "status": "18"
+            },
+            {
+              "id": "m0/18/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m0/19/a",
+              "name": "m0 · a",
+              "status": "19"
+            },
+            {
+              "id": "m0/19/b",
+              "name": "m0 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/0/a",
+              "name": "m1 · a",
+              "status": "0"
+            },
+            {
+              "id": "m1/0/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/1/a",
+              "name": "m1 · a",
+              "status": "1"
+            },
+            {
+              "id": "m1/1/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/2/a",
+              "name": "m1 · a",
+              "status": "2"
+            },
+            {
+              "id": "m1/2/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/3/a",
+              "name": "m1 · a",
+              "status": "3"
+            },
+            {
+              "id": "m1/3/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/4/a",
+              "name": "m1 · a",
+              "status": "4"
+            },
+            {
+              "id": "m1/4/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/5/a",
+              "name": "m1 · a",
+              "status": "5"
+            },
+            {
+              "id": "m1/5/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/6/a",
+              "name": "m1 · a",
+              "status": "6"
+            },
+            {
+              "id": "m1/6/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/7/a",
+              "name": "m1 · a",
+              "status": "7"
+            },
+            {
+              "id": "m1/7/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/8/a",
+              "name": "m1 · a",
+              "status": "8"
+            },
+            {
+              "id": "m1/8/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/9/a",
+              "name": "m1 · a",
+              "status": "9"
+            },
+            {
+              "id": "m1/9/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/10/a",
+              "name": "m1 · a",
+              "status": "10"
+            },
+            {
+              "id": "m1/10/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/11/a",
+              "name": "m1 · a",
+              "status": "11"
+            },
+            {
+              "id": "m1/11/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/12/a",
+              "name": "m1 · a",
+              "status": "12"
+            },
+            {
+              "id": "m1/12/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/13/a",
+              "name": "m1 · a",
+              "status": "13"
+            },
+            {
+              "id": "m1/13/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/14/a",
+              "name": "m1 · a",
+              "status": "14"
+            },
+            {
+              "id": "m1/14/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/15/a",
+              "name": "m1 · a",
+              "status": "15"
+            },
+            {
+              "id": "m1/15/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/16/a",
+              "name": "m1 · a",
+              "status": "16"
+            },
+            {
+              "id": "m1/16/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/17/a",
+              "name": "m1 · a",
+              "status": "17"
+            },
+            {
+              "id": "m1/17/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/18/a",
+              "name": "m1 · a",
+              "status": "18"
+            },
+            {
+              "id": "m1/18/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m1/19/a",
+              "name": "m1 · a",
+              "status": "19"
+            },
+            {
+              "id": "m1/19/b",
+              "name": "m1 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/0/a",
+              "name": "m2 · a",
+              "status": "0"
+            },
+            {
+              "id": "m2/0/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/1/a",
+              "name": "m2 · a",
+              "status": "1"
+            },
+            {
+              "id": "m2/1/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/2/a",
+              "name": "m2 · a",
+              "status": "2"
+            },
+            {
+              "id": "m2/2/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/3/a",
+              "name": "m2 · a",
+              "status": "3"
+            },
+            {
+              "id": "m2/3/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/4/a",
+              "name": "m2 · a",
+              "status": "4"
+            },
+            {
+              "id": "m2/4/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/5/a",
+              "name": "m2 · a",
+              "status": "5"
+            },
+            {
+              "id": "m2/5/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/6/a",
+              "name": "m2 · a",
+              "status": "6"
+            },
+            {
+              "id": "m2/6/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/7/a",
+              "name": "m2 · a",
+              "status": "7"
+            },
+            {
+              "id": "m2/7/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/8/a",
+              "name": "m2 · a",
+              "status": "8"
+            },
+            {
+              "id": "m2/8/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/9/a",
+              "name": "m2 · a",
+              "status": "9"
+            },
+            {
+              "id": "m2/9/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/10/a",
+              "name": "m2 · a",
+              "status": "10"
+            },
+            {
+              "id": "m2/10/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/11/a",
+              "name": "m2 · a",
+              "status": "11"
+            },
+            {
+              "id": "m2/11/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/12/a",
+              "name": "m2 · a",
+              "status": "12"
+            },
+            {
+              "id": "m2/12/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/13/a",
+              "name": "m2 · a",
+              "status": "13"
+            },
+            {
+              "id": "m2/13/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/14/a",
+              "name": "m2 · a",
+              "status": "14"
+            },
+            {
+              "id": "m2/14/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/15/a",
+              "name": "m2 · a",
+              "status": "15"
+            },
+            {
+              "id": "m2/15/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/16/a",
+              "name": "m2 · a",
+              "status": "16"
+            },
+            {
+              "id": "m2/16/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/17/a",
+              "name": "m2 · a",
+              "status": "17"
+            },
+            {
+              "id": "m2/17/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/18/a",
+              "name": "m2 · a",
+              "status": "18"
+            },
+            {
+              "id": "m2/18/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m2/19/a",
+              "name": "m2 · a",
+              "status": "19"
+            },
+            {
+              "id": "m2/19/b",
+              "name": "m2 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/0/a",
+              "name": "m3 · a",
+              "status": "0"
+            },
+            {
+              "id": "m3/0/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/1/a",
+              "name": "m3 · a",
+              "status": "1"
+            },
+            {
+              "id": "m3/1/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/2/a",
+              "name": "m3 · a",
+              "status": "2"
+            },
+            {
+              "id": "m3/2/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/3/a",
+              "name": "m3 · a",
+              "status": "3"
+            },
+            {
+              "id": "m3/3/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/4/a",
+              "name": "m3 · a",
+              "status": "4"
+            },
+            {
+              "id": "m3/4/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/5/a",
+              "name": "m3 · a",
+              "status": "5"
+            },
+            {
+              "id": "m3/5/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/6/a",
+              "name": "m3 · a",
+              "status": "6"
+            },
+            {
+              "id": "m3/6/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/7/a",
+              "name": "m3 · a",
+              "status": "7"
+            },
+            {
+              "id": "m3/7/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/8/a",
+              "name": "m3 · a",
+              "status": "8"
+            },
+            {
+              "id": "m3/8/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/9/a",
+              "name": "m3 · a",
+              "status": "9"
+            },
+            {
+              "id": "m3/9/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/10/a",
+              "name": "m3 · a",
+              "status": "10"
+            },
+            {
+              "id": "m3/10/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/11/a",
+              "name": "m3 · a",
+              "status": "11"
+            },
+            {
+              "id": "m3/11/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/12/a",
+              "name": "m3 · a",
+              "status": "12"
+            },
+            {
+              "id": "m3/12/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/13/a",
+              "name": "m3 · a",
+              "status": "13"
+            },
+            {
+              "id": "m3/13/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/14/a",
+              "name": "m3 · a",
+              "status": "14"
+            },
+            {
+              "id": "m3/14/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/15/a",
+              "name": "m3 · a",
+              "status": "15"
+            },
+            {
+              "id": "m3/15/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/16/a",
+              "name": "m3 · a",
+              "status": "16"
+            },
+            {
+              "id": "m3/16/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/17/a",
+              "name": "m3 · a",
+              "status": "17"
+            },
+            {
+              "id": "m3/17/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/18/a",
+              "name": "m3 · a",
+              "status": "18"
+            },
+            {
+              "id": "m3/18/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m3/19/a",
+              "name": "m3 · a",
+              "status": "19"
+            },
+            {
+              "id": "m3/19/b",
+              "name": "m3 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/0/a",
+              "name": "m4 · a",
+              "status": "0"
+            },
+            {
+              "id": "m4/0/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/1/a",
+              "name": "m4 · a",
+              "status": "1"
+            },
+            {
+              "id": "m4/1/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/2/a",
+              "name": "m4 · a",
+              "status": "2"
+            },
+            {
+              "id": "m4/2/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/3/a",
+              "name": "m4 · a",
+              "status": "3"
+            },
+            {
+              "id": "m4/3/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/4/a",
+              "name": "m4 · a",
+              "status": "4"
+            },
+            {
+              "id": "m4/4/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/5/a",
+              "name": "m4 · a",
+              "status": "5"
+            },
+            {
+              "id": "m4/5/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/6/a",
+              "name": "m4 · a",
+              "status": "6"
+            },
+            {
+              "id": "m4/6/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/7/a",
+              "name": "m4 · a",
+              "status": "7"
+            },
+            {
+              "id": "m4/7/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/8/a",
+              "name": "m4 · a",
+              "status": "8"
+            },
+            {
+              "id": "m4/8/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/9/a",
+              "name": "m4 · a",
+              "status": "9"
+            },
+            {
+              "id": "m4/9/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/10/a",
+              "name": "m4 · a",
+              "status": "10"
+            },
+            {
+              "id": "m4/10/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/11/a",
+              "name": "m4 · a",
+              "status": "11"
+            },
+            {
+              "id": "m4/11/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/12/a",
+              "name": "m4 · a",
+              "status": "12"
+            },
+            {
+              "id": "m4/12/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/13/a",
+              "name": "m4 · a",
+              "status": "13"
+            },
+            {
+              "id": "m4/13/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/14/a",
+              "name": "m4 · a",
+              "status": "14"
+            },
+            {
+              "id": "m4/14/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/15/a",
+              "name": "m4 · a",
+              "status": "15"
+            },
+            {
+              "id": "m4/15/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/16/a",
+              "name": "m4 · a",
+              "status": "16"
+            },
+            {
+              "id": "m4/16/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/17/a",
+              "name": "m4 · a",
+              "status": "17"
+            },
+            {
+              "id": "m4/17/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/18/a",
+              "name": "m4 · a",
+              "status": "18"
+            },
+            {
+              "id": "m4/18/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            },
+            {
+              "id": "m4/19/a",
+              "name": "m4 · a",
+              "status": "19"
+            },
+            {
+              "id": "m4/19/b",
+              "name": "m4 · b",
+              "status": "1.5"
+            }
+          ]
+        }
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=1"
+        }
+      ]
+    },
+    {
+      "case": "metrics malformed",
+      "result": {
+        "err": "Unexpected resource list from this service."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=1"
+        }
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "case": "workflow status",
+      "result": {
+        "ok": [
+          {
+            "actions": [
+              "dispatch"
+            ],
+            "id": "12",
+            "state": "active",
+            "title": "Release"
+          },
+          {
+            "actions": [],
+            "id": "77",
+            "state": "waiting",
+            "title": "Ship"
+          },
+          {
+            "actions": [
+              "approve-environment",
+              "reject-environment"
+            ],
+            "environment": 5,
+            "id": "77",
+            "state": "waiting",
+            "title": "production",
+            "version": "abc"
+          },
+          {
+            "actions": [],
+            "id": "78",
+            "state": "completed",
+            "title": "Test"
+          }
+        ]
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/workflows?per_page=100"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs?per_page=30"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77/pending_deployments"
+        }
+      ]
+    },
+    {
+      "case": "dispatch",
+      "result": {
+        "ok": null
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/workflows/12"
+        },
+        {
+          "body": {
+            "ref": "release/v1.2"
+          },
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/workflows/12/dispatches"
+        }
+      ]
+    },
+    {
+      "case": "dispatch inactive",
+      "result": {
+        "err": "Workflow is no longer active."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/workflows/12"
+        }
+      ]
+    },
+    {
+      "case": "dispatch another workflow",
+      "result": {
+        "err": "Workflow is no longer active."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/workflows/12"
+        }
+      ]
+    },
+    {
+      "case": "dispatch option ref",
+      "result": {
+        "err": "Choose a valid workflow branch or tag."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/workflows/12"
+        }
+      ]
+    },
+    {
+      "case": "dispatch parent ref",
+      "result": {
+        "err": "Choose a valid workflow branch or tag."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/workflows/12"
+        }
+      ]
+    },
+    {
+      "case": "dispatch without ref",
+      "result": {
+        "err": "Choose a valid workflow branch or tag."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/workflows/12"
+        }
+      ]
+    },
+    {
+      "case": "dispatch by name",
+      "result": {
+        "err": "Select a GitHub Actions item."
+      },
+      "sent": []
+    },
+    {
+      "case": "dispatch without id",
+      "result": {
+        "err": "Select a deployment resource."
+      },
+      "sent": []
+    },
+    {
+      "case": "environment approve",
+      "result": {
+        "ok": []
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77/pending_deployments"
+        },
+        {
+          "body": {
+            "comment": "Reviewed in t2e",
+            "environment_ids": [
+              5
+            ],
+            "state": "approved"
+          },
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77/pending_deployments"
+        }
+      ]
+    },
+    {
+      "case": "environment reject",
+      "result": {
+        "ok": []
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77/pending_deployments"
+        },
+        {
+          "body": {
+            "comment": "Reviewed in t2e",
+            "environment_ids": [
+              5
+            ],
+            "state": "rejected"
+          },
+          "method": "POST",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77/pending_deployments"
+        }
+      ]
+    },
+    {
+      "case": "environment new commit",
+      "result": {
+        "err": "The workflow run changed after review."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77"
+        }
+      ]
+    },
+    {
+      "case": "environment run finished",
+      "result": {
+        "err": "The workflow run changed after review."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77"
+        }
+      ]
+    },
+    {
+      "case": "environment not a reviewer",
+      "result": {
+        "err": "This environment is no longer awaiting your review."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77/pending_deployments"
+        }
+      ]
+    },
+    {
+      "case": "environment unknown",
+      "result": {
+        "err": "This environment is no longer awaiting your review."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77/pending_deployments"
+        }
+      ]
+    },
+    {
+      "case": "environment missing",
+      "result": {
+        "err": "Choose an environment."
+      },
+      "sent": [
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "regionalCli": false,
+          "url": "https://api.github.com/repos/octo/app/actions/runs/77/pending_deployments"
+        }
+      ]
+    }
+  ]
+}

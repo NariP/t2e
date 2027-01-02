@@ -1,16 +1,11 @@
 use super::{err, Result};
-use chrono::{Datelike, Days, Local, NaiveTime, TimeZone, Timelike};
+use chrono::{Datelike, Days, NaiveTime, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 #[path = "proposal_tests.rs"]
 mod tests;
-
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS proposal_activity(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_activity_at ON proposal_activity(at);CREATE TABLE IF NOT EXISTS proposal_tool(id INTEGER PRIMARY KEY,org TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,connector TEXT NOT NULL,action TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_tool_at ON proposal_tool(at);CREATE TABLE IF NOT EXISTS proposal_data(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,org TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,spaces TEXT NOT NULL,action_names TEXT NOT NULL,UNIQUE(org,kind,fingerprint));CREATE TABLE IF NOT EXISTS proposal_scan(org TEXT PRIMARY KEY,day TEXT NOT NULL);CREATE TABLE IF NOT EXISTS proposal_card(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,proposal INTEGER NOT NULL REFERENCES today_proposals(id) ON DELETE CASCADE,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE);
-CREATE TABLE IF NOT EXISTS proposal_details(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,day TEXT NOT NULL,details TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);
-CREATE TABLE IF NOT EXISTS proposal_judgments(id INTEGER PRIMARY KEY,org TEXT NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,outcome TEXT NOT NULL,record TEXT NOT NULL,at INTEGER NOT NULL DEFAULT(unixepoch()));";
 
 const DIRECT_REQUEST: &str = "m.internal=0 AND m.role='user'
     AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=m.request)
@@ -19,14 +14,14 @@ const DIRECT_REQUEST: &str = "m.internal=0 AND m.role='user'
     AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=m.request)
     AND NOT EXISTS(SELECT 1 FROM restart_resume_links WHERE target=m.request)
     AND NOT EXISTS(SELECT 1 FROM runner_switches WHERE target=m.request)
-    AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=m.thread AND request=m.request)";
+    AND NOT EXISTS(SELECT 1 FROM followups WHERE thread_id=m.thread_id AND request=m.request)";
 
 pub(crate) fn last_words(db: &Connection, thread: &str) -> Result<Option<String>> {
     let last: Option<(String, bool)> = db
         .query_row(
             &format!(
                 "SELECT m.body,({DIRECT_REQUEST}) FROM messages m
-                 WHERE m.thread=? AND m.role='user' ORDER BY m.id DESC LIMIT 1"
+                 WHERE m.thread_id=? AND m.role='user' ORDER BY m.id DESC LIMIT 1"
             ),
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -39,7 +34,7 @@ pub(crate) fn last_words(db: &Connection, thread: &str) -> Result<Option<String>
 pub fn note(db: &Connection, id: i64, at: i64) -> Result<()> {
     let noted = db
         .execute(
-            &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
+            &format!("INSERT OR IGNORE INTO proposal_activity(message_id,at) SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
             params![id, at],
         )
         .map_err(err)?;
@@ -56,7 +51,7 @@ pub fn validate_context(
     thread: &str,
     project: Option<&str>,
 ) -> Result<()> {
-    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.kind='today' AND s.org='')) AND s.connected=1 AND t.archived=0 AND (CASE WHEN s.kind='project' THEN s.id ELSE NULL END) IS ?)",params![thread,org,project],|r|r.get(0)).map_err(err)?;
+    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.kind='today' AND s.org='')) AND s.connected=1 AND t.archived=0 AND (CASE WHEN s.kind='project' THEN s.id ELSE NULL END) IS ?)",params![thread,org,project],|r|r.get(0)).map_err(err)?;
     if ok {
         Ok(())
     } else {
@@ -71,7 +66,7 @@ pub fn record(
     action: &str,
     at: i64,
 ) -> Result<()> {
-    db.execute("INSERT INTO proposal_tool(org,thread,connector,action,at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.org='')))",params![org,thread,connector,action,at,thread,org]).map_err(err)?;
+    db.execute("INSERT INTO proposal_tool(org,thread_id,connector,action,at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.org='')))",params![org,thread,connector,action,at,thread,org]).map_err(err)?;
     Ok(())
 }
 #[derive(Debug)]
@@ -85,16 +80,14 @@ struct Work {
 }
 const LONG_PROMPT_WORDS: usize = 12;
 const INTENT_WORDS: usize = 12;
-const PARTICLES: [&str; 14] = [
-    "에서", "으로", "에게", "까지", "부터", "을", "를", "이", "가", "은", "는", "로", "에", "도",
-];
 fn intent(words: &[String]) -> BTreeSet<String> {
+    let particles = crate::language::words("intent_particles");
     let mut seen = BTreeSet::new();
     for word in words {
-        let stem = PARTICLES
+        let stem = particles
             .iter()
             .find_map(|p| {
-                word.strip_suffix(p)
+                word.strip_suffix(*p)
                     .filter(|rest| rest.chars().count() >= 2)
             })
             .unwrap_or(word);
@@ -131,7 +124,7 @@ fn tokens(text: &str) -> Vec<String> {
 }
 fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> {
     let mut result = Vec::new();
-    let mut q=db.prepare(&format!("SELECT t.space,a.at,substr(m.body,1,1024),m.id FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE (CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END)=? AND s.connected=1 AND a.at>=? AND {DIRECT_REQUEST} ORDER BY a.at DESC,a.message DESC LIMIT 300")).map_err(err)?;
+    let mut q=db.prepare(&format!("SELECT t.space_id AS space,a.at,substr(m.body,1,1024),m.id FROM proposal_activity a JOIN messages m ON m.id=a.message_id JOIN threads t ON t.id=m.thread_id JOIN spaces s ON s.id=t.space_id WHERE (CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END)=? AND s.connected=1 AND a.at>=? AND {DIRECT_REQUEST} ORDER BY a.at DESC,a.message_id DESC LIMIT 300")).map_err(err)?;
     let jobs = q
         .query_map(params![org, since], |r| {
             let words = tokens(&r.get::<_, String>(2)?);
@@ -167,7 +160,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
         let mut weekdays = BTreeMap::new();
         let mut spaces = BTreeSet::new();
         for (_, v) in &group {
-            if let Some(time) = Local.timestamp_opt(v.at, 0).single() {
+            if let Some(time) = crate::clock::at(v.at, crate::clock::zone_for(db)) {
                 days.insert(time.date_naive());
                 *times.entry(time.hour()).or_insert(0) += 1;
                 *weekdays
@@ -218,7 +211,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             steps: vec![],
         });
     }
-    let mut receipts=db.prepare("SELECT p.thread,t.space,p.connector,p.action FROM (SELECT * FROM proposal_tool WHERE org=? AND at>=? ORDER BY id DESC LIMIT 2000)p JOIN threads t ON t.id=p.thread JOIN spaces s ON s.id=t.space WHERE (s.org=? OR (s.id='today' AND s.org='')) AND s.connected=1 ORDER BY p.id").map_err(err)?;
+    let mut receipts=db.prepare("SELECT p.thread,t.space_id AS space,p.connector,p.action FROM (SELECT id,thread_id AS thread,connector,action FROM proposal_tool WHERE org=? AND at>=? ORDER BY id DESC LIMIT 2000)p JOIN threads t ON t.id=p.thread JOIN spaces s ON s.id=t.space_id WHERE (s.org=? OR (s.id='today' AND s.org='')) AND s.connected=1 ORDER BY p.id").map_err(err)?;
     let mut sequences = BTreeMap::<(String, String), Vec<String>>::new();
     for row in receipts
         .query_map(params![org, since, org], |r| {
@@ -268,7 +261,7 @@ pub use scan::{tick, tick_with};
 mod cards;
 #[cfg(test)]
 use cards::pending;
-pub use cards::{brief_items, card, choose, decide};
+pub use cards::{brief_items, card, choose, decide, dismiss, pending_overview, PendingProposal};
 
 #[cfg(test)]
 pub(crate) fn pending_for_tests(db: &Connection, org: &str) -> Vec<(String, String)> {
@@ -298,7 +291,7 @@ pub(crate) fn surface_improvement(db: &Connection, item: &Improvement) -> Result
             |r| r.get(0),
         )
         .map_err(err)?;
-    if known || !scan::remaining(db, item.day)? {
+    if known || !scan::remaining_for_org(db, item.org, item.day, scan::IMPROVEMENT_LIMIT_PER_ORG)? {
         return Ok(false);
     }
     db.execute(
@@ -308,14 +301,18 @@ pub(crate) fn surface_improvement(db: &Connection, item: &Improvement) -> Result
     .map_err(err)?;
     let id = db.last_insert_rowid();
     db.execute(
-        "INSERT INTO proposal_data VALUES(?,?,'skill',?,?,'[]')",
+        "INSERT INTO proposal_data(proposal_id,org,kind,fingerprint,spaces,action_names) VALUES(?,?,'skill',?,?,'[]')",
         params![id, item.org, key, json!([item.space]).to_string()],
     )
     .map_err(err)?;
-    let details = json!({"summary":"대화 반응에서 나온 고칠 점","procedure":item.procedure,
+    let summary = crate::language::Language::for_database(db).text(
+        "An improvement found in chat reactions.",
+        "대화 반응에서 나온 고칠 점",
+    );
+    let details = json!({"summary":summary,"procedure":item.procedure,
         "evidence":[{"message":item.message,"text":item.title}]});
     db.execute(
-        "INSERT INTO proposal_details VALUES(?,?,?)",
+        "INSERT INTO proposal_details(proposal_id,day,details) VALUES(?,?,?)",
         params![id, item.day, details.to_string()],
     )
     .map_err(err)?;

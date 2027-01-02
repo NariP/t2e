@@ -1,0 +1,225 @@
+{
+  "id": "vercel-deploy",
+  "legacyProvider": "deployment",
+  "names": {
+    "en": "Vercel deployments",
+    "ko": "Vercel 배포"
+  },
+  "origins": [
+    "https://api.vercel.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "does": {
+    "deployment": {
+      "path": [
+        "v9",
+        "projects",
+        "_"
+      ],
+      "lookup": {
+        "error": "Vercel project is unavailable.",
+        "take": {
+          "projectId": {
+            "at": "/id",
+            "segment": true
+          },
+          "team": {
+            "at": "/accountId",
+            "segment": true,
+            "prefix": "team_",
+            "fallback": ""
+          },
+          "projectName": {
+            "at": "/name",
+            "fallback": "{{target}}"
+          }
+        }
+      },
+      "status": [
+        {
+          "path": "/v6/deployments",
+          "query": [
+            [
+              "projectId",
+              "{{projectId}}"
+            ],
+            [
+              "limit",
+              "30"
+            ],
+            [
+              "teamId",
+              "{{team}}"
+            ]
+          ],
+          "each": "/deployments",
+          "row": {
+            "text": {
+              "id": "/uid",
+              "title": "/name",
+              "state": "/state"
+            },
+            "copy": {
+              "version": "/created"
+            },
+            "fill": {
+              "project": "{{projectId}}"
+            }
+          },
+          "actions": [
+            "redeploy",
+            "promote"
+          ]
+        }
+      ],
+      "actions": {
+        "redeploy": {
+          "inputs": {
+            "version": {
+              "kind": "exact"
+            },
+            "project": {
+              "kind": "exact"
+            }
+          },
+          "review": [
+            {
+              "path": "/v13/deployments/{{id}}",
+              "query": [
+                [
+                  "teamId",
+                  "{{team}}"
+                ]
+              ],
+              "checks": [
+                {
+                  "fields": {
+                    "/id": "{{id}}",
+                    "/projectId": "{{projectId}}",
+                    "/createdAt": "{{version}}"
+                  },
+                  "error": "Vercel deployment changed after review."
+                },
+                {
+                  "fields": {
+                    "/projectId": "{{project}}"
+                  },
+                  "error": "Vercel deployment changed after review."
+                }
+              ]
+            }
+          ],
+          "send": [
+            {
+              "when": {
+                "/target": "production"
+              },
+              "path": "/v13/deployments",
+              "query": [
+                [
+                  "teamId",
+                  "{{team}}"
+                ]
+              ],
+              "body": {
+                "deploymentId": "{{id}}",
+                "name": "{{projectName}}",
+                "meta": {
+                  "action": "redeploy"
+                },
+                "target": "production"
+              }
+            },
+            {
+              "path": "/v13/deployments",
+              "query": [
+                [
+                  "teamId",
+                  "{{team}}"
+                ]
+              ],
+              "body": {
+                "deploymentId": "{{id}}",
+                "name": "{{projectName}}",
+                "meta": {
+                  "action": "redeploy"
+                }
+              }
+            }
+          ]
+        },
+        "promote": {
+          "inputs": {
+            "version": {
+              "kind": "exact"
+            },
+            "project": {
+              "kind": "exact"
+            }
+          },
+          "review": [
+            {
+              "path": "/v13/deployments/{{id}}",
+              "query": [
+                [
+                  "teamId",
+                  "{{team}}"
+                ]
+              ],
+              "checks": [
+                {
+                  "fields": {
+                    "/id": "{{id}}",
+                    "/projectId": "{{projectId}}",
+                    "/createdAt": "{{version}}"
+                  },
+                  "error": "Vercel deployment changed after review."
+                },
+                {
+                  "fields": {
+                    "/projectId": "{{project}}"
+                  },
+                  "error": "Vercel deployment changed after review."
+                }
+              ]
+            }
+          ],
+          "send": [
+            {
+              "when": {
+                "/target": "production"
+              },
+              "path": "/v10/projects/{{projectId}}/promote/{{id}}",
+              "query": [
+                [
+                  "teamId",
+                  "{{team}}"
+                ]
+              ],
+              "body": {}
+            },
+            {
+              "path": "/v13/deployments",
+              "query": [
+                [
+                  "teamId",
+                  "{{team}}"
+                ]
+              ],
+              "body": {
+                "deploymentId": "{{id}}",
+                "name": "{{projectName}}",
+                "meta": {
+                  "action": "promote"
+                },
+                "target": "production"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

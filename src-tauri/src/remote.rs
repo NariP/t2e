@@ -1,13 +1,11 @@
 mod assets;
-#[cfg(test)]
-mod client_tests;
-mod clients;
 mod dashboard;
+mod external;
 mod http;
 #[cfg(all(test, unix))]
 #[path = "../examples/support/phone_journey.rs"]
 mod phone_journey;
-mod preference;
+pub(crate) mod preference;
 pub mod previews;
 mod rpc;
 mod serve;
@@ -27,7 +25,7 @@ use std::{
 use tauri::{Manager, State};
 
 #[derive(Clone, Default)]
-pub struct Remote(Arc<Mutex<Option<Active>>>, Arc<Mutex<Option<Host>>>);
+pub struct Remote(Arc<Mutex<Sessions>>, Arc<Mutex<Option<Host>>>);
 impl Remote {
     pub fn shared() -> &'static Self {
         static SHARED: OnceLock<Remote> = OnceLock::new();
@@ -48,7 +46,8 @@ impl Remote {
     }
     pub fn shutdown(&self) {
         if let Ok(mut session) = self.0.lock() {
-            session.take();
+            session.phone.take();
+            session.external.take();
         }
     }
 }
@@ -61,6 +60,26 @@ struct Host {
     answer: Option<Answer>,
     resume: Resume,
     app: Option<tauri::AppHandle>,
+}
+impl Host {
+    fn inert() -> Self {
+        Self {
+            #[cfg(test)]
+            answer: None,
+            resume: Arc::new(|_| {}),
+            app: None,
+        }
+    }
+}
+#[derive(Default)]
+struct Sessions {
+    phone: Option<Active>,
+    external: Option<Active>,
+}
+impl Sessions {
+    fn as_ref(&self) -> Option<&Active> {
+        self.phone.as_ref()
+    }
 }
 struct Active {
     previews: previews::Shared,
@@ -86,20 +105,13 @@ const RESTORE_BACKOFF: [Duration; 4] = [
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
-    RestoreOnLaunch {
+    ExternalEnable,
+    ExternalDisable,
+    ExternalRestoreOnLaunch {
         enabled: bool,
     },
-    ClientInbox {
-        org: String,
-    },
-    AcceptClientRequest {
-        org: String,
-        id: uuid::Uuid,
-    },
-    RespondClientRequest {
-        org: String,
-        id: uuid::Uuid,
-        text: String,
+    RestoreOnLaunch {
+        enabled: bool,
     },
     Status,
     Enable,
@@ -205,9 +217,30 @@ fn watch(proxy: Arc<serve::Proxy>, every: Duration) -> tokio::task::JoinHandle<(
     });
     task
 }
+#[cfg(all(test, unix))]
 fn control(
     host: Option<Host>,
-    lock: &Mutex<Option<Active>>,
+    connection: &Mutex<Option<Active>>,
+    root: PathBuf,
+    action: Action,
+) -> Result<Value, String> {
+    let mut phone = connection
+        .lock()
+        .map_err(|_| "Remote session unavailable")?;
+    let sessions = Mutex::new(Sessions {
+        phone: phone.take(),
+        external: None,
+    });
+    let result = control_with(host, &sessions, root, action, None);
+    *phone = sessions
+        .into_inner()
+        .map_err(|_| "Remote session unavailable")?
+        .phone;
+    result
+}
+fn control_session(
+    host: Option<Host>,
+    lock: &Mutex<Sessions>,
     root: PathBuf,
     action: Action,
 ) -> Result<Value, String> {
@@ -215,34 +248,56 @@ fn control(
 }
 fn control_with(
     host: Option<Host>,
-    lock: &Mutex<Option<Active>>,
+    lock: &Mutex<Sessions>,
     root: PathBuf,
     action: Action,
     tailscale: Option<&OsStr>,
 ) -> Result<Value, String> {
-    let mut session = lock.lock().map_err(|_| "Remote session unavailable")?;
+    let mut sessions = lock.lock().map_err(|_| "Remote session unavailable")?;
+    let Sessions {
+        phone: session,
+        external,
+    } = &mut *sessions;
+    if external.as_ref().is_some_and(|a| a.task.is_finished()) {
+        external.take();
+    }
     if session.as_ref().is_some_and(|a| a.task.is_finished()) {
         session.take();
     }
     let mut db = database(&root)?;
     match action {
-        Action::ClientInbox { org } => {
-            crate::today::dialogue::privacy(&root, &org)?;
-            return clients::inbox(&db, &org, store::unix_now());
+        Action::ExternalEnable => {
+            if external.is_none() {
+                if session.is_none() {
+                    store::invalidate_codes(&db)?;
+                }
+                *external = Some(external::connect(
+                    host.clone().unwrap_or_else(Host::inert),
+                    &root,
+                    &db,
+                    tailscale,
+                )?);
+            }
+            preference::set_external(&db, tailscale.is_some(), true)?;
         }
-        Action::AcceptClientRequest { org, id } => {
-            crate::today::dialogue::privacy(&root, &org)?;
-            return clients::accept(&mut db, &org, id, store::unix_now());
+        Action::ExternalDisable => {
+            preference::set_external(&db, false, false)?;
+            let closed = external.take().map(|s| s.proxy.close());
+            if session.is_none() {
+                store::invalidate_codes(&db)?;
+            }
+            closed.transpose()?;
         }
-        Action::RespondClientRequest { org, id, text } => {
-            crate::today::dialogue::privacy(&root, &org)?;
-            return clients::respond(&mut db, &org, id, &text, store::unix_now());
+        Action::ExternalRestoreOnLaunch { enabled } => {
+            preference::set_external(&db, enabled, external.is_some())?
         }
         Action::RestoreOnLaunch { enabled } => preference::set(&db, enabled, session.is_some())?,
         Action::Status => (),
         Action::Enable => {
             if session.is_none() {
-                store::invalidate_codes(&db)?;
+                if external.is_none() {
+                    store::invalidate_codes(&db)?;
+                }
                 *session = Some(connect_with(
                     host.ok_or("Remote service is unavailable in an isolated host")?,
                     &root,
@@ -257,7 +312,9 @@ fn control_with(
         Action::Disable => {
             preference::set(&db, false, false)?;
             let closed = session.take().map(|active| active.proxy.close());
-            store::invalidate_codes(&db)?;
+            if external.is_none() {
+                store::invalidate_codes(&db)?;
+            }
             closed.transpose()?;
         }
         Action::Issue {
@@ -265,7 +322,7 @@ fn control_with(
             organization,
             writable,
         } => {
-            if session.is_none() {
+            if session.is_none() && external.is_none() {
                 return Err("Enable a private Tailscale connection first".into());
             }
             let orgs = normalize_issue_orgs(organizations, organization)?;
@@ -297,20 +354,26 @@ fn control_with(
         }
         Action::Revoke { id } => store::revoke(&mut db, &id)?,
     }
+    let (external_restore, external_saved, _) = preference::external(&db)?;
+    let external_error = external
+        .as_ref()
+        .and_then(|a| a.proxy.fault())
+        .or(external_saved);
     let (restore, saved_error) = preference::read(&db)?;
     let error = session
         .as_ref()
         .and_then(|s| s.proxy.fault())
         .or(saved_error);
     Ok(
-        json!({"pendingCodeId":store::pending_code(&db,store::unix_now())?,"url":session.as_ref().map(|s|s.proxy.origin.clone()),"devices":store::devices(&db)?,"restoreOnLaunch":restore,"restoreError":error}),
+        json!({"externalUrl":external.as_ref().map(|a|&a.proxy.origin),"externalRestoreOnLaunch":external_restore,"externalRestoreError":external_error,"pendingCodeId":store::pending_code(&db,store::unix_now())?,"url":session.as_ref().map(|s|s.proxy.origin.clone()),"devices":store::devices(&db)?,"restoreOnLaunch":restore,"restoreError":error}),
     )
 }
 pub(crate) fn is_enabled() -> bool {
     let shared = Remote::shared();
-    let Ok(mut session) = shared.0.lock() else {
+    let Ok(mut sessions) = shared.0.lock() else {
         return false;
     };
+    let session = &mut sessions.phone;
     if session.as_ref().is_some_and(|a| a.task.is_finished()) {
         session.take();
     }
@@ -328,7 +391,7 @@ pub(crate) fn set_enabled(root: &Path, enabled: bool) -> Result<(), String> {
     } else {
         Action::Disable
     };
-    control(host, &shared.0, root.to_path_buf(), action).map(|_| ())
+    control_session(host, &shared.0, root.to_path_buf(), action).map(|_| ())
 }
 pub(crate) fn restore_on_launch_with(
     db: &rusqlite::Connection,
@@ -363,6 +426,19 @@ pub fn restore(app: &tauri::AppHandle, root: &Path) {
         return;
     }
     let root = root.to_owned();
+    let external_lock = app.state::<Remote>().0.clone();
+    let external_host = host.clone();
+    let profile = root.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = retry_restore(&RESTORE_BACKOFF, std::thread::sleep, || {
+            external::restore_once_with(
+                Some(external_host.clone()),
+                &profile,
+                &external_lock,
+                binary,
+            )
+        });
+    });
     let lock = app.state::<Remote>().0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let done = retry_restore(&RESTORE_BACKOFF, std::thread::sleep, || {
@@ -376,15 +452,21 @@ pub fn restore(app: &tauri::AppHandle, root: &Path) {
 fn restore_once(
     host: &Host,
     root: &Path,
-    lock: &Mutex<Option<Active>>,
+    lock: &Mutex<Sessions>,
     binary: &OsStr,
 ) -> Result<bool, String> {
     let db = database(root)?;
-    let mut active = lock.lock().map_err(|_| "Remote session unavailable")?;
+    let mut sessions = lock.lock().map_err(|_| "Remote session unavailable")?;
+    let Sessions {
+        phone: active,
+        external,
+    } = &mut *sessions;
     if active.is_some() || !preference::should_restore(&db, false)? {
         return Ok(true);
     }
-    store::invalidate_codes(&db)?;
+    if external.is_none() {
+        store::invalidate_codes(&db)?;
+    }
     match connect_with(host.clone(), root, &db, Some(binary)) {
         Ok(session) => {
             *active = Some(session);
@@ -449,12 +531,58 @@ pub(crate) fn revoke_preview(id: uuid::Uuid) {
         }
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteDevice {
+    id: String,
+    name: String,
+    organization: String,
+    organizations: Vec<String>,
+    writable: bool,
+    expires: i64,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteStatus {
+    #[cfg_attr(test, ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    external_url: Option<String>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    external_restore_on_launch: Option<bool>,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    external_restore_error: Option<String>,
+    pending_code_id: Option<String>,
+    url: Option<String>,
+    devices: Vec<RemoteDevice>,
+    restore_on_launch: bool,
+    restore_error: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairingCode {
+    id: String,
+    code: String,
+    expires: i64,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum RemoteReply {
+    Status(RemoteStatus),
+    PairingCode(PairingCode),
+}
+
 #[tauri::command]
 pub async fn remote_control(
     profile: State<'_, ProfileRoot>,
     remote: State<'_, Remote>,
     action: Action,
-) -> Result<Value, String> {
+) -> Result<RemoteReply, String> {
     let root = profile.0.clone();
     let lock = Arc::clone(&remote.0);
     let host = remote
@@ -462,9 +590,14 @@ pub async fn remote_control(
         .lock()
         .map_err(|_| "Remote service unavailable")?
         .clone();
-    tauri::async_runtime::spawn_blocking(move || control(host, &lock, root, action))
-        .await
-        .map_err(|e| e.to_string())?
+    let value =
+        tauri::async_runtime::spawn_blocking(move || control_session(host, &lock, root, action))
+            .await
+            .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
+mod mcp;
+mod oauth;
+mod poppy;
 #[cfg(test)]
 mod rpc_tests;

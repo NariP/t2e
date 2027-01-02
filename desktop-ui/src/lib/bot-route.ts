@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { useEffect, useState } from "react";
 import { ignoreOptional } from "./error-text";
 import { modelLabel } from "./model-tiers";
@@ -8,6 +9,7 @@ import { type PermissionMode, type Session, call, nativeWorkspace } from "./work
 
 type Answer = { runner: Provider; model: string; effort: string | null };
 export type BotRoute = {
+  botId: string;
   provider: Provider;
   pinned: boolean;
   label: string;
@@ -20,18 +22,25 @@ export type BotRoute = {
 const isSameModel = (ran: string, next: string) =>
   ran === next || ran.split("-").includes(next) || ran.startsWith(`${next}-`);
 
-function leadLabel(provider: Provider, answer?: Answer, writing?: string | null) {
-  const model = answer?.model ? modelLabel(answer.model) : `${providerName(provider)} 기본 모델`;
+function leadLabel(t: Text, provider: Provider, answer?: Answer, writing?: string | null) {
+  const model = answer?.model
+    ? modelLabel(answer.model, t)
+    : t("{provider} default model", "{provider} 기본 모델", { provider: providerName(provider) });
   if (writing && answer?.model && !isSameModel(writing, answer.model))
-    return `지금 ${modelLabel(writing)} → 다음부터 ${model}`;
-  return `지휘 · ${model}${answer?.effort ? ` ${answer.effort}` : ""}`;
+    return t("Now {now} → from next time {model}", "지금 {now} → 다음부터 {model}", {
+      now: modelLabel(writing, t),
+      model,
+    });
+  const effort = answer?.effort ? ` ${answer.effort}` : "";
+  return t("Lead · {model}{effort}", "지휘 · {model}{effort}", { model, effort });
 }
 
 export function useBotRoute(
   session:
-    | Pick<Session, "id" | "provider" | "status" | "kind" | "permissionMode" | "runModel">
+    | Pick<Session, "id" | "provider" | "status" | "kind" | "permissionMode" | "runModel" | "botId">
     | undefined,
 ): BotRoute | undefined {
+  const t = useText();
   const id = session?.kind === "bot-chat" ? session.id : "";
   const last = session?.provider ?? "claude";
   const [saved, save] = useStored(`t2e.bot-runner.${id}`);
@@ -50,7 +59,7 @@ export function useBotRoute(
     if (!id || !nativeWorkspace) return;
     let live = true;
     ignoreOptional(
-      call<Answer>("bot_route", { sessionId: id, provider: runner, manual }).then((answer) => {
+      call("bot_route", { sessionId: id, provider: runner, manual }).then((answer) => {
         if (live) setState({ key, read, answer });
       }),
     );
@@ -62,9 +71,10 @@ export function useBotRoute(
   const answer = state?.key === key ? state.answer : undefined;
   const provider = choice ?? answer?.runner ?? last;
   return {
+    botId: session?.botId ?? "",
     provider,
     pinned: manual,
-    label: leadLabel(provider, answer, session?.status === "running" ? session.runModel : null),
+    label: leadLabel(t, provider, answer, session?.status === "running" ? session.runModel : null),
     permission: session?.permissionMode === "ask" ? "ask" : "guarded",
     send: { provider: runner, manualRunner: manual, model: "", effort: "" },
     choose: (next) => save(next),

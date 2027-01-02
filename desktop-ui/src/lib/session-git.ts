@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { type SessionGit, mergeTarget, prLabel } from "./session-git-format";
+import { type SessionGit, gitConfirmText, mergeTarget, prLabel } from "./session-git-format";
+import { textError } from "./translation.ts";
 import { call, nativeWorkspace, remoteWorkspace } from "./workspace";
 export { type SessionGit, mergeTarget, prLabel };
 const REFRESH_MS = 15000;
@@ -18,7 +19,7 @@ function pump() {
   const ids = entries.map(([id]) => id);
   for (const id of ids) queue.delete(id);
   busy = true;
-  void call<Record<string, SessionGit | null>>("session_git", { ids, pr: true })
+  void call("session_git", { ids, pr: true })
     .then((v) => {
       const at = Date.now();
       for (const [id, key] of entries) cache.set(id, { at, key, value: v[id] ?? null });
@@ -92,16 +93,10 @@ export async function gitOp(
   input: Record<string, unknown> = {},
 ) {
   const args = { sessionId, operation, input };
-  if (!remoteWorkspace) return call<{ result: string }>("git_op", args);
-  const review = await call<{ token: string; subject: Record<string, unknown> }>("git_op", args);
-  if (
-    !review.token ||
-    !window.confirm(`이 Git 작업을 실행할까요?\n${JSON.stringify(review.subject, null, 2)}`)
-  )
-    throw Error("Git 작업을 취소했어요.");
-  return call<{ result: string }>("git_op", { ...args, token: review.token });
-}
-export function onBase(g: SessionGit) {
-  return !!g.base && g.base.replace(/^origin\//, "") === g.branch;
+  if (!remoteWorkspace) return call("git_op", args);
+  const review = await call("git_op", args);
+  if (!("token" in review) || !review.token || !window.confirm(gitConfirmText(review.subject)))
+    throw textError((t) => t("The Git action was canceled.", "Git 작업을 취소했어요."));
+  return call("git_op", { ...args, token: review.token });
 }
 export const shortSha = (sha?: string | null) => (sha ? sha.slice(0, 7) : "");

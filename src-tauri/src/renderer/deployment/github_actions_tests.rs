@@ -220,24 +220,27 @@ fn uncertain_dispatch_survives_restart_and_second_panel() {
 }
 #[test]
 fn schemas_validate_dispatch_and_typed_inputs() {
-    let inputs = yaml_inputs(YAML.as_bytes()).unwrap();
+    let inputs = yaml_inputs(Language::English, YAML.as_bytes()).unwrap();
     let schema = json!({"inputs":inputs});
-    assert!(validated_inputs(&schema, &json!({"target":"unknown"})).is_err());
-    assert!(validated_inputs(&schema, &json!({"enabled":"false"})).is_err());
-    assert!(validated_inputs(&schema, &json!({"count":"2"})).is_err());
-    assert!(validated_inputs(&schema, &json!({"unknown":"x"})).is_err());
+    assert!(validated_inputs(Language::English, &schema, &json!({"target":"unknown"})).is_err());
+    assert!(validated_inputs(Language::English, &schema, &json!({"enabled":"false"})).is_err());
+    assert!(validated_inputs(Language::English, &schema, &json!({"count":"2"})).is_err());
+    assert!(validated_inputs(Language::English, &schema, &json!({"unknown":"x"})).is_err());
     assert_eq!(
-        validated_inputs(&schema, &json!({})).unwrap()["enabled"],
+        validated_inputs(Language::English, &schema, &json!({})).unwrap()["enabled"],
         false
     );
-    assert!(yaml_inputs(b"on: [push, pull_request]").is_err());
-    assert_eq!(yaml_inputs(b"on: workflow_dispatch").unwrap(), json!([]));
+    assert!(yaml_inputs(Language::English, b"on: [push, pull_request]").is_err());
     assert_eq!(
-        yaml_inputs(b"on: [push, workflow_dispatch]").unwrap(),
+        yaml_inputs(Language::English, b"on: workflow_dispatch").unwrap(),
         json!([])
     );
     assert_eq!(
-        yaml_inputs(b"'on':\n  workflow_dispatch:").unwrap(),
+        yaml_inputs(Language::English, b"on: [push, workflow_dispatch]").unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        yaml_inputs(Language::English, b"'on':\n  workflow_dispatch:").unwrap(),
         json!([])
     );
 }
@@ -249,8 +252,67 @@ fn scope_and_paths_are_not_arbitrary() {
     }
     assert!(validate(&a, "owner/app").is_ok());
     for r in ["--force", "main?x=y", "../../main", "main\n"] {
-        assert!(ref_checked(r).is_err())
+        assert!(ref_checked(Language::English, r).is_err())
     }
-    assert!(ref_checked("feature/test").is_ok());
-    assert!(number(0).is_err());
+    assert!(ref_checked(Language::English, "feature/test").is_ok());
+    assert!(number(Language::English, 0).is_err());
+}
+
+#[test]
+fn declared_workflows_keep_origins_channels_and_account_guards() {
+    let spec: Value = serde_json::from_str(include_str!(
+        "../../../declarations/workflow-providers.json"
+    ))
+    .unwrap();
+    let provider = &spec["workflowProvider"];
+    assert_eq!(
+        provider["identitySuffix"],
+        format!("@{}", provider["host"].as_str().unwrap())
+    );
+    assert_eq!(provider["cliBinary"], "gh");
+    assert_eq!(
+        provider["cliTokenArgs"],
+        json!([
+            "auth",
+            "token",
+            "--hostname",
+            provider["host"],
+            "--user",
+            "{login}"
+        ])
+    );
+    assert_eq!(provider["verifyPath"], "/user");
+    assert_eq!(
+        provider["reviewComment"],
+        "Reviewed and explicitly confirmed in T2E"
+    );
+    assert_eq!(
+        provider["title"],
+        spec["deploymentChannels"]["github_actions"]["title"]
+    );
+    for key in ["apiOrigin", "consoleOrigin"] {
+        let url = reqwest::Url::parse(provider[key].as_str().unwrap()).unwrap();
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.origin().ascii_serialization(), provider[key]);
+        if key == "consoleOrigin" {
+            assert_eq!(url.host_str().unwrap(), provider["consoleHost"]);
+        }
+    }
+    for channel in ["github_actions", "cloud_builds", "cloud_releases"] {
+        assert!(spec["deploymentChannels"][channel]["title"].is_string());
+    }
+    let mut account = a();
+    account.language = Language::Korean;
+    account.identity = "owner@github.com.invalid".into();
+    assert_eq!(
+        validate(&account, "owner/app").unwrap_err(),
+        "등록된 github.com CLI 계정을 선택해 주세요."
+    );
+    account.identity = "owner@github.com".into();
+    account.kind = "api-key".into();
+    assert!(validate(&account, "owner/app").is_err());
+    assert_eq!(
+        run_row(&json!({"id":99}), "owner/app")["url"],
+        "https://github.com/owner/app/actions/runs/99"
+    );
 }

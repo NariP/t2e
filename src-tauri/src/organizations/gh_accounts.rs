@@ -1,7 +1,15 @@
+use crate::language::Language;
 use std::{ffi::OsStr, path::PathBuf, process::Command};
 use zeroize::Zeroizing;
 
-const FAILED: &str = "선택한 GitHub 계정의 인증을 확인할 수 없어요. 계정을 다시 연결해 주세요.";
+const HOST: &str = "github.com";
+
+fn failure(language: Language) -> &'static str {
+    language.text(
+        "Reconnect the selected GitHub account to verify its credentials.",
+        "선택한 GitHub 계정의 인증을 확인할 수 없어요. 계정을 다시 연결해 주세요.",
+    )
+}
 pub(crate) fn valid_login(login: &str) -> bool {
     !login.is_empty()
         && login.len() <= 39
@@ -17,7 +25,7 @@ thread_local! {
  pub(super) static FAKE: std::cell::RefCell<Option<(PathBuf,String)>>=const{std::cell::RefCell::new(None)};
 }
 
-fn command() -> Result<(Command, String), String> {
+fn command(language: Language) -> Result<(Command, String), String> {
     #[cfg(test)]
     if let Some((path, origin)) = FAKE.with_borrow(Clone::clone) {
         let mut fake = Command::new(&path);
@@ -27,8 +35,9 @@ fn command() -> Result<(Command, String), String> {
         return Ok((fake, origin));
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let program: PathBuf = super::gh_login::find_gh(&path)
-        .or_else(|_| super::gh_login::find_gh(OsStr::new("/opt/homebrew/bin:/usr/local/bin")))?;
+    let program: PathBuf = super::gh_login::find_gh(language, &path).or_else(|_| {
+        super::gh_login::find_gh(language, OsStr::new("/opt/homebrew/bin:/usr/local/bin"))
+    })?;
     let mut cmd = Command::new(program);
     cmd.env_clear()
         .current_dir("/")
@@ -43,19 +52,29 @@ fn command() -> Result<(Command, String), String> {
     Ok((cmd, super::github_cli::ORIGIN.into()))
 }
 
-pub(super) fn accounts() -> Result<Vec<String>, String> {
-    let (mut cmd, _) = command()?;
+pub(super) fn host_token(
+    language: Language,
+    login: &str,
+) -> Result<(url::Url, Zeroizing<Vec<u8>>), String> {
+    let (_, origin) = command(language)?;
+    let host = url::Url::parse(&origin).map_err(|_| failure(language))?;
+    let key = token(language, &host, login)?;
+    Ok((host, key))
+}
+
+pub(super) fn accounts(language: Language) -> Result<Vec<String>, String> {
+    let (mut cmd, _) = command(language)?;
     let output = crate::git_pool::query(cmd.args([
         "auth",
         "status",
         "--hostname",
-        "github.com",
+        HOST,
         "--json",
         "hosts",
         "--jq",
         ".hosts[][] | select(.login != null) | .login",
     ]))
-    .map_err(|_| FAILED)?;
+    .map_err(|_| failure(language))?;
     let mut names = Vec::new();
     for name in output.lines().map(str::trim).filter(|s| valid_login(s)) {
         if !names.iter().any(|v| v == name) {
@@ -66,31 +85,31 @@ pub(super) fn accounts() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub async fn gh_accounts() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(accounts)
+pub async fn gh_accounts(
+    root: tauri::State<'_, crate::profile::ProfileRoot>,
+) -> Result<Vec<String>, String> {
+    let language = Language::read(&root.0);
+    tauri::async_runtime::spawn_blocking(move || accounts(language))
         .await
-        .map_err(|_| FAILED)?
+        .map_err(|_| failure(language))?
 }
 
-pub(super) fn token(url: &url::Url, login: &str) -> Result<Zeroizing<Vec<u8>>, String> {
-    let (mut cmd, origin) = command()?;
+pub(super) fn token(
+    language: Language,
+    url: &url::Url,
+    login: &str,
+) -> Result<Zeroizing<Vec<u8>>, String> {
+    let (mut cmd, origin) = command(language)?;
     if !valid_login(login) || url.origin().ascii_serialization() != origin {
-        return Err(FAILED.into());
+        return Err(failure(language).into());
     }
     let token = Zeroizing::new(
-        crate::git_pool::query(cmd.args([
-            "auth",
-            "token",
-            "--user",
-            login,
-            "--hostname",
-            "github.com",
-        ]))
-        .map_err(|_| FAILED)?,
+        crate::git_pool::query(cmd.args(["auth", "token", "--user", login, "--hostname", HOST]))
+            .map_err(|_| failure(language))?,
     );
     let value = token.trim();
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(FAILED.into());
+        return Err(failure(language).into());
     }
     Ok(Zeroizing::new(value.as_bytes().to_vec()))
 }

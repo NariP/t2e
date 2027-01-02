@@ -14,19 +14,37 @@
 }
 .message-feedback-popover {
   z-index: 100;
-  max-width: min(320px, calc(100vw - 24px));
-  padding: 8px;
+  padding: 4px;
+  font-size: 13px;
   background: var(--background);
   color: var(--foreground);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--shadow-canvas);
 }
-.message-feedback-options {
+.message-feedback-quick {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 8px;
+  align-items: center;
+  gap: 2px;
+  width: min(300px, calc(100vw - 32px));
+}
+.message-feedback-quick [aria-pressed] {
+  flex: none;
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  font-size: 17px;
+  line-height: 1;
+}
+.message-feedback-quick input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  margin-inline-start: 6px;
+}
+.message-feedback-quick input::placeholder {
+  color: var(--muted-foreground);
+  opacity: 0.75;
 }
 .message-feedback-note {
   display: block;
@@ -34,20 +52,4 @@
   margin-top: 4px;
   overflow-wrap: anywhere;
   color: var(--muted-foreground);
-}
-.message-feedback-form {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-top: 6px;
-  flex-wrap: wrap;
-}
-.message-feedback-form input {
-  min-width: 120px;
-  flex: 1;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--background);
-  padding: 6px 8px;
-  color: var(--foreground);
 }

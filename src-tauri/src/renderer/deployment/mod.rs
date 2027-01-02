@@ -10,3 +10,7 @@ mod local_data;
 mod tickets;
 mod vault;
 pub use vault::use_wrapping_key;
+
+pub(crate) fn has_add_on(root: &crate::profile::ProfileRoot) -> bool {
+    vault::Vault::has_add_on(root)
+}

@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import type { ChangedFile, CodeListing, FileDiff, FileView } from "./ipc.generated";
+import type { PageKind } from "./page-view";
 import { readStored, writeStored } from "./stored";
 import { call } from "./workspace";
 export type CodeTarget = {
@@ -8,15 +10,9 @@ export type CodeTarget = {
   tab?: "changes" | "files";
   nonce: number;
 };
-export type ChangedFile = {
-  path: string;
-  added: number | null;
-  deleted: number | null;
-  status: "modified" | "untracked" | "deleted";
-};
-type Side = { text?: string; skipped?: "binary" | "too-large"; truncated?: boolean };
-export type FilePair = { path: string; from?: string; before?: Side; after: Side };
-export type FileList = { files: string[]; git?: boolean; truncated?: boolean };
+export type { ChangedFile };
+export type FilePair = FileView | FileDiff;
+export type FileList = CodeListing;
 const useTarget = create<CodeTarget>(() => ({ nonce: 0 }));
 const set = (next: Partial<CodeTarget>) =>
   useTarget.setState((old) => ({ ...old, ...next, nonce: old.nonce + 1 }), true);
@@ -32,15 +28,16 @@ export function showInCodeView(next: {
 }) {
   set({ ...next, sessionId: next.sessionId ?? useTarget.getState().sessionId });
 }
+export const revealCodeView = () => set({});
 export function useCodeTarget() {
   return useTarget();
 }
-export function codeView<T>(
+export function codeView<W extends "changes" | "files" | "file" | "reveal" | "open" | "page">(
   t: { sessionId?: string; projectId?: string },
-  what: "changes" | "files" | "file" | "reveal",
+  what: W,
   input: Record<string, unknown> = {},
 ) {
-  return call<T>("code_view", {
+  return call("code_view", {
     sessionId: t.sessionId || null,
     projectId: t.projectId || null,
     what,
@@ -55,4 +52,15 @@ export function readDiffMode(): DiffMode {
 }
 export function saveDiffMode(mode: DiffMode) {
   writeStored(MODE, mode);
+}
+const PAGE_MODE = {
+  html: "t2e.code-view.html-mode",
+  markdown: "t2e.code-view.markdown-mode",
+} as const satisfies Record<PageKind, string>;
+export type PageMode = "code" | "page";
+export function readPageMode(kind: PageKind): PageMode {
+  return readStored(PAGE_MODE[kind]) === "page" ? "page" : "code";
+}
+export function savePageMode(kind: PageKind, mode: PageMode) {
+  writeStored(PAGE_MODE[kind], mode);
 }

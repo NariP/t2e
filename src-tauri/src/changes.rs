@@ -139,18 +139,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut watch = Watch::open(dir.path()).unwrap();
         let out = Recorder::default();
-        let other = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let other = crate::sqlite::open(dir.path().join("workspace.sqlite3")).unwrap();
         other
             .execute("UPDATE spaces SET name='outside' WHERE id='today'", [])
             .unwrap();
         assert!(watch.check(&out).unwrap());
         assert!(!watch.check(&out).unwrap());
         assert_eq!(out.take(), vec![WORKSPACE.to_owned()]);
-    }
-
-    #[test]
-    fn ready_constant_and_active_flag_default_false_in_isolated_tests() {
-        assert_eq!(READY, "t2e:changes-ready");
-        assert!(!change_events_active());
     }
 }

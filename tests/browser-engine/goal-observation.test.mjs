@@ -1,24 +1,8 @@
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { test } from "node:test";
 import { ObservationProtocol } from "../../integrations/browser-engine/src/observation-protocol.mjs";
-import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
+import { browserTest, isValueError } from "./fixture.mjs";
 
-const HOOKS = `export async function load(url, context, next) {
-  const result = await next(url, context);
-  if (!url.endsWith('/src/worker.mjs')) return result;
-  const original = String(result.source);
-  const source = original.replace(/(import \\{[^}]*?)\\bcapture\\b([^}]*\\} from ['"]\\.\\/observation\\.mjs['"];)/, '$1capture as realCapture$2') +
-    '\\nlet captureOverride = null;\\nexport const setCaptureForTest = fn => { captureOverride = fn; };\\n' +
-    'function capture(...args) { return captureOverride ? captureOverride(...args) : realCapture(...args); }\\n';
-  if (source.indexOf('capture as realCapture') < 0) throw new Error('worker.mjs capture import not found');
-  return {...result, source};
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOKS)}`);
-const { browserTest } = await import("./fixture.mjs");
-const { setCaptureForTest } = await import("../../integrations/browser-engine/src/worker.mjs");
-
-const isValueError = (error) => error instanceof ValueError;
 const call = (f, args) => f.service.handle({ ...f.req, args: { tabId: f.target, ...args } });
 
 browserTest("connection probe does not request a new browser connection", async (f) => {
@@ -126,24 +110,18 @@ browserTest("outline scope refs batch and result without another capture", async
   assert.equal(controls.page.text, "");
   assert.equal(controls.page.controls.length, 2);
   const [name, save] = controls.page.controls.map((c) => c.selector);
-  let result;
-  setCaptureForTest(() => {
-    throw new assert.AssertionError({ message: "result-only must not capture" });
+  assert.ok("snapshotMs" in controls.metrics);
+  const result = await call(f, {
+    action: "execute",
+    revision: controls.revision,
+    response: "result",
+    steps: [
+      { op: "fill", selector: name, text: "@e999 literal user text" },
+      { op: "click", selector: save },
+      { op: "assert", selector: "output", text: "Saved" },
+    ],
   });
-  try {
-    result = await call(f, {
-      action: "execute",
-      revision: controls.revision,
-      response: "result",
-      steps: [
-        { op: "fill", selector: name, text: "@e999 literal user text" },
-        { op: "click", selector: save },
-        { op: "assert", selector: "output", text: "Saved" },
-      ],
-    });
-  } finally {
-    setCaptureForTest(null);
-  }
+  assert.ok(!("snapshotMs" in result.metrics), "a result-only batch reads the page again");
   assert.equal(result.results.at(-1).status, "verified");
   assert.ok(!("revision" in result));
   assert.equal(await f.page.locator("input").inputValue(), "@e999 literal user text");

@@ -1,3 +1,6 @@
+import type { LanguagePack } from "./ipc.generated.ts";
+import { packEntries } from "./pack-entries.ts";
+
 export type Language = "ko" | "en";
 export type Copy = string | { ko: string; en: string };
 export type ErrorText = { text: string; detail?: string };
@@ -85,12 +88,24 @@ function unwrapError(error: unknown): unknown {
 }
 
 let chosen: Language | undefined;
+let entries: Map<string, string> | undefined;
+let packCode: string | undefined;
+export const displayPackCode = () => packCode;
+export const displayEntries = () => entries;
 export const displayLanguage = (): Language =>
   chosen ??
   (typeof document !== "undefined" && document.documentElement.lang.startsWith("en") ? "en" : "ko");
-export function setDisplayLanguage(next: Language) {
-  chosen = next;
-  if (typeof document !== "undefined") document.documentElement.dataset.displayLanguage = next;
+const languageWatchers = new Set<() => void>();
+export function watchDisplayLanguage(changed: () => void) {
+  languageWatchers.add(changed);
+  return () => void languageWatchers.delete(changed);
+}
+export function setDisplayLanguage(next: Language, pack?: LanguagePack | null) {
+  packCode = pack?.code;
+  entries = pack ? packEntries(pack.entries) : undefined;
+  chosen = pack ? "en" : next;
+  if (typeof document !== "undefined") document.documentElement.dataset.displayLanguage = chosen;
+  for (const changed of languageWatchers) changed();
 }
 
 const copy = (value: Copy, lang: Language) => (typeof value === "string" ? value : value[lang]);
@@ -161,9 +176,14 @@ function readable(line: string, lang: Language) {
   if (!line || line.length > 200 || TECHNICAL.test(line)) return false;
   const hangul = /[가-힣]/u.test(line);
   if (lang === "ko") return hangul && !ENGLISH_RUN.test(line);
-  return !hangul && /^[A-Z]/u.test(line) && /[.!?]$/u.test(line);
+  if (hangul) return false;
+  const isEnglishSentence = /^[A-Z]/u.test(line) && /[.!?]$/u.test(line);
+  const isPackSentence = Boolean(packCode) && /[^\p{ASCII}]/u.test(line) && /\p{L}/u.test(line);
+  return isEnglishSentence || isPackSentence;
 }
 
+const ACCESSIBILITY =
+  /PERM_DENIED|Privacy_Accessibility|Accessibility.*permission|System Settings.*Accessibility/iu;
 const HINTS: [RegExp, Copy][] = [
   [
     /Enable conversation tab groups in the T2E Chrome extension popup/iu,
@@ -261,6 +281,20 @@ const HINTS: [RegExp, Copy][] = [
     },
   ],
   [
+    /Install the ([A-Za-z0-9._-]+) CLI/iu,
+    {
+      ko: "먼저 필요한 AI CLI를 설치한 뒤 다시 확인해 주세요.",
+      en: "Install the required AI CLI first, then check again.",
+    },
+  ],
+  [
+    ACCESSIBILITY,
+    {
+      ko: "Mac 앱 제어를 쓰려면 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 티투이를 켜 주세요.",
+      en: "Enable T2E in System Settings → Privacy & Security → Accessibility to control Mac apps.",
+    },
+  ],
+  [
     /EACCES|EPERM|permission denied|operation not permitted|access is denied/iu,
     { ko: "파일 접근 권한을 확인해 주세요.", en: "Check the file access permissions." },
   ],
@@ -289,11 +323,24 @@ function withHint(lead: string, hint: Copy, lang: Language) {
   return `${lead} ${copy(hint, lang)}`;
 }
 
+const UNLINKED_COPY = {
+  en: "The source file no longer contains the linked conversation.",
+  ko: "외부 대화와 이어지는 지점을 찾지 못했어요. 기존 기록은 유지했어요.",
+};
+
+export function isExternalSessionUnlinked(error: unknown) {
+  const raw = rawMessage(unwrapError(error));
+  if (raw === "t2e:external:unlinked") return true;
+  const legacy = stripPrefix(raw);
+  return legacy === UNLINKED_COPY.ko || legacy === UNLINKED_COPY.en;
+}
+
 export function errorText(
   error: unknown,
   failed: Copy = FAILED,
   lang: Language = displayLanguage(),
 ): ErrorText {
+  if (isExternalSessionUnlinked(error)) return { text: copy(UNLINKED_COPY, lang) };
   if (isErrorText(error)) return error;
   const unwrapped = unwrapError(error);
   const record =

@@ -14,13 +14,23 @@ pub const USAGE_LIMIT: &str = "Subscription usage limit reached.";
 pub(crate) mod bridge;
 mod codex_stream;
 pub mod dev_servers;
+pub(crate) mod legacy_baseline;
+pub(crate) mod meeting;
+pub(crate) mod messages;
+pub mod migrations;
 pub mod model;
+pub(crate) mod query_wire;
+pub use query_wire::QueryResponse;
+mod mutation_wire;
+pub use mutation_wire::MutationResponse;
 #[path = "workspace/review.rs"]
 pub mod review;
 pub(crate) mod scratch;
+mod startup;
 pub(crate) mod stream;
-mod tiers;
+pub(crate) mod tiers;
 pub mod tools;
+pub(crate) mod transitions;
 use model::{database, Mutation, Query, RunContext, Turn};
 
 #[tauri::command(async)]
@@ -29,22 +39,23 @@ pub fn workspace_query(
     request: Query,
     summary: Option<bool>,
     known: Option<String>,
-) -> Result<Value, String> {
+) -> Result<QueryResponse, String> {
     if matches!(request, Query::RendererIndex) && summary == Some(true) {
-        return renderer_summary(&profile.0, known.as_deref());
+        return renderer_summary(&profile.0, known.as_deref())
+            .and_then(query_wire::renderer_summary);
     }
-    model::conditional_query(
+    query_wire::query(
         &database(&profile.0)?,
         request,
         summary == Some(true),
         known.as_deref(),
     )
 }
-fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
+pub(crate) fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
     struct Cached {
         root: std::path::PathBuf,
         db: rusqlite::Connection,
-        version: i64,
+        version: (i64, u64),
         revision: Value,
     }
     static INDEX: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
@@ -53,15 +64,16 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
         *guard = Some(Cached {
             root: root.into(),
             db: database(root)?,
-            version: -1,
+            version: (-1, 0),
             revision: Value::Null,
         });
     }
     let cached = guard.as_mut().ok_or("Workspace unavailable.")?;
-    let version: i64 = cached
+    let data_version: i64 = cached
         .db
         .query_row("PRAGMA data_version", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
+    let version = (data_version, crate::jobs::waiting_generation());
     let mut state = known
         .map(|key| {
             serde_json::from_str::<Value>(key)
@@ -85,24 +97,20 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
     Ok(response)
 }
 #[tauri::command(async)]
-pub fn workspace_mutate<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
+pub fn workspace_mutate(
     profile: State<'_, ProfileRoot>,
     request: Mutation,
-) -> Result<Value, String> {
+) -> Result<MutationResponse, String> {
     let mut db = database(&profile.0)?;
     if let Mutation::ArchiveThread { id, archived: true } = &request {
-        let lock = thread_lock(&profile.0, id)?;
-        lock.try_lock().map_err(|_| {
-            "This conversation is running. Finish the current reply before archiving it.".to_owned()
-        })?;
+        let _lock = crate::file_lock::FileLock::try_exclusive(thread_lock(&profile.0, id)?)
+            .map_err(|_| {
+                "This conversation is running. Finish the current reply before archiving it."
+                    .to_owned()
+            })?;
         model::recover_interrupted(&mut db, id)?;
-        return model::mutate(&mut db, request);
+        return model::mutate_data(&mut db, request);
     }
-    let journal = matches!(
-        &request,
-        Mutation::SaveEntry { .. } | Mutation::DeleteEntry { .. }
-    );
     let wake_changed = matches!(
         &request,
         Mutation::AnswerDecision { .. }
@@ -129,21 +137,22 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         Mutation::ResumeTask { child, .. } => Some(child.clone()),
         _ => None,
     };
-    let value = model::mutate(&mut db, request)?;
-    if let (Some(child), Some(followup_id)) = (resumed, value["followupId"].as_i64()) {
-        bridge::steer(&profile.0, &db, &child, followup_id)?;
+    let value = model::mutate_data(&mut db, request)?;
+    if let (Some(child), MutationResponse::Resumed(result)) = (resumed, &value) {
+        if let Some(followup_id) = result.followup_id {
+            bridge::steer(&profile.0, &db, &child, followup_id)?;
+        }
     }
     if let Some((thread, id)) = first {
-        if let Some(id) = id.or_else(|| value["id"].as_i64()) {
+        if let Some(id) = id.or(match &value {
+            MutationResponse::Row(saved) => Some(saved.id),
+            _ => None,
+        }) {
             bridge::steer(&profile.0, &db, &thread, id)?;
         }
     }
     if wake_changed {
         crate::jobs::notify_wakes(&profile.0);
-    }
-    if journal {
-        use tauri::Emitter;
-        let _ = app.emit("t2e:journal-scheduled", ());
     }
     Ok(value)
 }
@@ -157,23 +166,53 @@ pub async fn workspace_pick_folder() -> Result<Option<String>, String> {
         .await
         .map(|f| f.path().to_string_lossy().into_owned()))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct SkillTag {
+    name: String,
+    insert: String,
+}
+const SKILL_TAG_LIMIT: usize = 8;
+fn is_skill_word(word: &str) -> bool {
+    (1..=80).contains(&word.len())
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-:.".contains(c))
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Options {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::storage::runner_files::Selected>,
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub(crate) untrusted_context: Option<crate::command_bar::FrontWindow>,
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub(crate) found_files: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) skills: Vec<SkillTag>,
     pub(crate) runner: RunnerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub tier: Option<String>,
     model: String,
     effort: Option<Effort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     custom_provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     custom_profile_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     enable_code_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    tier_preset: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Effort {
@@ -194,9 +233,27 @@ impl Options {
     pub(crate) fn effort_name(&self) -> Option<&'static str> {
         self.effort.map(Effort::arg)
     }
-    fn builtin(runner: RunnerId) -> Self {
+    pub(crate) fn skill_tags(&self) -> Vec<&SkillTag> {
+        let mut seen = std::collections::HashSet::new();
+        self.skills
+            .iter()
+            .filter(|tag| {
+                is_skill_word(&tag.name)
+                    && tag
+                        .insert
+                        .strip_prefix(['/', '$'])
+                        .is_some_and(is_skill_word)
+                    && seen.insert(tag.insert.as_str())
+            })
+            .take(SKILL_TAG_LIMIT)
+            .collect()
+    }
+    pub(crate) fn builtin(runner: RunnerId) -> Self {
         Self {
             attachments: vec![],
+            untrusted_context: None,
+            found_files: Vec::new(),
+            skills: vec![],
             runner,
             tier: None,
             model: String::new(),
@@ -204,22 +261,52 @@ impl Options {
             custom_provider_id: None,
             custom_profile_id: None,
             enable_code_mode: None,
+            tier_preset: None,
         }
     }
     pub(crate) fn fresh(&self) -> Self {
-        Self::builtin(self.runner)
+        Self {
+            tier_preset: self.tier_preset.clone(),
+            ..Self::builtin(self.runner)
+        }
+    }
+    pub(crate) fn fresh_with_model(&self) -> Self {
+        Self {
+            tier: self.tier.clone(),
+            model: self.model.clone(),
+            effort: self.effort,
+            ..self.fresh()
+        }
+    }
+    pub(crate) fn in_preset_of(mut self, root: &Path, bot: &str) -> Self {
+        self.tier_preset = tiers::assigned(&Self::tier_preferences(root), bot);
+        self
+    }
+    pub(crate) fn in_bot_preset(
+        self,
+        db: &rusqlite::Connection,
+        root: &Path,
+        thread: &str,
+    ) -> Self {
+        match crate::today::bots::calls::remembering_bot(db, thread) {
+            Ok(Some((bot, _))) => self.in_preset_of(root, &bot),
+            _ => self,
+        }
+    }
+    fn tier_table(&self, root: &Path) -> serde_json::Value {
+        tiers::table(&Self::tier_preferences(root), self.tier_preset.as_deref())
     }
     fn pin_for_run(mut self, db: &rusqlite::Connection, thread: &str) -> Result<Self, String> {
         use rusqlite::OptionalExtension;
         let prior = db.query_row(
-            "SELECT coalesce(json_extract(settings,'$.enableCodeMode'),0) FROM thread_run_settings WHERE thread=?",
+            "SELECT coalesce(json_extract(settings,'$.enableCodeMode'),0) FROM thread_run_settings WHERE thread_id=?",
             [thread], |row| row.get::<_,bool>(0),
         ).optional().map_err(|e| e.to_string())?;
         self.enable_code_mode = prior.or(self.enable_code_mode);
         if let Some(id) = &self.custom_provider_id {
             let org: String = db
                 .query_row(
-                    "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?",
+                    "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=?",
                     [thread],
                     |row| row.get(0),
                 )
@@ -257,7 +344,7 @@ impl Options {
             .flatten()
             .unwrap_or_default()
     }
-    pub(crate) fn with_tier_with_readiness(
+    fn with_tier_with_readiness(
         mut self,
         root: &Path,
         tier: &str,
@@ -267,7 +354,7 @@ impl Options {
         if self.custom_provider_id.is_some() || !self.model.is_empty() {
             return self;
         }
-        let preferences = Self::tier_preferences(root);
+        let preferences = self.tier_table(root);
         if let Some(preferred) = preferences["tierRunners"][tier]
             .as_str()
             .and_then(|id| id.parse::<RunnerId>().ok())
@@ -282,18 +369,16 @@ impl Options {
     }
     pub(crate) fn apply_tier_for_current_runner(mut self, root: &Path, tier: &str) -> Self {
         self.tier = Some(tier.to_owned());
-        self.apply_cell(&Self::tier_preferences(root), tier)
+        let preferences = self.tier_table(root);
+        self.apply_cell(&preferences, tier)
     }
     fn apply_cell(mut self, preferences: &serde_json::Value, tier: &str) -> Self {
         let runner = self.runner.name();
-        let defaults: serde_json::Value =
-            serde_json::from_str(include_str!("../../desktop-ui/src/lib/tier-defaults.json"))
-                .unwrap_or_default();
         let saved = &preferences["tiers"][tier][runner];
         let cell = if saved.is_object() {
             saved
         } else {
-            &defaults[tier][runner]
+            &self.runner.definition().tiers[tier]
         };
         let text =
             |value: &serde_json::Value| value.as_str().map(str::trim).unwrap_or("").to_owned();
@@ -338,44 +423,53 @@ pub(crate) fn execute(
     turn: &Turn,
 ) -> Result<String, String> {
     use tauri::Emitter;
-    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("Personal AI is disabled in isolated profiles.".into());
-    }
-    let _run = cancel::Run::begin(&turn.id)?;
-    let custom = options.custom_provider_id.is_some();
-    let _profile_run = (!custom).then(|| crate::onboarding::profiles::begin_run(options.runner));
-    let executable = (!custom).then(|| options.runner.executable()).transpose()?;
     let send = |reset: bool, text: &str| {
         crate::renderer::replies::update(app, &turn.id, &turn.request, reset, text, false);
         let _=app.emit_to("main","t2e:reply",serde_json::json!({"thread":turn.id,"request":turn.request,"reset":reset,"text":text,"done":false}));
     };
-    let reply = (|| {
-        if !custom {
-            validate_model(&options.model)?;
-        }
-        if let Some(agent) = ctx.agent.as_ref() {
-            return execute_agent(root, &ctx, agent, &options, app, turn, send);
-        }
-        let executable = executable.ok_or("This command requires a built-in runner.")?;
-        if options.runner.adapter().app_server() {
-            if let Some(reply) =
-                codex_stream::try_private(root, &executable, &ctx, &options, &turn.id, send)?
-            {
-                return Ok(reply);
-            }
-        }
-        cancel::check()?;
-        let mut cmd = Command::new(&executable);
-        let profile = crate::onboarding::profiles::active_profile(root, options.runner)?;
-        let real_home = crate::onboarding::profiles::personal_home();
-        let auth = options.runner.adapter().auth();
-        auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
-        auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
-        execute_stream(root, ctx, options, cmd, Some(&turn.id), send)
-    })();
+    let reply = execute_with_updates(root, ctx, options, app, turn, send);
     crate::renderer::replies::update(app, &turn.id, &turn.request, false, "", true);
     let _=app.emit_to("main","t2e:reply",serde_json::json!({"thread":turn.id,"request":turn.request,"reset":false,"text":"","done":true}));
     reply
+}
+pub(crate) fn execute_with_updates(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+    app: &tauri::AppHandle,
+    turn: &Turn,
+    send: impl Fn(bool, &str) + Copy,
+) -> Result<String, String> {
+    if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return Err("Personal AI is disabled in isolated profiles.".into());
+    }
+    let _run = cancel::Run::begin(&turn.id, crate::language::Language::read(root))?;
+    let custom = options.custom_provider_id.is_some();
+    let _profile_run = (!custom).then(|| crate::onboarding::profiles::begin_run(options.runner));
+    let executable = (!custom).then(|| options.runner.executable()).transpose()?;
+
+    if !custom {
+        validate_model(&options.model)?;
+    }
+    if let Some(agent) = ctx.agent.as_ref() {
+        return execute_agent(root, &ctx, agent, &options, app, turn, send);
+    }
+    let executable = executable.ok_or("This command requires a built-in runner.")?;
+    if options.runner.adapter().app_server() {
+        if let Some(reply) =
+            codex_stream::try_private(root, &executable, &ctx, &options, &turn.id, send)?
+        {
+            return Ok(reply);
+        }
+    }
+    cancel::check()?;
+    let mut cmd = Command::new(&executable);
+    let profile = crate::onboarding::profiles::active_profile(root, options.runner)?;
+    let real_home = crate::onboarding::profiles::personal_home();
+    let auth = options.runner.adapter().auth();
+    auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+    auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
+    execute_stream(root, ctx, options, cmd, Some(&turn.id), send)
 }
 fn execute_agent(
     root: &Path,
@@ -447,7 +541,7 @@ fn execute_agent(
                     };
                     let (app, root, options) = (app.clone(), root.to_owned(), task);
                     std::thread::spawn(move || {
-                        if let Err(reason) = run_locally(&app, &root, &turn, options, true) {
+                        if let Err(reason) = run_locally(&app, &root, &turn, *options, true) {
                             if let Ok(db) = database(&root) {
                                 let _ = model::delegation::abandon(
                                     &db,
@@ -492,6 +586,21 @@ pub(crate) fn run_one_shot(
     ctx: RunContext,
     options: Options,
 ) -> Result<String, String> {
+    run_one_shot_reporting(root, ctx, options).map(|(reply, _)| reply)
+}
+pub(crate) fn run_one_shot_reporting(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+) -> Result<(String, String), String> {
+    one_shot_updates(root, ctx, options, |_, _| {})
+}
+fn one_shot_updates(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+    emit: impl FnMut(bool, &str),
+) -> Result<(String, String), String> {
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
@@ -505,16 +614,26 @@ pub(crate) fn run_one_shot(
     let auth = options.runner.adapter().auth();
     auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
     auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
-    execute_stream(root, ctx, options, cmd, None, |_, _| {})
+    execute_stream_reporting(root, ctx, options, cmd, None, emit)
 }
 fn execute_stream(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+    cmd: Command,
+    thread: Option<&str>,
+    emit: impl FnMut(bool, &str),
+) -> Result<String, String> {
+    execute_stream_reporting(root, ctx, options, cmd, thread, emit).map(|(reply, _)| reply)
+}
+fn execute_stream_reporting(
     root: &Path,
     ctx: RunContext,
     options: Options,
     mut cmd: Command,
     thread: Option<&str>,
     mut emit: impl FnMut(bool, &str),
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
     let plain = |e: std::io::Error| e.to_string();
     crate::runner_rpc::subscription_only(&mut cmd);
     crate::heavy_gate::apply(&mut cmd, root, thread.unwrap_or(""));
@@ -585,6 +704,7 @@ fn execute_stream(
         std::thread::sleep(Duration::from_millis(45));
     };
     let answer = stream.finish(status.success())?;
+    let model = stream.model.clone();
     if let Some(thread) = thread {
         stream.meter.save(&database(root)?, thread)?;
     }
@@ -601,13 +721,13 @@ fn execute_stream(
             return Err("Reply exceeded the supported size.".into());
         }
         if !result.trim().is_empty() {
-            return Ok(result.trim().to_owned());
+            return Ok((result.trim().to_owned(), model));
         }
     }
     if answer.len() > stream::REPLY_CAP {
         return Err("Reply exceeded the supported size.".into());
     }
-    Ok(answer.trim().to_owned())
+    Ok((answer.trim().to_owned(), model))
 }
 
 #[tauri::command(async)]
@@ -681,7 +801,21 @@ pub async fn workspace_run<R: TurnRuntime>(
                 }
                 tx.commit().map_err(|e| e.to_string())?;
             }
-            run_reserved(&app, &root, &request, options, delegated, &mut ready)
+            if !delegated || options.tier.is_some() {
+                return run_reserved(&app, &root, &request, options, delegated, &mut ready);
+            }
+            let briefed = Turn {
+                id: request.id.clone(),
+                request: request.request.clone(),
+                text: crate::organizations::project_git::brief_for_screen_task(
+                    &root,
+                    &db,
+                    &request.id,
+                    &request.request,
+                    &request.text,
+                )?,
+            };
+            run_reserved(&app, &root, &briefed, options, delegated, &mut ready)
         })();
         if let Some(ready) = ready {
             let _ = ready.send(result);
@@ -698,14 +832,15 @@ pub async fn workspace_run<R: TurnRuntime>(
         .map_err(|_| "The conversation worker stopped before starting.".to_owned())?
 }
 type Started = Option<tokio::sync::oneshot::Sender<Result<(), String>>>;
-fn reserve_thread<R: TurnRuntime>(root: &Path, id: &str) -> Result<std::fs::File, String> {
+fn reserve_thread<R: TurnRuntime>(
+    root: &Path,
+    id: &str,
+) -> Result<crate::file_lock::FileLock, String> {
     if !R::enabled() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
-    let lock = thread_lock(root, id)?;
-    lock.try_lock()
-        .map_err(|_| "This conversation is already running.".to_owned())?;
-    Ok(lock)
+    crate::file_lock::FileLock::try_exclusive(thread_lock(root, id)?)
+        .map_err(|_| "This conversation is already running.".to_owned())
 }
 pub(crate) fn run_locally<R: TurnRuntime>(
     app: &tauri::AppHandle<R>,
@@ -775,6 +910,7 @@ fn run_locked<R: TurnRuntime>(
         },
     )?;
     model::recover_interrupted(&mut db, &request.id)?;
+    let options = options.in_bot_preset(&db, root, &request.id);
     let options = if options.tier.is_none()
         && crate::today::bots::calls::this_bot(&db, &request.id)?.is_some()
     {
@@ -796,7 +932,7 @@ fn run_locked<R: TurnRuntime>(
     });
     if db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM followups WHERE thread=? AND state='ready')",
+            "SELECT EXISTS(SELECT 1 FROM followups WHERE thread_id=? AND state='ready')",
             [&request.id],
             |r| r.get::<_, bool>(0),
         )
@@ -855,14 +991,20 @@ pub async fn workspace_drain<R: TurnRuntime>(
             if let Some(tx) = ready.take() {
                 let _ = tx.send(Ok(()));
             }
-            lock.lock().map_err(|e| e.to_string())?;
+            let _lock = crate::file_lock::FileLock::exclusive(lock).map_err(|e| e.to_string())?;
             let _maintenance = crate::storage::maintenance::execution(&root, &id)?;
             model::followups::recover(&db, &id)?;
             loop {
                 model::followups::drain(
                     &mut db,
                     &id,
-                    |db, turn, options| {
+                    |db, turn, mut options| {
+                        if let Some((window, files)) =
+                            crate::command_bar::release(&turn.id, &turn.text)
+                        {
+                            options.untrusted_context = window;
+                            options.found_files = files;
+                        }
                         let request = model::decisions::root_request(db, &turn.id, &turn.request)?;
                         let delegated = model::delegation::is_task(db, &turn.id, &request)?;
                         run_locked(&app, &root, turn, options, delegated, &mut None)
@@ -897,3 +1039,6 @@ pub async fn workspace_drain<R: TurnRuntime>(
         .await
         .map_err(|_| "The queue worker stopped before starting.".to_owned())?
 }
+
+#[cfg(test)]
+mod meeting_tests;

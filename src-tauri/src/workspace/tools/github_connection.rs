@@ -1,4 +1,6 @@
 use super::{error, organization, scope as thread_scope, Context, Effect, Result, Scope};
+use crate::language::words;
+use crate::workspace::model::decisions::Opening;
 use crate::{
     organizations::gh_accounts::valid_login,
     profile::ProfileRoot,
@@ -8,22 +10,15 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub(crate) const TITLE: &str = "GitHub 연결";
+pub(crate) fn title(db: &Connection) -> &'static str {
+    crate::language::Language::for_database(db).text("Connect GitHub", "GitHub 연결")
+}
 pub(crate) fn requested(text: &str) -> bool {
     let normalized = text
         .trim_end_matches(['.', '!', '?'])
         .to_ascii_lowercase()
         .replace(' ', "");
-    matches!(
-        normalized.as_str(),
-        "깃허브연결해줘"
-            | "github연결해줘"
-            | "깃허브연결"
-            | "github연결"
-            | "connectgithub"
-            | "깃허브연결해주세요"
-            | "github연결해주세요"
-    )
+    words("connection_requests").contains(&normalized.as_str())
 }
 
 fn rows(value: &Value) -> impl Iterator<Item = &Value> {
@@ -67,11 +62,23 @@ pub(crate) fn show(
     title: &str,
     options: &Options,
 ) -> Result<()> {
+    crate::workspace::transitions::immediate(db, |tx| show_in_tx(tx, thread, root, title, options))
+}
+pub(crate) fn show_in_tx(
+    db: &rusqlite::Transaction<'_>,
+    thread: &str,
+    root: &str,
+    title: &str,
+    options: &Options,
+) -> Result<()> {
     let mut resume = options.clone();
     resume.attachments.clear();
     let id = format!("git-connect:{}", uuid::Uuid::new_v4());
-    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
- SELECT ?1,?2,?1,?3,'gitConnection',?4,'[]',?5 WHERE NOT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='gitConnection' AND state='pending')",params![id,thread,root,title,json!(resume).to_string()]).map_err(error)?;
+    decisions::open(
+        db,
+        Opening::GitConnection,
+        params![id, thread, root, title, json!(resume).to_string()],
+    )?;
     Ok(())
 }
 
@@ -113,17 +120,24 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "This conversation is read-only. Choose an organization to check GitHub status.".into(),
         );
     }
+    let language = crate::language::Language::for_database(ctx.db);
     let title = match action {
-        "connect" | "status" => TITLE,
-        "bind" => "GitHub 저장소별 계정 지정",
-        "unbind" => "GitHub 저장소별 지정 해제",
-        "disconnect" => "GitHub 연결 해제",
+        "connect" | "status" => title(ctx.db),
+        "bind" => language.text(
+            "Assign an account per repository",
+            "GitHub 저장소별 계정 지정",
+        ),
+        "unbind" => language.text(
+            "Clear the account for this repository",
+            "GitHub 저장소별 지정 해제",
+        ),
+        "disconnect" => language.text("Disconnect GitHub", "GitHub 연결 해제"),
         _ => return Err("Unknown GitHub connection action.".into()),
     };
     let run: String = ctx
         .db
         .query_row(
-            "SELECT request FROM thread_run_settings WHERE thread=?",
+            "SELECT request FROM thread_run_settings WHERE thread_id=?",
             [ctx.thread],
             |r| r.get(0),
         )
@@ -167,14 +181,17 @@ pub(crate) fn transcript<'a>(
     if !text.starts_with('{') {
         return Ok(text.into());
     }
-    let verified:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE resume=? AND thread=? AND kind='gitConnection' AND answer=?)",params![turn.request,turn.id,text],|r|r.get(0)).map_err(error)?;
+    let verified:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE resume=? AND thread_id=? AND kind='gitConnection' AND answer=?)",params![turn.request,turn.id,text],|r|r.get(0)).map_err(error)?;
     if !verified {
         return Ok(text.into());
     }
     let result: Value = serde_json::from_str(text).map_err(error)?;
+    let language = crate::language::Language::for_database(db);
     Ok(match result["account"].as_str() {
-        Some(login) => format!("연결됨 · @{login}").into(),
-        None => "GitHub 연결 해제됨".into(),
+        Some(login) => format!("{} · @{login}", language.text("Connected", "연결됨")).into(),
+        None => language
+            .text("GitHub disconnected", "GitHub 연결 해제됨")
+            .into(),
     })
 }
 

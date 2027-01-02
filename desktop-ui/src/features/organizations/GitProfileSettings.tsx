@@ -2,10 +2,11 @@ import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
-import { errorMessage } from "@/lib/error-text";
+import { displayLanguage, errorMessage, watchDisplayLanguage } from "@/lib/error-text";
+import { type Text, textFor } from "@/lib/translation";
 import type { Project } from "@/lib/workspace";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { GitHubLogin } from "./GitHubLogin";
 import { AuthorEditor, GitOrgSummaryRows, type GitSave, type GitScope } from "./GitOrgSummaryRows";
 import {
@@ -31,7 +32,13 @@ export function useRepositories(directory: Directory, org: string) {
         if (live) setProjects(Array.isArray(result) ? result : []);
       },
       (cause) => {
-        if (live) setError(errorMessage(cause, "프로젝트를 불러오지 못했어요."));
+        if (live)
+          setError(
+            errorMessage(cause, {
+              en: "Could not load projects.",
+              ko: "프로젝트를 불러오지 못했어요.",
+            }),
+          );
       },
     );
     return () => {
@@ -39,7 +46,7 @@ export function useRepositories(directory: Directory, org: string) {
     };
   }, []);
   const paths = new Map(
-    projects.filter((p) => p.org === org && !p.assistant && p.path).map((p) => [p.path, p.name]),
+    projects.flatMap((p) => (p.org === org && !p.assistant && p.path ? [[p.path, p.name]] : [])),
   );
   const bindings = directory.git?.bindings.filter((b) => b.org === org) ?? [];
   for (const b of bindings)
@@ -47,30 +54,33 @@ export function useRepositories(directory: Directory, org: string) {
   return { paths, error, bindings };
 }
 
-function RepositoryBindings({ directory, org, busy, save }: GitScope) {
+function RepositoryBindings({ directory, org, busy, save, t }: GitScope & { t: Text }) {
   const { paths, error, bindings } = useRepositories(directory, org);
   const profiles = directory.git?.profiles.filter((p) => p.org === org) ?? [];
   if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!paths.size)
     return (
       <p className="text-muted-foreground">
-        프로젝트를 연결하면 저장소별로 다른 프로필을 지정할 수 있어요.
+        {t(
+          "Link a project to choose a different profile for each repository.",
+          "프로젝트를 연결하면 저장소별로 다른 프로필을 지정할 수 있어요.",
+        )}
       </p>
     );
   const options = [
-    { value: "", label: "조직 기본값" },
+    { value: "", label: t("Organization default", "조직 기본값") },
     ...profiles.map((p) => ({ value: p.id, label: `${p.name} · ${p.email}` })),
   ];
   return (
     <div className="flex flex-col gap-2">
-      <h4 className="text-[13px] font-semibold">저장소별 예외</h4>
+      <h4 className="text-[13px] font-semibold">{t("Repository overrides", "저장소별 예외")}</h4>
       {Array.from(paths, ([path, name]) => (
         <div className="flex flex-wrap items-center justify-between gap-2" key={path}>
           <span className="min-w-0 truncate text-[13px]" title={path}>
             {name}
           </span>
           <Select
-            label={`${name} Git 프로필`}
+            label={t("{name} Git profile", "{name} Git 프로필", { name })}
             options={options}
             disabled={busy}
             value={bindings.find((b) => b.repository === path)?.profile ?? ""}
@@ -86,14 +96,32 @@ function RepositoryBindings({ directory, org, busy, save }: GitScope) {
   );
 }
 
+export type GitDraft = { open: boolean; org: string; name: string; email: string };
 export type GitStatus = { ready: boolean; busy: boolean };
-type Props = { initialOrg?: string; ko?: boolean; onStatus?: (status: GitStatus) => void };
-export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Props) {
+type Props = {
+  initialOrg?: string;
+  language?: "ko" | "en";
+  draft?: GitDraft;
+  onDraftChange?: (draft: GitDraft) => void;
+  onStatus?: (status: GitStatus) => void;
+};
+export function GitProfileSettings({
+  language: selected,
+  initialOrg = "",
+  draft,
+  onDraftChange,
+  onStatus,
+}: Props) {
+  const shown = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
+  const language = selected ?? shown;
+  const t = textFor(language);
   const { directory, error } = useDirectory();
-  const [selection, setSelection] = useState(initialOrg);
+  const [selection, setSelection] = useState(draft?.org || initialOrg);
   const [expandedOrg, setExpandedOrg] = useState("");
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState<GitProfile | null>();
+  const [editing, setEditing] = useState<GitProfile | null | undefined>(() =>
+    draft?.open ? null : undefined,
+  );
   const [deleting, setDeleting] = useState("");
   const [failure, setFailure] = useState("");
   const orgs = directory?.organizations ?? [];
@@ -107,11 +135,12 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
     onStatus?.({ ready, busy });
   }, [ready, busy, onStatus]);
   if (error) return <ErrorLine>{error}</ErrorLine>;
-  if (!directory) return <output>{ko ? "조직 불러오는 중…" : "Loading organizations…"}</output>;
+  if (!directory) return <output>{t("Loading organizations…", "조직 불러오는 중…")}</output>;
   const close = () => {
     setEditing(undefined);
     setDeleting("");
     setFailure("");
+    onDraftChange?.({ open: false, org, name: "", email: "" });
   };
   const save: GitSave = async (change) => {
     setBusy(true);
@@ -125,7 +154,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
         setFailure(
           errorMessage(
             cause,
-            ko ? "Git 프로필과 계정을 확인해 주세요." : "Check the Git author and account.",
+            t("Check the Git author and account.", "Git 프로필과 계정을 확인해 주세요."),
           ),
         ),
       () => setBusy(false),
@@ -142,12 +171,24 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
           <div className={quick ? "flex flex-wrap items-start gap-2" : "settings-row"}>
             {!quick && (
               <span className="settings-label">
-                GitHub 연결 및 작성자
-                <small>조직에 연결된 GitHub 계정으로 커밋·PR·저장소 인증을 수행합니다.</small>
+                {t("GitHub connection and authors", "GitHub 연결 및 작성자")}
+                <small>
+                  {t(
+                    "Commits, pull requests and repository sign-in use the {service} account linked to the organization.",
+                    "조직에 연결된 {service} 계정으로 커밋·PR·저장소 인증을 수행합니다.",
+                    { service: "GitHub" },
+                  )}
+                </small>
               </span>
             )}
             <div className="flex flex-wrap items-start gap-2">
-              <GitHubLogin key={targetOrg} org={targetOrg} ko={ko} busy={busy} onBusy={setBusy} />
+              <GitHubLogin
+                key={targetOrg}
+                org={targetOrg}
+                language={language}
+                busy={busy}
+                onBusy={setBusy}
+              />
               <Button
                 variant="outline"
                 size={quick ? "default" : "sm"}
@@ -155,9 +196,10 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
                 onClick={() => {
                   close();
                   setEditing(null);
+                  onDraftChange?.({ open: true, org: targetOrg, name: "", email: "" });
                 }}
               >
-                {ko ? "작성자 추가" : "Add author"}
+                {t("Add author", "작성자 추가")}
               </Button>
             </div>
           </div>
@@ -169,8 +211,15 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
               {...targetScope}
               editing={editing}
               close={close}
-              ko={ko}
+              language={language}
               quick={quick}
+              initialName={draft?.name}
+              initialEmail={draft?.email}
+              onDraftFields={
+                editing === null && onDraftChange
+                  ? (fields) => onDraftChange({ open: true, org: targetOrg, ...fields })
+                  : undefined
+              }
             />
           </div>
         )}
@@ -193,7 +242,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
                 <strong className="truncate font-semibold">{p.name}</strong>
                 {p.id === targetDefault && (
                   <span className={quick ? "text-xs text-muted-foreground" : "settings-pill is-ok"}>
-                    {ko ? "조직 기본" : "Default"}
+                    {t("Default", "조직 기본")}
                   </span>
                 )}
               </span>
@@ -215,11 +264,11 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
                   <Button
                     variant="outline"
                     size="sm"
-                    aria-label={`${p.name} 기본 지정`}
+                    aria-label={t("Set {name} as default", "{name} 기본 지정", { name: p.name })}
                     disabled={busy}
                     onClick={() => void save((s) => bindGitProfile(s, targetOrg, null, p.id))}
                   >
-                    기본 지정
+                    {t("Set as default", "기본 지정")}
                   </Button>
                 )}
                 {p.id === targetDefault && (
@@ -229,40 +278,43 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
                     disabled={busy}
                     onClick={() => void save((s) => unbindGitProfile(s, targetOrg, null))}
                   >
-                    기본 해제
+                    {t("Remove default", "기본 해제")}
                   </Button>
                 )}
                 <Button
                   size="sm"
                   variant="ghost"
-                  aria-label={`${p.name} 편집`}
+                  aria-label={t("Edit {name}", "{name} 편집", { name: p.name })}
                   disabled={busy}
                   onClick={() => {
                     close();
                     setEditing(p);
                   }}
                 >
-                  편집
+                  {t("Edit", "편집")}
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
-                  aria-label={`${p.name} 삭제`}
+                  aria-label={t("Delete {name}", "{name} 삭제", { name: p.name })}
                   disabled={busy}
                   onClick={() => {
                     close();
                     setDeleting(p.id);
                   }}
                 >
-                  삭제
+                  {t("Delete", "삭제")}
                 </Button>
               </div>
             )}
             {deleting === p.id && (
               <div className="flex w-full flex-wrap items-center gap-2 pt-2 text-[13px]">
-                작성자와 저장소 지정을 삭제할까요?
+                {t(
+                  "Delete this author and its repository assignments?",
+                  "작성자와 저장소 지정을 삭제할까요?",
+                )}
                 <Button size="sm" disabled={busy} variant="outline" onClick={close}>
-                  취소
+                  {t("Cancel", "취소")}
                 </Button>
                 <Button
                   size="sm"
@@ -270,7 +322,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
                   variant="destructive"
                   onClick={() => void save((s) => removeGitProfile(s, targetOrg, p.id))}
                 >
-                  삭제 확인
+                  {t("Confirm delete", "삭제 확인")}
                 </Button>
               </div>
             )}
@@ -278,7 +330,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
         ))}
         {!quick && targetReady && (
           <div className="border-t border-border px-4 py-3.5">
-            <RepositoryBindings {...targetScope} />
+            <RepositoryBindings {...targetScope} t={t} />
           </div>
         )}
       </>
@@ -288,15 +340,16 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
     return (
       <section className="git-profile-settings grid min-w-0 gap-3 text-[13px]">
         <div className="flex flex-wrap items-center gap-2">
-          <span>{ko ? "조직" : "Organization"}</span>
+          <span>{t("Organization", "조직")}</span>
           <Select
-            label={ko ? "조직 선택" : "Choose organization"}
+            label={t("Choose organization", "조직 선택")}
             value={org}
             required
             disabled={busy}
             onValueChange={(id) => {
               close();
               setSelection(id);
+              onDraftChange?.({ open: false, org: id, name: "", email: "" });
             }}
             options={orgs.map((o) => ({ value: o.id, label: o.name }))}
           />
@@ -309,15 +362,20 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
     <section className="settings-section git-profile-settings">
       <div className="settings-group-head">
         <div className="settings-head-group">
-          <h3>GitHub 작업 계정</h3>
+          <h3>{t("GitHub work account", "GitHub 작업 계정")}</h3>
           <p className="settings-hint">
-            조직별로 커밋·PR·저장소 인증에 쓸 GitHub 계정을 연결합니다.
+            {t(
+              "Connect the {service} account each organization uses for commits, pull requests and repository sign-in.",
+              "조직별로 커밋·PR·저장소 인증에 쓸 {service} 계정을 연결합니다.",
+              { service: "GitHub" },
+            )}
           </p>
         </div>
       </div>
       <div className="settings-card overflow-hidden">
         <GitOrgSummaryRows
           directory={directory}
+          language={language}
           expandedOrg={expandedOrg}
           busy={busy}
           onOpenOrg={(nextOrg) => {

@@ -1,8 +1,8 @@
 {
   "id": "/remote",
-  "name": "티투이",
-  "short_name": "티투이",
-  "lang": "ko",
+  "name": "T2E",
+  "short_name": "T2E",
+  "lang": "en",
   "start_url": "/remote",
   "scope": "/remote",
   "display": "standalone",

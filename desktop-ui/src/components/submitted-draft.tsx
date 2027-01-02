@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { hasSubmittedMessage, sessionEntries } from "@/lib/submitted-message";
 import type { Session } from "@/lib/workspace";
 import { RotateCw, X } from "lucide-react";
@@ -109,6 +110,7 @@ export function useSubmittedDraft(scope: string, sessions: Session[]) {
   };
 }
 function DraftBubble({ draft, projectId }: { draft: Draft; projectId: string }) {
+  const t = useText();
   return (
     <div className="markdown">
       {draft.files.length > 0 && (
@@ -123,7 +125,7 @@ function DraftBubble({ draft, projectId }: { draft: Draft; projectId: string }) 
         </div>
       )}
       <ChatMarkdown
-        text={draft.text || "첨부 파일을 확인해 주세요."}
+        text={draft.text || t("Check the attached files.", "첨부 파일을 확인해 주세요.")}
         projectId={projectId}
         assistant={false}
         canExecute={false}
@@ -147,13 +149,14 @@ export function SubmittedMessage({
   onRetry?: (item: FailedEntry) => void;
   onDismiss?: (id: string) => void;
 }) {
+  const t = useText();
   return (
     <>
       {drafts.map((draft) => (
         <article
           key={draft.clientMessageId}
           className="work-message user"
-          aria-label="내 메시지"
+          aria-label={t("My message", "내 메시지")}
           data-submitted-message={draft.clientMessageId}
         >
           <DraftBubble draft={draft} projectId={projectId} />
@@ -163,7 +166,7 @@ export function SubmittedMessage({
         <article
           key={item.id}
           className="work-message user is-failed"
-          aria-label="내 메시지"
+          aria-label={t("My message", "내 메시지")}
           data-failed-message={item.id}
         >
           <div className="failed-message-row">
@@ -172,8 +175,8 @@ export function SubmittedMessage({
                 variant="ghost"
                 size="icon-xs"
                 type="button"
-                aria-label="다시 보내기"
-                title="다시 보내기"
+                aria-label={t("Send again", "다시 보내기")}
+                title={t("Send again", "다시 보내기")}
                 disabled={retryDisabled}
                 onClick={() => onRetry?.(item)}
               >
@@ -183,8 +186,8 @@ export function SubmittedMessage({
                 variant="destructive"
                 size="icon-xs"
                 type="button"
-                aria-label="전송 취소"
-                title="전송 취소"
+                aria-label={t("Cancel sending", "전송 취소")}
+                title={t("Cancel sending", "전송 취소")}
                 onClick={() => onDismiss?.(item.id)}
               >
                 <X />
@@ -192,7 +195,7 @@ export function SubmittedMessage({
             </div>
             <DraftBubble draft={item} projectId={projectId} />
           </div>
-          <span className="failed-message-note">전송하지 못했어요</span>
+          <span className="failed-message-note">{t("Couldn't send", "전송하지 못했어요")}</span>
         </article>
       ))}
     </>

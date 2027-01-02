@@ -1,3 +1,4 @@
+use crate::language::Language;
 use axum::{
     body::Body,
     http::header,
@@ -52,7 +53,46 @@ fn mime(path: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-pub(super) fn serve(load: &Loader, uri: &str) -> Option<Response> {
+const PAGE_OPENING: &str = r#"<html lang="en">"#;
+
+fn in_display_language(path: &str, page: Vec<u8>, language: Language) -> Vec<u8> {
+    let page = match String::from_utf8(page) {
+        Ok(page) => page,
+        Err(not_text) => return not_text.into_bytes(),
+    };
+    let code = language.code();
+    let name = language.text("T2E", "티투이");
+    if path.ends_with(".webmanifest") {
+        return page
+            .replacen(r#""name": "T2E""#, &format!(r#""name": "{name}""#), 1)
+            .replacen(
+                r#""short_name": "T2E""#,
+                &format!(r#""short_name": "{name}""#),
+                1,
+            )
+            .replacen(r#""lang": "en""#, &format!(r#""lang": "{code}""#), 1)
+            .into_bytes();
+    }
+    let opening = if let Some(info) = language.phone_pack(false) {
+        format!(
+            r#"<html lang="{}" data-display-language="{code}" data-pack-digest="{}">"#,
+            info["code"].as_str().unwrap(),
+            info["digest"].as_str().unwrap()
+        )
+    } else {
+        format!(r#"<html lang="{code}" data-display-language="{code}">"#)
+    };
+    page.replacen(PAGE_OPENING, &opening, 1)
+        .replacen("<title>T2E</title>", &format!("<title>{name}</title>"), 1)
+        .replacen(
+            r#"name="apple-mobile-web-app-title" content="T2E""#,
+            &format!(r#"name="apple-mobile-web-app-title" content="{name}""#),
+            1,
+        )
+        .into_bytes()
+}
+
+pub(super) fn serve(load: &Loader, uri: &str, language: Language) -> Option<Response> {
     let path = uri.strip_prefix('/')?;
     if path.split('/').any(|part| {
         part.starts_with('.')
@@ -84,5 +124,13 @@ pub(super) fn serve(load: &Loader, uri: &str) -> Option<Response> {
         "sw.js" => Some(include_bytes!("../../../integrations/mobile/sw.js").to_vec()),
         _ => None,
     })?;
+    let bytes = if matches!(
+        path,
+        "remote/index.html" | "manifest.webmanifest" | "brand/t2e.webmanifest"
+    ) {
+        in_display_language(path, bytes, language)
+    } else {
+        bytes
+    };
     Some(([(header::CONTENT_TYPE, content_type)], Body::from(bytes)).into_response())
 }

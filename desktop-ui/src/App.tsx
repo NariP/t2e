@@ -1,4 +1,4 @@
-import { IntegrationDialog, SearchDialog, TaskDialog } from "@/app/dialogs";
+import { SearchDialog, TaskDialog } from "@/app/dialogs";
 import { getInitialPage, usePageLinks } from "@/app/navigation";
 import { TasksPage, UsageHistory, UsageInfo } from "@/app/pages";
 import { NotificationInbox, ProviderBalances, SubscriptionLimits } from "@/app/panels";
@@ -21,8 +21,10 @@ import {
   isAddonPanel,
   useInstalledAddons,
 } from "@/features/addons/model";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
+import { defaultRunner } from "@/lib/default-runner";
 import { errorMessage } from "@/lib/error-text";
 import { formatDate } from "@/lib/format";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
@@ -82,11 +84,13 @@ import {
   type Page,
   type Task,
   getTasks,
-  nav,
-  navGroups,
+  navItems,
+  navPages,
   secondaryPages,
+  sidebarSections,
+  vaultTabs,
 } from "@/app/navigation";
-import { panelRegistry } from "@/app/panel-registry";
+import { MissingAddonTab, panelRegistry } from "@/app/panel-registry";
 import {
   BotsPanel,
   ConnectorPanel,
@@ -107,6 +111,8 @@ export default function App() {
   );
 }
 function DesktopApp() {
+  const t = useText();
+  const nav = navItems(t);
   const ORGS = useOrganizations();
   usePersistentPreferences();
   const [settingsTab, setSettingsTab] = useState("general");
@@ -114,7 +120,8 @@ function DesktopApp() {
   const [connectorService, setConnectorService] = useState<string | undefined>();
   const [addonHeaderOpen, setAddonHeaderOpen] = useState(false);
   const addons = useInstalledAddons().items;
-  const headerItems = addonHeaders(addons);
+  const language = useDisplayLanguage();
+  const headerItems = addonHeaders(addons, language);
   const [panelRequest, setPanelRequest] = useState<{
     id: PanelId;
     nonce: number;
@@ -172,7 +179,7 @@ function DesktopApp() {
     },
   );
   const resumeToday = (id: string) => {
-    setTodaySession(todayHistoryId(pageTags.home ?? currentOrg, id));
+    setTodaySession(todayHistoryId("all", id));
     setPage("home");
   };
   signals.assistantResume.useOn((detail) =>
@@ -239,7 +246,6 @@ function DesktopApp() {
     { on: sidebarOpen },
   );
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-  const [selectedIntegration, setSelectedIntegration] = useState<string | null>(null);
 
   const fetching = useRef(false);
   const refresh = useCallback(async () => {
@@ -252,7 +258,9 @@ function DesktopApp() {
         setReport(await readUsage());
       },
       (e) => {
-        setError(errorMessage(e, "사용량을 불러오지 못했어요."));
+        setError(
+          errorMessage(e, { en: "Could not load usage.", ko: "사용량을 불러오지 못했어요." }),
+        );
       },
       () => {
         fetching.current = false;
@@ -314,7 +322,7 @@ function DesktopApp() {
       window.setTimeout(() => openPanel("create"), 0);
       return;
     }
-    if (nav.some((n) => n.id === id)) navigate(id as Page);
+    if (navPages.includes(id as Page)) navigate(id as Page);
   });
   signals.remoteSettings.useOn(() => {
     setPage("connections");
@@ -369,16 +377,21 @@ function DesktopApp() {
     if (value && /^https?:\/\//.test(value.url) && isTag(value.org))
       openBillingConsole(value.url, value.org);
   });
-  const visibleTasks = tasks.filter((t) => visibleIn(t.org, org) && !hidesOrg(hide, t.org));
+  const visibleTasks = tasks.filter(
+    (task) => visibleIn(task.org, org) && !hidesOrg(hide, task.org),
+  );
   const todayRows = (report?.rows ?? []).filter((r) => r.date === report?.today);
   const startRequest = (text = "") => {
     navigate("home");
-    setWorkSeed({ prompt: text, provider: "claude", nonce: Date.now() });
+    setWorkSeed({ prompt: text, provider: defaultRunner(), nonce: Date.now() });
     navigate("projects");
   };
-  const title = nav.find((n) => n.id === page)?.label ?? "연결 및 설정";
-  const isPanelSuspended =
-    sidebarOpen || searchOpen || !!selectedTask || !!selectedIntegration || !!overflowMenu;
+  const title =
+    nav.find((n) => n.id === page)?.label ?? t("Connections & Settings", "연결 및 설정");
+  const sidebarToggle = sidebarCollapsed
+    ? t("Expand sidebar", "사이드바 펼치기")
+    : t("Collapse sidebar", "사이드바 접기");
+  const isPanelSuspended = sidebarOpen || searchOpen || !!selectedTask || !!overflowMenu;
 
   return (
     <Workbench
@@ -386,7 +399,7 @@ function DesktopApp() {
       render={(id, active, scope) => {
         const scopeOrg = scope.split(":")[0] ?? "";
         const scopedOrg = isScope(scopeOrg) ? scopeOrg : org;
-        const addonTab = isAddonPanel(id) ? findAddonTab(addons, id) : null;
+        const addonTab = isAddonPanel(id) ? findAddonTab(addons, id, language) : null;
         const entry = isAddonPanel(id) ? null : panelRegistry[id];
         const chooseAccount =
           scopedOrg === "all" && (!!addonTab?.native?.chooseAccount || !!entry?.accountTag);
@@ -394,7 +407,7 @@ function DesktopApp() {
         const tagSelect = (
           <OrganizationTagSelect
             onOpenChange={setAccountTagOpen}
-            label="계정 태그"
+            label={t("Account tag", "계정 태그")}
             value={panelOrg}
             onChange={(tag) => {
               if (tag !== "all") setPanelTags((prev) => ({ ...prev, [id]: tag }));
@@ -414,11 +427,7 @@ function DesktopApp() {
                 active={isNativePanelActive}
               />
             );
-          return addonTab ? (
-            <AddonTabView tab={addonTab} scope={scope} />
-          ) : (
-            <p className="tool-pane muted">설치한 애드온에서 이 탭을 찾을 수 없어요.</p>
-          );
+          return addonTab ? <AddonTabView tab={addonTab} scope={scope} /> : <MissingAddonTab />;
         }
         const body = entry.render({
           scope,
@@ -454,22 +463,26 @@ function DesktopApp() {
         {sidebarOpen && (
           <Pressable
             className="sidebar-scrim"
-            aria-label="메뉴 닫기"
+            aria-label={t("Close menu", "메뉴 닫기")}
             onClick={() => setSidebarOpen(false)}
           />
         )}
         <TooltipProvider delayDuration={250} skipDelayDuration={150}>
           <aside
             id="main-navigation"
-            aria-label="주 메뉴"
+            aria-label={t("Main menu", "주 메뉴")}
             className={`sidebar ${sidebarOpen ? "open" : ""}`}
           >
             <div className="sidebar-heading" data-tauri-drag-region>
-              <Pressable className="brand" onClick={() => navigate("home")} aria-label="T2E 홈">
+              <Pressable
+                className="brand"
+                onClick={() => navigate("home")}
+                aria-label={t("T2E home", "T2E 홈")}
+              >
                 <img
                   className="brand-lockup"
                   src="/brand/t2e-logo.webp"
-                  alt="T2E"
+                  alt={"T2E" as const}
                   width={120}
                   height={42}
                 />
@@ -481,12 +494,12 @@ function DesktopApp() {
                   height={36}
                 />
               </Pressable>
-              <SidebarTooltip label={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"}>
+              <SidebarTooltip label={sidebarToggle}>
                 <Button
                   variant="ghost"
                   size="icon"
                   className="sidebar-toggle"
-                  aria-label={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"}
+                  aria-label={sidebarToggle}
                   aria-expanded={!sidebarCollapsed}
                   onClick={() => setSidebarCollapsed((value) => !value)}
                 >
@@ -498,17 +511,14 @@ function DesktopApp() {
                 variant="ghost"
                 size="icon-lg"
                 className="mobile-menu-close"
-                aria-label="메뉴 닫기"
+                aria-label={t("Close menu", "메뉴 닫기")}
                 onClick={() => setSidebarOpen(false)}
               >
                 <X />
               </Button>
             </div>
             <div className="sidebar-navigation">
-              {[
-                { id: "sidebar-primary-nav", label: "작업 공간", groups: navGroups.slice(0, 2) },
-                { id: "sidebar-secondary-nav", label: "도구와 연결", groups: navGroups.slice(2) },
-              ].map(({ id, label, groups }) => (
+              {sidebarSections(t).map(({ id, label, groups }) => (
                 <nav key={id} className={id} aria-label={label}>
                   {groups
                     .filter((group) =>
@@ -519,7 +529,7 @@ function DesktopApp() {
                         data-block="div"
                         className="sidebar-nav-group"
                         aria-label={group.label}
-                        key={group.label}
+                        key={group.id}
                       >
                         {nav
                           .filter(
@@ -555,29 +565,29 @@ function DesktopApp() {
                     ))}
                 </nav>
               ))}
-              <SidebarTooltip label="빠르게 찾기">
+              <SidebarTooltip label={t("Quick find", "빠르게 찾기")}>
                 <MenuButton
                   className="nav-item"
-                  aria-label="빠르게 찾기"
+                  aria-label={t("Quick find", "빠르게 찾기")}
                   onClick={() => setSearchOpen(true)}
                 >
                   <SidebarIcon icon={Search} />
-                  <span>빠르게 찾기</span>
-                  <kbd>⌘ K</kbd>
+                  <span>{t("Quick find", "빠르게 찾기")}</span>
+                  <kbd>{"⌘ K" as const}</kbd>
                 </MenuButton>
               </SidebarTooltip>
               <DropdownMenu
                 open={overflowMenu === "navigation"}
                 onOpenChange={(value) => setOverflowMenu(value ? "navigation" : null)}
               >
-                <SidebarTooltip label="더 보기">
+                <SidebarTooltip label={t("More", "더 보기")}>
                   <DropdownMenuTrigger asChild>
                     <MenuButton
                       className={`nav-item ${secondaryPages.includes(page) ? "active" : ""}`}
-                      aria-label="더 보기"
+                      aria-label={t("More", "더 보기")}
                     >
                       <SidebarIcon icon={MoreHorizontal} active={secondaryPages.includes(page)} />
-                      <span>더 보기</span>
+                      <span>{t("More", "더 보기")}</span>
                     </MenuButton>
                   </DropdownMenuTrigger>
                 </SidebarTooltip>
@@ -604,25 +614,25 @@ function DesktopApp() {
               </DropdownMenu>
             </div>
             <div className="sidebar-bottom">
-              <SidebarTooltip label="브라우저">
+              <SidebarTooltip label={t("Browser", "브라우저")}>
                 <MenuButton
                   className="nav-item"
-                  aria-label="브라우저"
+                  aria-label={t("Browser", "브라우저")}
                   onClick={() => openPanel("browser")}
                 >
                   <SidebarIcon icon={Globe} />
-                  <span>브라우저</span>
+                  <span>{t("Browser", "브라우저")}</span>
                 </MenuButton>
               </SidebarTooltip>
 
-              <SidebarTooltip label="연결 및 설정">
+              <SidebarTooltip label={t("Connections & Settings", "연결 및 설정")}>
                 <MenuButton
                   className={`nav-item ${page === "connections" ? "active" : ""}`}
-                  aria-label="연결 및 설정"
+                  aria-label={t("Connections & Settings", "연결 및 설정")}
                   onClick={() => navigate("connections")}
                 >
                   <SidebarIcon icon={Settings} active={page === "connections"} />
-                  <span>연결 및 설정</span>
+                  <span>{t("Connections & Settings", "연결 및 설정")}</span>
                 </MenuButton>
               </SidebarTooltip>
             </div>
@@ -637,7 +647,7 @@ function DesktopApp() {
                 size="icon"
                 className="mobile-menu"
                 onClick={() => setSidebarOpen(true)}
-                aria-label="메뉴 열기"
+                aria-label={t("Open menu", "메뉴 열기")}
                 aria-expanded={sidebarOpen}
                 aria-controls="main-navigation"
               >
@@ -693,7 +703,7 @@ function DesktopApp() {
                         className="header-overflow-trigger"
                         variant="ghost"
                         size="icon"
-                        aria-label="화면 도구 더 보기"
+                        aria-label={t("More screen tools", "화면 도구 더 보기")}
                       >
                         <MoreHorizontal />
                       </Button>
@@ -766,12 +776,8 @@ function DesktopApp() {
                   setConnectorService(undefined);
                 }}
                 className="account-vault-page"
-                label="계정·금고 종류"
-                items={[
-                  { id: "accounts", label: "로그인 계정" },
-                  { id: "secrets", label: "API 키·비밀번호" },
-                  { id: "connections", label: "AI 연결" },
-                ]}
+                label={t("Account and vault type", "계정·금고 종류")}
+                items={vaultTabs(t)}
               >
                 <AppTabPanel value="accounts">
                   <VaultPanel
@@ -844,7 +850,6 @@ function DesktopApp() {
                   botId={botId}
                   onBot={setBotId}
                   onCreate={() => {
-                    setPageTags((tags) => ({ ...tags, home: org }));
                     setComposeBot(true);
                     navigate("home");
                   }}
@@ -860,6 +865,10 @@ function DesktopApp() {
                 org={org}
                 seed={routineSeed}
                 onProject={(seed) => {
+                  if (seed.projectId === "today") {
+                    resumeToday(seed.sessionId ?? "");
+                    return;
+                  }
                   setWorkSeed(seed);
                   navigate("projects");
                 }}
@@ -919,23 +928,18 @@ function DesktopApp() {
           }}
           onToggle={(task) => {
             setTasks((old) =>
-              old.map((t) => {
-                if (t.id !== task.id) return t;
-                return { ...t, state: t.state === "done" ? "draft" : "done" };
+              old.map((item) => {
+                if (item.id !== task.id) return item;
+                return { ...item, state: item.state === "done" ? "draft" : "done" };
               }),
             );
             setSelectedTask(null);
           }}
           onDelete={(task) => {
-            setTasks((old) => old.filter((t) => t.id !== task.id));
+            setTasks((old) => old.filter((item) => item.id !== task.id));
             setSelectedTask(null);
-            notify("요청을 삭제했어요.");
+            notify(t("Request deleted.", "요청을 삭제했어요."));
           }}
-        />
-        <IntegrationDialog
-          name={selectedIntegration}
-          onClose={() => setSelectedIntegration(null)}
-          onNavigate={navigate}
         />
       </div>
     </Workbench>

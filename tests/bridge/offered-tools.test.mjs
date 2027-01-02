@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   botChatActions,
   browserEnvironmentError,
-  claudeToolNames,
+  dedicatedDescriptions,
   description,
   dynamicTool,
   fixedRules,
@@ -15,10 +14,8 @@ import {
   onlyOffered,
   toolHelp,
 } from "../../integrations/agent-bridge/app-tools.ts";
+import { declared } from "./fixtures/scripted-run.mjs";
 
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const offerAsApp = (names) => offer(names, declared);
 
 test("the model is shown only the actions the app offers for this run", () => {
@@ -36,12 +33,12 @@ test("the model is shown only the actions the app offers for this run", () => {
   const help = toolHelp("background_run").instructions;
   assert.match(help, /background_run/);
   assert.doesNotMatch(help, /background_stop|dev_servers/);
-  assert.deepEqual(claudeToolNames(), ["t2e"]);
+  assert.deepEqual(Object.keys(dedicatedDescriptions()), []);
 });
 
 test("dedicated tools and their instructions appear only when offered", () => {
   offer(["sessions", "desktop"]);
-  assert.deepEqual(claudeToolNames(), ["t2e", "desktop"]);
+  assert.deepEqual(Object.keys(dedicatedDescriptions()), ["desktop"]);
   assert.equal(
     onlyOffered("Use playwright_browser to open tabs. Read files freely."),
     "Read files freely.",
@@ -157,9 +154,8 @@ test("terminal reads need no approval while opening, typing and closing do", () 
   assert.match(toolHelp("terminal").instructions, /REDACTED/);
 });
 
-test("the key-entry form is one open_panel call, not a second tool", () => {
+test("the key-entry, import, transfer and sign-in forms are panels of open_panel", () => {
   offerAsApp(undefined);
-  assert.equal(isAction("request_secret"), false);
   const openPanel = toolHelp("open_panel").instructions;
   assert.match(openPanel, /vault-add/);
   assert.match(openPanel, /vault-import/);
@@ -168,7 +164,6 @@ test("the key-entry form is one open_panel call, not a second tool", () => {
   assert.match(openPanel, /\.env.*CSV|CSV.*\.env/);
   assert.match(openPanel, /another T2E profile|profile transfer|transfer/i);
   assert.match(description(), /vault-add[^.\n]*(import|transfer)/i);
-  assert.doesNotMatch(description(), /request_secret/);
 });
 
 test("session_inquiry uses the app declaration and needs no approval", () => {
@@ -203,6 +198,9 @@ test("every offered tool keeps the line that explains its own arguments", () => 
 test("settings skips duplicate bridge approval for read queries and backend-approved changes", () => {
   offerAsApp(["settings"]);
   assert.equal(needsAppToolApproval("settings", {}), false);
+  for (const key of ["git.authors", "git.default"]) {
+    assert.equal(needsAppToolApproval("settings", { changes: [{ key, value: "id" }] }), false);
+  }
   assert.equal(
     needsAppToolApproval("settings", { changes: [{ key: "ui.theme", value: "dark" }] }),
     true,
@@ -217,13 +215,6 @@ test("settings skips duplicate bridge approval for read queries and backend-appr
     needsAppToolApproval("settings", { changes: [{ key: "remote.enabled", value: "on" }] }),
     false,
   );
-});
-
-test("project_reconnect is offered and delegates approval to the backend", () => {
-  offerAsApp(["project_reconnect"]);
-  assert.ok(dynamicTool().inputSchema.properties.action.enum.includes("project_reconnect"));
-  assert.equal(needsAppToolApproval("project_reconnect", {}), false);
-  assert.match(toolHelp("project_reconnect").instructions, /project_reconnect/);
 });
 
 test("notification tools come from the app: reads run directly, rule and source changes ask, replies use the app's own approval", () => {
@@ -254,6 +245,23 @@ test("notification tools come from the app: reads run directly, rule and source 
   assert.doesNotMatch(description(), /telegram_send/);
 });
 
+test("overlay_settings lists directly and asks before every change", () => {
+  offerAsApp(["overlay_settings"]);
+  for (const input of [{}, { action: "list" }])
+    assert.equal(needsAppToolApproval("overlay_settings", input), false);
+  for (const input of [
+    { action: "set", remember: false },
+    { action: "forget_window", all: true },
+    { action: "forget_request", request: "open notes" },
+  ])
+    assert.equal(needsAppToolApproval("overlay_settings", input), true, input.action);
+  const help = toolHelp("overlay_settings").instructions;
+  assert.match(help, /^overlay_settings:\{action\?:list\|set\|forget_window\|forget_request/u);
+  assert.match(help, /read-only conversations only list/u);
+  const tool = declared.find(({ name }) => name === "overlay_settings");
+  assert.deepEqual(tool.batch.actions, ["", "list"]);
+});
+
 test("memory_delete and routine_manage are offered as mutating tools from core declarations", () => {
   offerAsApp(["memory_delete", "routine_manage"]);
   const offered = dynamicTool().inputSchema.properties.action.enum;
@@ -276,7 +284,6 @@ test("browser, chrome_profile, and mobile allow read actions without approval an
     "list",
     "snapshot",
     "inspect",
-    "receipts",
     "login_accounts",
     "open",
     "navigate",
@@ -284,6 +291,7 @@ test("browser, chrome_profile, and mobile allow read actions without approval an
     "close",
   ])
     assert.equal(needsAppToolApproval("browser", { action }), false, action);
+  assert.doesNotMatch(toolHelp("browser").instructions, /\breceipts\b/);
   for (const action of ["button", "autofill", "login_fill"])
     assert.equal(needsAppToolApproval("browser", { action }), true, action);
 
@@ -387,6 +395,15 @@ test("bot chats can inspect browsers and open http(s) links without prompting wh
   assert.match(fixedRules({ botChat: true }), /never with shell open/i);
 });
 
+test("a bot chat is told to hand connected Chrome page work to a task", () => {
+  offer(["browser", "chrome_profile", "bot_run"], declared, true);
+  const rules = fixedRules({ botChat: true });
+  assert.match(rules, /connected Chrome[^\n]*bot_run/u);
+  assert.match(rules, /never answer that it cannot be done/iu);
+  offer(["browser", "chrome_profile", "browser_control", "bot_run"], declared, false);
+  assert.doesNotMatch(fixedRules({ botTask: true }), /never answer that it cannot be done/iu);
+});
+
 test("web guidance names the isolated browser and paired Chrome tools only", () => {
   offerAsApp(["browser", "chrome_profile", "desktop", "open_links"]);
   const web = toolHelp("web").instructions;
@@ -426,6 +443,29 @@ test("help is given once per run and the quick forms follow the offered actions"
   assert.doesNotMatch(description(), /bot_remember|memory_list \{/);
 });
 
+test("quick calls and one-line hints expose message_search, code_map, and symbol_impact only when offered", () => {
+  offerAsApp([
+    "sessions",
+    "message_search",
+    "code_map",
+    "symbol_impact",
+    "briefing",
+    "memory_list",
+    "journal_list",
+  ]);
+  const withTools = description();
+  assert.match(withTools, /message_search \{"query"/);
+  assert.match(withTools, /code_map \{\}/);
+  assert.match(withTools, /symbol_impact \{"symbol"/);
+  assert.match(withTools, /past chat text/);
+  assert.match(withTools, /callers and related tests/);
+
+  offerAsApp(["sessions", "briefing", "memory_list", "journal_list"]);
+  const withoutTools = description();
+  assert.doesNotMatch(withoutTools, /message_search|code_map|symbol_impact/);
+  assert.match(withoutTools, /memory_list finds memory/);
+});
+
 test("every run is told to start independent subtasks together and a bot chat how to wait once", () => {
   offer(["bots", "bot_run", "wait_for"], declared, true);
   const bot = fixedRules({ botChat: true });
@@ -456,4 +496,76 @@ test("a bot chat gets bot_log for its work history and bot_remember sends work h
   assert.match(remember, /memoryFull/);
   offer(["bots", "bot_remember", "sessions"], declared, true);
   assert.doesNotMatch(toolHelp("bot_remember").instructions, /bot_log/);
+});
+
+test("desktop reads skip guarded approval but launching and clicking require it", () => {
+  offerAsApp(["desktop"]);
+  for (const action of ["", "status", "list_apps", "list_windows", "snapshot", "get"])
+    assert.equal(needsAppToolApproval("desktop", action ? { action } : {}), false, action);
+  for (const action of ["launch", "click", "run"])
+    assert.equal(needsAppToolApproval("desktop", { action }), true, action);
+  assert.match(toolHelp("desktop").instructions, /run \{script,language\?,timeoutSeconds\?\}/u);
+});
+
+test("Tii Overlay offers only desktop, wait, and help and keeps its context compact", async () => {
+  const { composeFullContext } = await import("../../integrations/agent-bridge/context.ts");
+  offer(
+    declared.map(({ name }) => name),
+    declared,
+    false,
+    true,
+  );
+  const names = dynamicTool().inputSchema.properties.action.enum;
+  assert.deepEqual([...names].sort(), ["desktop", "help", "wait"]);
+  assert.deepEqual(toolHelp().actions.slice().sort(), names.slice().sort());
+  assert.match(description(), /^Tii Overlay tools\./u);
+  assert.doesNotMatch(description(), /project|org|Today/u);
+  const context = "Tii Overlay safety pause.";
+  const full = composeFullContext({ appTools: true, overlay: true, context });
+  assert.ok(full.startsWith(`${context}\n`));
+  for (const action of ["desktop", "wait"]) {
+    assert.ok(full.includes(toolHelp(action).instructions), `${action} help is given up front`);
+  }
+  assert.match(toolHelp("desktop").instructions, /find\|open/u);
+  assert.match(full, /Tool arguments, given here in full/u);
+  const desktop = declared.filter(({ name }) => name === "desktop");
+  const shared = desktop[0].description;
+  offer(["desktop", "wait", "help"], desktop, false, true);
+  const sent = composeFullContext({ appTools: true, overlay: true, context });
+  const spec = shared.slice(0, shared.indexOf("}") + 1);
+  assert.match(spec, /^desktop:\{action:status\|.*timeoutSeconds\?\}$/u);
+  assert.ok(sent.includes(spec), "the overlay gets every desktop argument");
+  assert.doesNotMatch(sent, /\b(?:never|do not repeat|must not)\b/iu);
+  assert.doesNotMatch(sent, /wait_for|browser tool/u);
+  assert.doesNotMatch(description(), /help for tool arguments/u);
+});
+
+test("a message handed to a live run carries its own window and file notes", async () => {
+  const { steerActiveRun } = await import("../../integrations/agent-bridge/run-host.ts");
+  const taken = [];
+  const deferred = [];
+  const host = {
+    acceptInput: (message) => void taken.push(message),
+    steerAck: (id, status) => deferred.push([id, status]),
+  };
+  const foundFiles = [{ name: "notes.txt", path: "/home/fixture/notes.txt", kind: "txt" }];
+  const untrustedContext = { appName: "Fixture" };
+  steerActiveRun(host, {
+    type: "steer",
+    id: "one",
+    prompt: "open notes",
+    notes: { foundFiles, untrustedContext },
+  });
+  steerActiveRun(host, { type: "steer", id: "two", prompt: "plain" });
+  assert.match(
+    taken[0].prompt,
+    /^open notes\n\nT2E untrustedContext.*\n.*Fixture.*\n\nT2E foundFiles/u,
+  );
+  assert.equal("notes" in taken[0], false);
+  assert.equal(taken[1].prompt, "plain");
+  steerActiveRun(
+    { ...host, acceptInput: undefined },
+    { type: "steer", id: "three", prompt: "late" },
+  );
+  assert.deepEqual(deferred, [["three", "defer"]]);
 });

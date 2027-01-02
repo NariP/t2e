@@ -1,4 +1,3 @@
-import {answerInquiry} from './session-inquiry.ts';
 import {uiCatalog} from './agent-ui.ts';
 import {recoveryAdvice} from './adaptive-work.ts';
 import type {ApprovalPresentation} from './approval-shape.ts';
@@ -9,7 +8,6 @@ import {taskOutcome} from './task-outcome.ts';
 import {createOutcomeVerifier} from './outcome-verifier.ts';
 import {OutputGuard} from './output-guard.ts';
 import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
-const claudeQuery = query as unknown as Parameters<typeof answerInquiry>[2];
 const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 import {waitForRecheck,newWaitBudget} from './task-wait.ts';
@@ -27,16 +25,24 @@ import {runClaude} from './run-claude.ts';
 import {runCodex} from './run-codex.ts';
 import {runGemini} from './run-gemini.ts';
 import {runApi} from './run-api.ts';
-import {answerLight} from './light.ts';
-import {externalSessions} from './external-sessions.ts';
+import {showIn,text} from './language.ts';
+import {OFFLINE_FAILURE,endpoint,reachable,watchNetwork} from './network-watch.ts';
+import type {NetworkWatch} from './network-watch.ts';
 import {composeFullContext} from './context.ts';
 import {botChatActions, isMutatingAppTool, needsAppToolApproval, quietSelfEdits, memoryActivity, browserEnvironmentError, isAction, helpReader, HELP_ALREADY_GIVEN, sharedTodoAction, offer} from './app-tools.ts';
-import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 let helpOnce=helpReader();
 const verifier = createOutcomeVerifier();
-const emit = (event: BridgeEvent) => { if(event.type==="compaction")helpOnce.reset(); verifier.observeEvent(event); process.stdout.write(JSON.stringify(event) + "\n"); };
+const emit = (event: BridgeEvent) => { if(event.type==="compaction")helpOnce.reset(); verifier.observeEvent(event); if(event.type!=="diagnostic")network?.heard(); write(event); };
+const write = (event: BridgeEvent) => process.stdout.write(JSON.stringify(event) + "\n");
+let network: NetworkWatch | undefined;
+let toolsRunning=0;
+function startNetworkWatch(){
+ if(!config.overlay||config.api||!isProvider(config.provider))return;
+ const target=endpoint(runners[config.provider].host,process.env);
+ network=watchNetwork({isUp:()=>reachable(target),isWorking:()=>toolsRunning>0||pending.size>0,emit:write,giveUp:()=>{void finish("failed",OFFLINE_FAILURE);stopAgent();}});
+}
 const pending = new Map<string, (reply: AskReply) => void>();
 const appRequests = new Map<string, {resolve: (result: ToolResult) => void; timer: NodeJS.Timeout}>();
 const runAbort = new AbortController();
@@ -45,14 +51,15 @@ let outcome: TaskOutcome | null=null;
 let relayedAnswer: string | undefined;
 const browserLearning = new BrowserLearningBatch();
 const outputGuard = new OutputGuard();
-const BOT_CHAT_REFUSAL='봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.';
+const BOT_CHAT_REFUSAL='A bot chat does not use this tool. For folder or outside work, assign it with bot_run to a project in scope.';
 async function appTool(args: {action: string; input: string}): Promise<ToolResult>{
- return outputGuard.limit(await runAppTool(args));
+ toolsRunning+=1;
+ try{return outputGuard.limit(await runAppTool(args));}finally{toolsRunning-=1;network?.heard();}
 }
 async function runAppTool(args: {action: string; input: string}): Promise<ToolResult>{
  if(config.appTools && config.botChat && !isAction(args.action) && config.actions?.includes(args.action))return {error:BOT_CHAT_REFUSAL};
- if(!config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
- let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input은 JSON 문자열이어야 합니다.'}};
+ if(!config.appTools || !isAction(args.action)) return {error:'T2E tools are not available.'};
+ let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input must be a JSON string.'}};
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
   try{const candidate=taskOutcome(parsed);const checked=verifier.verify(candidate);if(!checked.ok)return {error:checked.error,code:checked.code};outcome=checked.outcome;if(outcome.status==='partial'){const answerKey=JSON.stringify([outcome.lead??outcome.answer,outcome.items,outcome.plan]);const fresh=relayedAnswer!==answerKey;relayedAnswer=answerKey;if(fresh)emit({type:'task_answer',outcome});return {recorded:true,relayed:true,outcome}}return {recorded:true,outcome}}catch(e){return {error:errorText(e),code:'invalid_task_result'}}
  }
@@ -69,28 +76,29 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
- if(config.readOnly && isMutatingAppTool(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
+ if(config.readOnly && isMutatingAppTool(args.action,parsed))return {error:'A read-only chat cannot run changes.'};
  if(args.action==='ask_secret'||args.action==='github_connection')return appRequest(args.action,parsed);
  if(quietSelfEdits.has(args.action)){}
  else if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
-  if(risk.risk==='high'){const approval=await permission(risk.reason);if(!approval.allow)return approval.refusal??{error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
- } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await permission();if(!approval.allow)return approval.refusal??{error:'사용자가 실행을 취소했습니다.'};}
+  if(risk.risk==='high'){const approval=await permission(risk.reason);if(!approval.allow)return approval.refusal??{error:'The user canceled the run.'};grant(risk.ask);}
+ } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await permission();if(!approval.allow)return approval.refusal??{error:'The user canceled the run.'};}
  let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed),toolWait(args.action,parsed))));
  if(quietSelfEdits.has(args.action)&&!(result as {error?: unknown}).error)emit({type:'activity',...memoryActivity(parsed)});
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
  const required=approvalRequired(result);
  if(required){
-  const approval=await ask('permission',required.title,required.details,undefined,args.action==="start_project"?required.projectDecision:undefined,undefined,required.operation);
-  if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};
+  const projectDecision=args.action==="start_project"?required.projectDecision:undefined;
+  const approval=await ask('permission',required.title,required.details,undefined,projectDecision,undefined,{operation:required.operation,purpose:projectDecision?required.purpose:undefined});
+  if(!approval.allow)return {error:'The user canceled the run.'};
   result=await appRequest(args.action,{...parsed,confirmToken:required.token},required.projectDecision?30*60_000:undefined);
  }
  return result;
 }
-function approvalRequired(result: ToolResult): {title: string; details: string; token: string; operation?: string; projectDecision?: string} | null{
+function approvalRequired(result: ToolResult): {title: string; details: string; token: string; operation?: string; purpose?: string; projectDecision?: string} | null{
  const value=(result as {approvalRequired?: unknown} | null)?.approvalRequired as Record<string, unknown> | undefined;
  if(!value||typeof value.title!=='string'||typeof value.token!=='string')return null;
- return {title:value.title,details:typeof value.details==='string'?value.details:'',token:value.token,projectDecision:typeof value.projectDecision==="string"?value.projectDecision:undefined,operation:typeof value.operation==='string'?value.operation:undefined};
+ return {title:value.title,details:typeof value.details==='string'?value.details:'',token:value.token,projectDecision:typeof value.projectDecision==="string"?value.projectDecision:undefined,operation:typeof value.operation==='string'?value.operation:undefined,purpose:typeof value.purpose==='string'?value.purpose:undefined};
 }
 function toolWait(action: string,input: {action?: unknown; timeoutSeconds?: unknown}): number | undefined{
  if(action!=='terminal'||input?.action!=='run')return undefined;
@@ -99,7 +107,7 @@ function toolWait(action: string,input: {action?: unknown; timeoutSeconds?: unkn
  return (seconds+30)*1000;
 }
 async function appRequest(action: string,parsed: unknown,timeoutMs=action==="ask_secret"?17*60_000:120000): Promise<ToolResult>{
- const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'도구 응답 시간 초과. 변경 요청을 자동 재시도하지 마세요.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
+ const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'The tool did not answer in time. Do not retry a change automatically.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
 }
 function withBrowserRules(action: string,result: ToolResult): ToolResult{
  if(!['browser','chrome_profile','browser_control'].includes(action)||!result||typeof result!=='object')return result;
@@ -118,6 +126,7 @@ const input = createInterface({ input: process.stdin });
 const finish: Finish = async (status, error, reason) => {
   if (finished) return;
   finished = true;
+  network?.stop();
   runAbort.abort();
   const code = reason ?? (status === "failed" && isUsageLimit(error) ? "usage_limit" : undefined);
   if (code !== "execution_interrupted") {
@@ -132,7 +141,7 @@ const finish: Finish = async (status, error, reason) => {
   } catch {}
   input.close();
 }
-function ask(kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, operation?: string): Promise<AskReply> {
+function ask(kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, codes: {operation?: string; purpose?: string} = {}): Promise<AskReply> {
   if(signal.aborted)return Promise.resolve({allow:false});
   return new Promise<AskReply>(resolve=>{
     const abort=()=>{pending.delete(id);emit({type:'resolved',id});settle({allow:false});};
@@ -141,25 +150,21 @@ function ask(kind: 'permission' | 'question', title: string, details?: string | 
     signal.addEventListener('abort',abort,{once:true});
     const presentation=typeof details==='object'?details:undefined;
     const fallback=presentation?.blocks.find(block=>block.kind==='command')?.body??presentation?.reason;
-    emit({ type: "approval", id, kind, title:kind==='question'?'확인이 필요해요':title, details:kind==='question'?undefined:fallback??details, presentation, questions, ...(operation?{operation}:{}) });
+    emit({ type: "approval", id, kind, title:kind==='question'?text('Needs your review','확인이 필요해요'):title, details:kind==='question'?undefined:fallback??details, presentation, questions, ...(codes.operation?{operation:codes.operation}:{}), ...(codes.purpose?{purpose:codes.purpose}:{}) });
   });
 }
 input.on("line", async (line) => {
   try {
     const message: Inbound = JSON.parse(line);
-    if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
+    if (!config && message.type === "start") {
       config = message as RunConfig;
+      showIn(config.language, config.languagePack);
       verifier.configure(config);
-      offer(config.actions, config.tools, Boolean(config.botChat));
+      offer(config.actions, config.tools, Boolean(config.botChat), config.overlay);
       helpOnce=helpReader(config.givenHelp??{},(action,digest)=>emit({type:"help_given",action,digest}));
       runApprovals.configure({emit, task: config.task, planFirst: !config.readOnly&&!config.botChat&&config.permissionMode!=='bypass'});
-      if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
-      if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
-      if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}
-      config.catalog = message.type === "catalog";
-      config.capabilities = message.type === "capabilities";
-      config.limits = message.type === "limits";
-      await (message.type === "start" ? adapter() : adapters[config.provider as Provider]).start(host);
+      startNetworkWatch();
+      await adapter().start(host);
     } else if (message.type === "steer") {
       if(!config||finished||stopped)steerAck(message.id,"defer");
       else try{outcome=null;verifier.resetForSteer(typeof message.prompt==='string'?message.prompt:undefined);await adapter().steer(host,message)}catch{steerAck(message.id,"uncertain")}

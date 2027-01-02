@@ -19,7 +19,7 @@ pub(super) fn parse<T: DeserializeOwned>(args: &Value) -> Result<T> {
 pub(super) fn writable(db: &Connection, thread: &str) -> Result<()> {
     let locked: bool = db
         .query_row(
-            "SELECT t.archived OR EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id) FROM threads t WHERE t.id=?",
+            "SELECT t.archived OR EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread_id=t.id) FROM threads t WHERE t.id=?",
             [thread],
             |r| r.get(0),
         )
@@ -34,7 +34,7 @@ pub(super) fn writable(db: &Connection, thread: &str) -> Result<()> {
 pub(super) fn current_request(db: &Connection, thread: &str) -> Result<Option<String>> {
     let request: Option<String> = db
         .query_row(
-            "SELECT request FROM thread_run_settings WHERE thread=?",
+            "SELECT request FROM thread_run_settings WHERE thread_id=?",
             [thread],
             |r| r.get(0),
         )
@@ -98,7 +98,7 @@ fn propose(ctx: &Context, args: &Value) -> Result<Value> {
     let input: Propose = parse(args)?;
     let (kind, scoped, all): (String, String, bool) = db
         .query_row(
-            "SELECT s.kind,s.org,s.id='today' AND s.org='' FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            "SELECT s.kind,s.org,s.id='today' AND s.org='' FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -140,7 +140,7 @@ fn propose(ctx: &Context, args: &Value) -> Result<Value> {
             .ok_or("messageIds must be message IDs from conversation_history.")?;
         let user: bool = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread=? AND internal=0 AND role='user')",
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread_id=? AND internal=0 AND role='user')",
                 params![id, thread],
                 |r| r.get(0),
             )
@@ -209,8 +209,8 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
         own_bot(&tx, thread, args)?;
         user_turn(&tx, thread)?;
         let n=tx.execute("UPDATE soul_change_notice SET acknowledged=1
-            WHERE id=? AND bot=? AND org=? AND acknowledged=0 AND EXISTS(
-                SELECT 1 FROM messages m WHERE m.thread=? AND m.request=? AND m.internal=0 AND m.role='user' AND m.id>soul_change_notice.message)",
+            WHERE id=? AND bot_id=? AND org=? AND acknowledged=0 AND EXISTS(
+                SELECT 1 FROM messages m WHERE m.thread_id=? AND m.request=? AND m.internal=0 AND m.role='user' AND m.id>soul_change_notice.message_id)",
             params![id.as_i64().ok_or("Choose a notice id.")?,bot,org,thread,current_request(&tx,thread)?]).map_err(error)?;
         if n != 1 {
             return Err("Choose a pending notice from a later user turn.".into());
@@ -255,16 +255,22 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     if old_soul != profile.soul {
         own_bot(&tx, thread, args)?;
         let diff = soul_diff(&old_soul, &profile.soul);
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![
-                thread,
-                format!("봇이 SOUL을 수정했어요 (v{before_rev} → v{after_rev}).\n{diff}")
-            ],
+        crate::workspace::messages::append_system(
+            &tx,
+            thread,
+            &crate::language::Language::for_database(&tx).fill(
+                "The bot edited its SOUL (v{before_rev} → v{after_rev}).\n{diff}",
+                "봇이 SOUL을 수정했어요 (v{before_rev} → v{after_rev}).\n{diff}",
+                &[
+                    ("before_rev", &before_rev),
+                    ("after_rev", &after_rev),
+                    ("diff", &diff),
+                ],
+            ),
         )
         .map_err(error)?;
         tx.execute(
-            "INSERT INTO soul_change_notice(bot,org,before_rev,after_rev,diff_summary,message)
+            "INSERT INTO soul_change_notice(bot_id,org,before_rev,after_rev,diff_summary,message_id)
             VALUES(?,?,?,?,?,?)",
             params![
                 bot,
@@ -365,11 +371,15 @@ fn plan(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Next {
+    #[serde(default)]
+    feature: Option<Value>,
     phase: String,
     text: String,
     recommendation: String,
     risk: String,
     project: Option<String>,
+    #[serde(default)]
+    changes: Option<Vec<String>>,
 }
 fn next(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     let input: Next = parse(args)?;
@@ -382,8 +392,38 @@ fn next(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     let request = current_request(db, thread)?
         .ok_or("bot_next is only for a bot that is choosing its next task on its own.")?;
     let mut choice = json!({"phase":input.phase,"text":input.text,"recommendation":input.recommendation,"risk":input.risk});
+    if let Some(feature) = input.feature {
+        choice["feature"] = feature;
+    }
     if let Some(project) = input.project {
         choice["project"] = json!(project);
+    }
+    if let Some(changes) = input.changes {
+        choice["changes"] = json!(changes);
+    }
+    if input.phase == "build" && choice["changes"].as_array().is_some_and(|v| !v.is_empty()) {
+        let project = choice["project"]
+            .as_str()
+            .map(str::to_owned)
+            .or(db
+                .query_row(
+                    "SELECT project_id FROM bot_auto WHERE id=?1 AND parent_thread_id=?2",
+                    rusqlite::params![request, thread],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(error)?)
+            .ok_or("Choose a project.")?;
+        let picked = crate::organizations::project_git::selection(
+            db,
+            &project,
+            thread,
+            &choice["feature"],
+            true,
+        )?;
+        if picked["chooseFeature"] == true {
+            return Ok(picked);
+        }
     }
     calls::next(db, thread, &request, &choice)
 }
@@ -497,7 +537,7 @@ pub(super) fn log(ctx: &Context, args: &Value) -> Result<Value> {
             }
             writable(ctx.db, ctx.thread)?;
         }
-        let now = chrono::Local::now();
+        let now = crate::clock::local_now(ctx.db);
         work_log::call(ctx.db, &org, &bot, input, now.timestamp(), now.date_naive())
     })();
     outcome.map_err(|e: String| format!("bot_log: {e}"))

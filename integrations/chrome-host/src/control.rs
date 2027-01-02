@@ -18,8 +18,8 @@ const MESSAGE: usize = 8 * 1024 * 1024;
 const PART: usize = 32 * 1024;
 const REPLY: Duration = Duration::from_secs(35);
 pub const OUTDATED: &str = "The T2E Chrome extension in this profile can only open tabs. Open chrome://extensions, press the refresh button on T2E Browser, then try again.";
-const LOST: &str = "확장 연결이 끊겼어요. 보낸 변경은 결과를 확인하기 전 재실행하지 마세요.";
-const LATE: &str = "확장 응답 시간 초과. 변경 결과는 불확실하므로 확인 전 재실행하지 마세요.";
+const LOST: &str = "Extension connection closed. Do not retry changes until you verify the result.";
+const LATE: &str = "The extension timed out. The outcome is uncertain. Do not retry changes until you verify the result.";
 
 pub(super) type Key = (PathBuf, String);
 type Waiting = Mutex<HashMap<String, mpsc::Sender<Result<Value>>>>;
@@ -292,11 +292,12 @@ pub fn session_with(
         }
         if Instant::now() >= deadline {
             return Err(
-                "Chrome 확장이 연결되지 않았어요. 프로필과 확장 연결을 확인해 주세요.".into(),
+                "The Chrome extension is disconnected. Check the profile and extension connection."
+                    .into(),
             );
         }
         std::thread::sleep(Duration::from_millis(100));
-        if links::destination(root, organization, Some(&selected))?.0 != key.1 {
+        if links::digest_of_chosen(root, organization, &selected)? != key.1 {
             return Err("Chrome pairing changed. Choose the profile again.".into());
         }
     }

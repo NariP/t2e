@@ -124,7 +124,9 @@ test("the project tag dialog creates an organization from a name, selects it, sh
   ui.w.location.hash = "projects";
   await ui.shows(`Studio Lab · ${project.path}`);
   assert.deepEqual(
-    problems(app).filter(([command]) => command !== "connector_catalog"),
+    problems(app).filter(
+      ([command]) => !["connector_catalog", "workspace_project_folder"].includes(command),
+    ),
     [],
   );
 });

@@ -112,13 +112,21 @@ fn reply(
         .chars()
         .take(DETAILS)
         .collect();
+    let language = crate::language::Language::read(ctx.root);
+    let source = draft["source"].as_str().unwrap_or("");
+    let target = draft["target"].as_str().unwrap_or("");
     let ask = approval::Ask {
         tool: "inbox",
         call: &key,
-        title: format!("알림 답장 · {}", draft["source"].as_str().unwrap_or("")),
-        details: format!(
-            "받는 곳: {}\n본문: {body}",
-            draft["target"].as_str().unwrap_or("")
+        title: language.fill(
+            "Reply to notification · {source}",
+            "알림 답장 · {source}",
+            &[("source", &source)],
+        ),
+        details: language.fill(
+            "To: {target}\nMessage: {body}",
+            "받는 곳: {target}\n본문: {body}",
+            &[("target", &target), ("body", &body)],
         ),
         operation: "create",
     };
@@ -200,8 +208,9 @@ fn action_ids<'a>(manifest: &'a Value, operation: &str) -> Vec<&'a str> {
 }
 
 fn service(manifest: &Value) -> &str {
-    manifest["provider"]
+    manifest["service"]
         .as_str()
+        .or_else(|| manifest["provider"].as_str())
         .and_then(inbox::provider_service)
         .unwrap_or("generic")
 }
@@ -444,7 +453,7 @@ fn telegram(
         .ok_or("Choose the account tag (org) for this request.")?;
     let connections: Vec<Value> = connectors::installed(ctx, &context)?
         .into_iter()
-        .filter(|item| item["bundle"]["manifest"]["provider"] == "telegram")
+        .filter(|item| crate::artifacts::services::phone_account(&item["bundle"]["manifest"]))
         .collect();
     let chosen = match args["connectorId"].as_str() {
         Some(id) => connections

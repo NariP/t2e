@@ -24,7 +24,7 @@ const files = [
   ["tune.wav", "audio/wav", tune],
 ];
 
-test("pictures, a video and audio in a conversation answer open full-window in screen order, zoom up to 8x and back to fit, move left and right, and Keep in panel shows the item in the work panel", async (t) => {
+test("pictures, a video and audio in a conversation answer open full-window in screen order, zoom up to 8x and back to fit, move left and right, and offer no Keep in panel there", async (t) => {
   const reads = [];
   const app = await openApp(t, {
     language: "ko",

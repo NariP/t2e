@@ -29,11 +29,11 @@ fn desk() -> Desk {
         json!({"name":"Planner","duty":"Plan","skills":[],"projects":["p"],"runner":null});
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','one');
-        INSERT INTO threads(id,space,title) VALUES('parent','bot','Plan');",
+        INSERT INTO threads(id,space_id,title) VALUES('parent','bot','Plan');",
     )
     .unwrap();
     db.execute(
-        "INSERT INTO bot_config(bot,definition,revision) VALUES('bot',?,1)",
+        "INSERT INTO bot_config(bot_id,definition,revision) VALUES('bot',?,1)",
         [definition.to_string()],
     )
     .unwrap();
@@ -60,7 +60,7 @@ impl Desk {
     fn pending_reports(&self) -> i64 {
         self.db
             .query_row(
-                "SELECT count(*) FROM bot_receipts WHERE parent='parent'",
+                "SELECT count(*) FROM bot_receipts WHERE parent_thread_id='parent'",
                 [],
                 |r| r.get(0),
             )
@@ -69,7 +69,7 @@ impl Desk {
     fn reports(&self) -> i64 {
         self.db
             .query_row(
-                "SELECT count(*) FROM messages WHERE thread='parent'",
+                "SELECT count(*) FROM messages WHERE thread_id='parent'",
                 [],
                 |r| r.get(0),
             )
@@ -140,7 +140,7 @@ fn a_task_that_waits_reports_only_its_final_result() {
     let body: String = desk
         .db
         .query_row(
-            "SELECT body FROM bot_receipts WHERE parent='parent'",
+            "SELECT body FROM bot_receipts WHERE parent_thread_id='parent'",
             [],
             |r| r.get(0),
         )
@@ -160,7 +160,12 @@ fn ending_a_wait_early_closes_the_task_and_tells_the_bot() {
                 .unwrap();
             core::wake(&mut desk.db, 1001).unwrap();
         } else {
-            assert!(core::cancel_waits(&desk.db, &child).unwrap());
+            assert!(
+                crate::workspace::transitions::immediate(&desk.db, |tx| core::cancel_waits(
+                    tx, &child
+                ))
+                .unwrap()
+            );
         }
         assert_eq!(desk.state("job"), "failed", "archive {archive}");
         assert_eq!(desk.pending_reports(), 1);
@@ -177,7 +182,8 @@ fn an_old_finished_task_is_not_archived_while_its_conversation_waits() {
     desk.park(&child, "later", 1000);
     assert_eq!(delegation::next_archive_at(&desk.db).unwrap(), None);
     assert_eq!(delegation::archive_due(&desk.db, 900_000).unwrap(), 0);
-    core::cancel_waits(&desk.db, &child).unwrap();
+    crate::workspace::transitions::immediate(&desk.db, |tx| core::cancel_waits(tx, &child))
+        .unwrap();
     assert_eq!(delegation::archive_due(&desk.db, 900_000).unwrap(), 1);
 }
 
@@ -214,7 +220,7 @@ fn a_task_still_waiting_for_a_seat_starts_after_the_app_reopens() {
     let queued: i64 = desk
         .db
         .query_row(
-            "SELECT count(*) FROM run_jobs WHERE json_extract(record,'$.state')='queued'",
+            "SELECT count(*) FROM run_jobs WHERE state='queued'",
             [],
             |r| r.get(0),
         )
@@ -255,7 +261,7 @@ fn a_task_interrupted_long_ago_frees_its_bot_and_reports_once() {
     let child = desk.task("job");
     desk.db
         .execute(
-            "INSERT INTO deliveries(request,thread,text,state) VALUES('job',?,'Build','submitted')",
+            "INSERT INTO deliveries(request,thread_id,text,state) VALUES('job',?,'Build','submitted')",
             params![child],
         )
         .unwrap();
@@ -306,12 +312,13 @@ fn abandoned_tasks_report_once_and_wake_the_waiting_bot() {
     let result: String = desk
         .db
         .query_row(
-            "SELECT result FROM run_jobs WHERE thread='parent'",
+            "SELECT result FROM run_jobs WHERE thread_id='parent'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert!(result.contains("중단"), "{result}");
+    let reason = super::interruption::reason(crate::language::Language::for_database(&desk.db));
+    assert!(result.contains(reason), "{result}");
     assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 1);
     assert_eq!(desk.reports(), 1);
     assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 0);
@@ -320,6 +327,9 @@ fn abandoned_tasks_report_once_and_wake_the_waiting_bot() {
 #[test]
 fn interrupted_conversations_are_recovered_independently_of_silent_live_work() {
     let mut desk = desk();
+    crate::profile::ProfileRoot(desk.root.path().to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let mut turns = Vec::new();
     let at = core::now();
     for key in [
@@ -404,7 +414,7 @@ fn an_unconfirmed_review_does_not_resume_a_waiting_bot_as_a_success() {
         serde_json::from_value(json!({"runner":"codex","model":"fixture","tier":"review"}))
             .unwrap();
     for _ in 0..2 {
-        let check=desk.db.query_row("SELECT review,active,text FROM bot_design_reviews JOIN bot_auto ON active=id WHERE design=?",[&design],|r|Ok(Turn{id:r.get(0)?,request:r.get(1)?,text:r.get(2)?})).unwrap();
+        let check=desk.db.query_row("SELECT review_thread_id AS review,active,text FROM bot_design_reviews JOIN bot_auto ON active=id WHERE design_thread_id=?",[&design],|r|Ok(Turn{id:r.get(0)?,request:r.get(1)?,text:r.get(2)?})).unwrap();
         turn_with_options(&mut desk.db, &check, &options, |_| Ok("No verdict".into())).unwrap();
         assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 0);
     }
@@ -412,11 +422,138 @@ fn an_unconfirmed_review_does_not_resume_a_waiting_bot_as_a_success() {
     assert_eq!(
         desk.db
             .query_row(
-                "SELECT count(*) FROM followups WHERE thread='parent'",
+                "SELECT count(*) FROM followups WHERE thread_id='parent'",
                 [],
                 |r| r.get::<_, i64>(0)
             )
             .unwrap(),
         0
     );
+}
+
+#[test]
+fn a_run_parked_on_a_question_after_a_runner_switch_closes_with_its_continuation() {
+    let desk = desk();
+    let turn = |request: &str| Turn {
+        id: "parent".into(),
+        request: request.into(),
+        text: "fixture".into(),
+    };
+    let state = |request: &str| {
+        desk.db
+            .query_row(
+                "SELECT json_extract(record,'$.state') FROM run_jobs WHERE id=?",
+                [request],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let ask = |source: &str, root: &str| {
+        let source = source.to_owned();
+        let root = root.to_owned();
+        let path = desk.root.path().to_owned();
+        move || {
+            model::database(&path)
+                .unwrap()
+                .execute(
+                    "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
+                     VALUES(?1,'parent',?2,?3,'question','Which one?','[]','{}')",
+                    params![format!("decision-{source}"), source, root],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+    };
+    let answer = |source: &str, resume: &str| {
+        desk.db
+            .execute(
+                "UPDATE thread_decisions SET state='answered',answer='this',resume=?2 WHERE source=?1",
+                params![source, resume],
+            )
+            .unwrap();
+    };
+
+    core::with_options(desk.root.path(), &turn("first"), &options(), false, || {
+        Err(crate::workspace::USAGE_LIMIT.into())
+    })
+    .unwrap_err();
+    desk.db
+        .execute(
+            "INSERT INTO runner_switches(source,target,thread_id,root) VALUES('first','taken-over','parent','first')",
+            [],
+        )
+        .unwrap();
+    core::with_options(
+        desk.root.path(),
+        &turn("taken-over"),
+        &options(),
+        false,
+        ask("taken-over", "first"),
+    )
+    .unwrap();
+    assert_eq!(state("taken-over"), "waiting");
+
+    answer("taken-over", "continued");
+    core::with_options(
+        desk.root.path(),
+        &turn("continued"),
+        &options(),
+        false,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(state("continued"), "succeeded");
+    assert_eq!(
+        state("taken-over"),
+        "succeeded",
+        "the parked run is not left waiting once its answer has been carried out"
+    );
+
+    core::with_options(
+        desk.root.path(),
+        &turn("asks"),
+        &options(),
+        false,
+        ask("asks", "asks"),
+    )
+    .unwrap();
+    core::with_options(
+        desk.root.path(),
+        &turn("unrelated"),
+        &options(),
+        false,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(
+        state("asks"),
+        "waiting",
+        "an open question keeps its run parked"
+    );
+
+    answer("asks", "orphan");
+    super::interruption::sweep(desk.root.path(), &desk.db).unwrap();
+    assert_eq!(
+        state("asks"),
+        "succeeded",
+        "a start-up sweep closes one left behind earlier"
+    );
+
+    core::with_options(
+        desk.root.path(),
+        &turn("left"),
+        &options(),
+        false,
+        ask("left", "left"),
+    )
+    .unwrap();
+    model::recover_after_restart(desk.root.path()).unwrap();
+    assert_eq!(
+        state("left"),
+        "waiting",
+        "an open question survives a restart"
+    );
+    answer("left", "gone");
+    model::recover_after_restart(desk.root.path()).unwrap();
+    assert_eq!(state("left"), "succeeded", "starting the app closes it");
 }

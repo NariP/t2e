@@ -1,0 +1,233 @@
+{
+  "buildApprovals": {
+    "service": "gcp",
+    "providerLabel": "GCP",
+    "cloudLabel": "Google Cloud",
+    "systemLabel": "Cloud Build",
+    "requiredKind": "cli",
+    "cli": {
+      "binary": "gcloud",
+      "tokenArgs": ["auth", "print-access-token", "--account", "{identity}", "--quiet"]
+    },
+    "apiOrigin": "https://cloudbuild.googleapis.com",
+    "permissionOrigin": "https://cloudresourcemanager.googleapis.com",
+    "consoleBaseUrl": "https://console.cloud.google.com/cloud-build/builds",
+    "consoleHost": "console.cloud.google.com",
+    "fields": "id,projectId,name,status,createTime,buildTriggerId,approval,sourceProvenance.resolvedRepoSource,sourceProvenance.resolvedGitSource,substitutions",
+    "permission": "cloudbuild.builds.approve",
+    "pendingState": "PENDING",
+    "decisions": ["APPROVED", "REJECTED"],
+    "regions": {
+      "global": { "en": "Global", "ko": "공용" },
+      "asia-northeast3": { "en": "Seoul", "ko": "서울" },
+      "asia-northeast1": { "en": "Tokyo", "ko": "도쿄" },
+      "asia-northeast2": { "en": "Osaka", "ko": "오사카" },
+      "asia-east1": { "en": "Taiwan", "ko": "대만" },
+      "asia-east2": { "en": "Hong Kong", "ko": "홍콩" },
+      "asia-southeast1": { "en": "Singapore", "ko": "싱가포르" },
+      "us-central1": { "en": "Iowa", "ko": "아이오와" },
+      "us-west1": { "en": "Oregon", "ko": "오리건" },
+      "europe-west1": { "en": "Belgium", "ko": "벨기에" }
+    },
+    "copy": {
+      "chooseCliAccount": {
+        "en": "Choose an active CLI account for the build project.",
+        "ko": "활성 GCP CLI 계정을 선택해 주세요."
+      },
+      "chooseAccount": { "en": "Choose a GCP account.", "ko": "GCP 계정을 선택해 주세요." },
+      "signInAgain": {
+        "en": "Sign in again to refresh the connection.",
+        "ko": "Google 로그인 갱신이 필요해요."
+      },
+      "connectionFailed": {
+        "en": "The connection could not be initialized.",
+        "ko": "Google 연결 초기화 실패"
+      },
+      "invalidPath": { "en": "The request path is invalid.", "ko": "Google 경로 오류" },
+      "unconfirmed": {
+        "en": "Check the build status before taking further action because the request was not confirmed and resending it could duplicate it.",
+        "ko": "Google 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 상태를 조회해 주세요."
+      },
+      "unreadable": { "en": "The response could not be read.", "ko": "Google 응답 읽기 실패" },
+      "tooLarge": { "en": "The response is too large.", "ko": "Google 응답 크기 초과" },
+      "invalidResponse": {
+        "en": "The response format is invalid.",
+        "ko": "Google 응답 형식 오류"
+      },
+      "signInExpired": {
+        "en": "Reconnect in Accounts & Vault because your sign-in expired.",
+        "ko": "Google 로그인이 만료됐어요. 계정·금고에서 다시 연결해 주세요."
+      },
+      "forbidden": {
+        "en": "Check Google permissions and whether the Cloud Build API is enabled because approval requires the Cloud Build Approver role.",
+        "ko": "Google 권한 또는 Cloud Build API 활성 상태를 확인해 주세요. 승인에는 cloudbuild.builds.approve 권한이 필요해요."
+      },
+      "rateLimited": {
+        "en": "You reached the request limit.",
+        "ko": "Google 요청 한도에 도달했어요."
+      },
+      "requestFailed": {
+        "en": "Check the console for the result of the request that failed with HTTP {status}.",
+        "ko": "Google 요청 실패 (HTTP {status}). 콘솔에서 결과를 확인해 주세요."
+      },
+      "approvalFailed": {
+        "en": "Check the status in the console because the approval returned an error.",
+        "ko": "Google이 승인 처리 오류를 반환했어요. 콘솔에서 상태를 확인해 주세요."
+      },
+      "notApprover": {
+        "en": "Check the Cloud Build Approver role because this account cannot approve builds.",
+        "ko": "이 계정에는 빌드 승인 권한이 없어요. Cloud Build Approver 권한을 확인해 주세요."
+      }
+    }
+  },
+  "releases": {
+    "vercel": {
+      "kind": "api-key",
+      "providerLabel": "Vercel",
+      "accountLabel": "Vercel",
+      "apiOrigin": "https://api.vercel.com",
+      "overrideEnv": "T2E_VERCEL_API_BASE",
+      "consoleOrigin": "https://vercel.com",
+      "idPrefix": "dpl_",
+      "teamPrefix": "team_",
+      "endpoints": {
+        "teams": "/v2/teams?limit=100",
+        "deployments": "/v6/deployments?limit=30",
+        "deployment": "/v13/deployments/{deployment}",
+        "create": "/v13/deployments",
+        "project": "/v9/projects/{project}",
+        "promote": "/v10/projects/{project}/promote/{deployment}"
+      },
+      "copy": {
+        "teamUnverified": {
+          "en": "The registered team could not be verified, so the scope will not be expanded.",
+          "ko": "등록한 Vercel 팀을 확인하지 못했어요. 범위를 넓혀 실행하지 않습니다."
+        },
+        "invalidPath": { "en": "The request path is invalid.", "ko": "Vercel 경로 오류" },
+        "unconfirmed": {
+          "en": "Check the deployment list before retrying because the request may already have been sent.",
+          "ko": "Vercel 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 배포 목록을 확인해 주세요."
+        },
+        "denied": {
+          "en": "Check whether the token expired or deployment permissions are missing.",
+          "ko": "Vercel 토큰 만료 또는 배포 권한을 확인해 주세요."
+        },
+        "requestFailed": {
+          "en": "The request failed with HTTP {status}.",
+          "ko": "Vercel 요청 실패 (HTTP {status})"
+        },
+        "invalidResponse": {
+          "en": "The response format is invalid.",
+          "ko": "Vercel 응답 형식 오류"
+        },
+        "invalidList": {
+          "en": "The deployment list is invalid.",
+          "ko": "Vercel 배포 목록 형식 오류"
+        }
+      }
+    },
+    "oci": {
+      "kind": "cli",
+      "providerLabel": "Oracle",
+      "accountLabel": "Oracle DevOps",
+      "workflowsLabel": "GitHub Actions",
+      "cliBinary": "oci",
+      "scopePrefixes": ["ocid1.tenancy.", "ocid1.compartment."],
+      "idPrefixes": {
+        "pipeline": "ocid1.devopsdeploypipeline.",
+        "deployment": "ocid1.devopsdeployment.",
+        "stage": "ocid1.devopsdeploystage."
+      },
+      "maxReasonLength": 500,
+      "copy": {
+        "invalidScope": {
+          "en": "Check the profile and compartment scope.",
+          "ko": "Oracle 프로필과 컴파트먼트 범위를 확인해 주세요."
+        },
+        "checkProfile": {
+          "en": "Check your profile and compartment.",
+          "ko": "Oracle 프로필·컴파트먼트를 확인해 주세요."
+        },
+        "sessionExpired": {
+          "en": "Renew two-factor authentication for the Oracle profile on your Mac or connect a signing key profile to reduce repeated logins if your session expired or access was denied.",
+          "ko": "Oracle 세션 만료 또는 권한 오류예요. Mac에서 해당 프로필의 2차 인증을 갱신해 주세요. 반복 로그인을 줄이려면 API 서명 키 프로필로 연결할 수 있어요."
+        },
+        "keyDenied": {
+          "en": "Check your API signing key, profile and IAM permissions.",
+          "ko": "Oracle API 서명 키·프로필·IAM 권한을 확인해 주세요."
+        },
+        "invalidResponse": {
+          "en": "The response format is invalid.",
+          "ko": "Oracle 응답 형식 오류"
+        },
+        "outsideScope": {
+          "en": "The target is outside the registered compartment.",
+          "ko": "등록한 Oracle 컴파트먼트 밖의 대상이에요."
+        },
+        "targetMismatch": {
+          "en": "The target ID does not match.",
+          "ko": "Oracle 대상 ID가 일치하지 않아요."
+        },
+        "inactivePipeline": {
+          "en": "Only active deployment pipelines can run.",
+          "ko": "활성 Oracle 배포 파이프라인만 실행할 수 있어요."
+        },
+        "runNote": {
+          "en": "This uses the artifacts and default arguments registered in Oracle. It may change servers and traffic.",
+          "ko": "Oracle에 등록된 아티팩트와 기본 인자로 실행합니다. 서버·트래픽이 변경될 수 있어요."
+        },
+        "invalidDeployment": {
+          "en": "The deployment ID is invalid.",
+          "ko": "Oracle 배포 ID 오류"
+        }
+      }
+    }
+  },
+  "releaseCopy": {
+    "checkTarget": {
+      "en": "Check the registered account and deployment target and connect a Vercel API key in the Vault before running the deployment.",
+      "ko": "등록된 계정과 배포 대상을 확인해 주세요. Vercel 실행에는 금고의 API 키 연결이 필요해요."
+    },
+    "chooseAccount": {
+      "en": "Choose an API key for web deployment or a CLI account for pipeline deployment.",
+      "ko": "Vercel API 키 또는 Oracle CLI 계정을 선택해 주세요."
+    }
+  },
+  "actions": {
+    "oracle_approve": {
+      "approve": {
+        "title": { "en": "Confirm deployment approval", "ko": "배포 승인 확인" },
+        "confirm": { "en": "Confirm and approve", "ko": "확인하고 승인" }
+      },
+      "deny": {
+        "title": { "en": "Confirm deployment denial", "ko": "배포 거절 확인" },
+        "confirm": { "en": "Confirm and deny", "ko": "확인하고 거절" }
+      }
+    },
+    "oracle_run": {
+      "title": { "en": "Confirm pipeline run", "ko": "파이프라인 실행 확인" },
+      "confirm": { "en": "Confirm and deploy", "ko": "확인하고 배포" }
+    },
+    "vercel_promote": {
+      "title": { "en": "Confirm application to the service", "ko": "서비스에 적용 확인" },
+      "confirm": { "en": "Confirm and apply", "ko": "확인하고 적용" }
+    },
+    "vercel_redeploy": {
+      "title": { "en": "Confirm redeployment", "ko": "재배포 확인" },
+      "confirm": { "en": "Confirm and deploy", "ko": "확인하고 배포" }
+    }
+  },
+  "states": {
+    "READY": { "label": { "en": "Ready", "ko": "준비됨" }, "tone": "success" },
+    "ERROR": { "label": { "en": "Failed", "ko": "실패" }, "tone": "error" },
+    "CANCELED": { "label": { "en": "Canceled", "ko": "취소됨" }, "tone": "neutral" },
+    "BUILDING": { "label": { "en": "Building", "ko": "빌드 중" }, "tone": "info" },
+    "QUEUED": { "label": { "en": "Waiting", "ko": "대기 중" }, "tone": "info" },
+    "INITIALIZING": { "label": { "en": "Preparing", "ko": "준비 중" }, "tone": "info" },
+    "ACTIVE": { "label": { "en": "Active", "ko": "활성" }, "tone": "success" },
+    "IN_PROGRESS": { "label": { "en": "In progress", "ko": "진행 중" }, "tone": "info" },
+    "SUCCEEDED": { "label": { "en": "Success", "ko": "성공" }, "tone": "success" },
+    "FAILED": { "label": { "en": "Failed", "ko": "실패" }, "tone": "error" },
+    "ACCEPTED": { "label": { "en": "Accepted", "ko": "접수됨" }, "tone": "info" }
+  }
+}

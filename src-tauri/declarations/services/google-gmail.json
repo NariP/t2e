@@ -1,0 +1,135 @@
+{
+  "id": "google-gmail",
+  "legacyProvider": "googleGmail",
+  "inboxService": "gmail",
+  "names": {
+    "en": "Gmail",
+    "ko": "Gmail"
+  },
+  "origins": [
+    "https://www.googleapis.com"
+  ],
+  "auth": {
+    "kind": "oauth2Loopback",
+    "authorizeUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+    "tokenUrl": "https://oauth2.googleapis.com/token",
+    "clientIdSuffix": ".apps.googleusercontent.com",
+    "pkce": "S256",
+    "scopeSets": {
+      "gmailEdit": "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send",
+      "gmail": "https://www.googleapis.com/auth/gmail.readonly"
+    },
+    "allowedOrigins": [
+      "https://www.googleapis.com"
+    ],
+    "allowedPathPrefixes": [
+      "/gmail/v1/users/me/"
+    ],
+    "allowedMethods": {
+      "gmailEdit": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "gmail": [
+        "GET"
+      ]
+    },
+    "legacyCapsuleKind": "t2e.google-oauth.v1",
+    "permissionLabel": {
+      "en": "Gmail permissions",
+      "ko": "Gmail 권한"
+    },
+    "permissions": [
+      {
+        "value": "gmailEdit",
+        "label": {
+          "en": "Read, send, and delete mail",
+          "ko": "메일 보기·발송·삭제"
+        }
+      },
+      {
+        "value": "gmail",
+        "label": {
+          "en": "Read mail only",
+          "ko": "메일 보기만"
+        }
+      }
+    ],
+    "authorizeParams": {
+      "access_type": "offline",
+      "prompt": "consent"
+    }
+  },
+  "ask": [],
+  "actions": [
+    {
+      "id": "unread",
+      "title": "Unread mail",
+      "operation": "read",
+      "path": "/gmail/v1/users/me/messages"
+    },
+    {
+      "id": "important",
+      "title": "Important unread mail",
+      "operation": "read",
+      "path": "/gmail/v1/users/me/messages"
+    },
+    {
+      "id": "send",
+      "title": "Send mail",
+      "operation": "create",
+      "path": "/gmail/v1/users/me/messages/send"
+    },
+    {
+      "id": "delete",
+      "title": "Delete mail",
+      "operation": "delete",
+      "path": "/gmail/v1/users/me/messages"
+    }
+  ],
+  "does": {
+    "mime": {
+      "trashPath": "trash",
+      "query": "in:inbox after:{since} ((-category:promotions -category:social) OR is:starred OR ({category:promotions category:social} {{recruiting}}))",
+      "importantSuffix": " is:important",
+      "placeholders": {
+        "ko": [
+          "html 지원",
+          "html 형식"
+        ],
+        "en": [
+          "supports html",
+          "html version",
+          "html only",
+          "html-formatted",
+          "html rendering"
+        ]
+      },
+      "terms": {
+        "ko": [
+          "채용",
+          "구인",
+          "공고",
+          "포지션",
+          "리크루터",
+          "면접",
+          "지원서"
+        ],
+        "en": [
+          "hiring",
+          "recruiter",
+          "job alert",
+          "job opening",
+          "job offer"
+        ]
+      },
+      "sender": "from",
+      "title": "subject",
+      "fallback": "snippet",
+      "urlTemplate": "https://mail.google.com/mail/u/0/#inbox/{{id}}",
+      "rememberedSendPermission": true
+    },
+    "rows": "/messages"
+  }
+}

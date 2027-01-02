@@ -9,7 +9,7 @@ test("daily review reads actual saved requests, announces suggestions in briefin
   const host = await makeWorkspaceHost(t);
   const organization = "personal";
   const { id } = await host.invoke("workspace_mutate", {
-    request: { kind: "newThread", space: "today:personal", title: "Weekly review" },
+    request: { kind: "newThread", space: "today", title: "Weekly review" },
   });
   const year = 2026;
   const month = 11;
@@ -27,7 +27,7 @@ test("daily review reads actual saved requests, announces suggestions in briefin
       });
       sql
         .prepare(
-          "UPDATE proposal_activity SET at=? WHERE message=(SELECT max(message) FROM proposal_activity)",
+          "UPDATE proposal_activity SET at=? WHERE message_id=(SELECT max(message_id) FROM proposal_activity)",
         )
         .run(now(day, hour));
     }

@@ -37,30 +37,33 @@ impl Rpc<'_> {
                 ChatRead::Releases
             }
             "cloud_release_list" => {
-                return block_on(commands::cloud_release_list(
+                return serde_json::to_value(block_on(commands::cloud_release_list(
                     state()?,
                     org.into(),
                     account.into(),
                     Some(field(args, "deploymentId")?.into()),
-                ))
+                ))?)
+                .map_err(crate::err);
             }
             "cloud_build_regions" => {
-                return block_on(commands::cloud_build_regions(
+                return serde_json::to_value(block_on(commands::cloud_build_regions(
                     state()?,
                     org.into(),
                     account.into(),
                     field(args, "project")?.into(),
-                ))
+                ))?)
+                .map_err(crate::err);
             }
             "github_actions_schema" => {
-                return block_on(commands::github_actions_schema(
+                return serde_json::to_value(block_on(commands::github_actions_schema(
                     state()?,
                     org.into(),
                     account.into(),
                     field(args, "repo")?.into(),
                     args["workflowId"].as_u64().ok_or("Invalid request")?,
                     field(args, "reference")?.into(),
-                ))
+                ))?)
+                .map_err(crate::err);
             }
             _ => return Err("Unsupported deployment command".into()),
         };
@@ -85,12 +88,13 @@ fn change(
         "github_actions_prepare" | "github_actions_commit" => "github_actions",
         _ => return Err("Unsupported deployment command".into()),
     };
+    let channel = commands::channel(service).ok_or("Unsupported deployment command")?;
     let review = super::review::Review::new(device, org, service, account);
     if cmd.ends_with("_commit") {
         let ticket = review.take(field(args, "ticket")?)?;
         return perform(org, account, service, &Value::Null, Some(&ticket));
     }
-    let request = if service == "cloud_builds" {
+    let request = if channel.top_level_request {
         args
     } else {
         &args["request"]
@@ -163,7 +167,7 @@ mod tests {
                 } else {
                     assert_eq!(request["name"], "nested");
                 }
-                let expires = chrono::Utc::now().timestamp_millis() + 60000;
+                let expires = crate::test_support::FAR * 1000;
                 Ok(json!({"ticket":"provider-ticket","expiresAt":expires,"summary":"review"}))
             })
             .unwrap();

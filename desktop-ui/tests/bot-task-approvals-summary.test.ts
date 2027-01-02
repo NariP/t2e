@@ -2,22 +2,21 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { stateOf } from "../src/lib/task-list.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
-const bundle = build({
-  stdin: {
-    resolveDir: src,
-    loader: "tsx",
-    contents: `
+const bundle = bundleUi(
+  `
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
       import {DecisionRenderer, DecisionSlot, useDecisionEntries} from "./components/inline-decisions";
       import {ApprovalCard} from "./components/approval-card";
       import {botTaskSummary, useBotTaskRows} from "./components/bot-flows-live";
       import {botState, useBotViewOfChat} from "./lib/bots";
+      import {textFor} from "./lib/translation";
       import {workspaceStore} from "./lib/workspace-store";
       import {readWorkspace, workspaceSnapshot} from "./lib/host-workspace";
       import {createWorkspaceSync} from "./lib/workspace-sync";
@@ -32,7 +31,7 @@ const bundle = build({
         const chat = view.sessions.find(s => s.id === "chat");
         return <>
           <span id="summary">{botTaskSummary(counts)}</span>
-          <span id="status">{botState(view.bot, view.sessions).line}</span>
+          <span id="status">{botState(view.bot, view.sessions, textFor("ko")).line}</span>
           {chat && <Decisions chat={chat} />}
         </>;
       }
@@ -50,39 +49,34 @@ const bundle = build({
       });
       window.unmount = () => root.unmount();
     `,
-  },
-  plugins: [
-    {
-      name: "isolated-workspace",
-      setup(builder) {
-        builder.onLoad({ filter: /\/workspace-store\.ts$/ }, () => ({
-          resolveDir: src,
-          contents:
-            'import {createStore} from "zustand/vanilla"; export const workspaceStore = createStore(() => ({}));',
-        }));
-        builder.onLoad({ filter: /\/workspace\.ts$/ }, () => ({
-          contents:
-            "export const remoteWorkspace = false, nativeWorkspace = true, call = async () => {};",
-        }));
-        builder.onLoad({ filter: /\/workbench\.tsx$/ }, () => ({
-          contents: "export const useWorkbench = () => ({});",
-        }));
-        builder.onLoad({ filter: /\/bot-task-board\.tsx$/ }, () => ({
-          contents: "export const TaskModelChip = () => null;",
-        }));
-        builder.onLoad({ filter: /\/capture-records\.ts$/ }, () => ({
-          contents: "export const openCaptureSource = () => {};",
-        }));
+  {
+    plugins: [
+      {
+        name: "isolated-workspace",
+        setup(builder) {
+          builder.onLoad({ filter: /\/workspace-store\.ts$/ }, () => ({
+            resolveDir: src,
+            contents:
+              'import {createStore} from "zustand/vanilla"; export const workspaceStore = createStore(() => ({}));',
+          }));
+          builder.onLoad({ filter: /\/workspace\.ts$/ }, () => ({
+            contents:
+              "export const remoteWorkspace = false, nativeWorkspace = true, call = async () => {};",
+          }));
+          builder.onLoad({ filter: /\/workbench\.tsx$/ }, () => ({
+            contents: "export const useWorkbench = () => ({});",
+          }));
+          builder.onLoad({ filter: /\/bot-task-board\.tsx$/ }, () => ({
+            contents: "export const TaskModelChip = () => null;",
+          }));
+          builder.onLoad({ filter: /\/capture-records\.ts$/ }, () => ({
+            contents: "export const openCaptureSource = () => {};",
+          }));
+        },
       },
-    },
-  ],
-  alias: { "@": src },
-  write: false,
-  bundle: true,
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"' },
-});
+    ],
+  },
+);
 
 for (const method of ["sync", "snapshot"] as const) {
   test(`${method} shows and clears approval cards for an unopened bot task`, async (t) => {
@@ -112,7 +106,7 @@ for (const method of ["sync", "snapshot"] as const) {
         choices: ["가", "나"],
       },
     ];
-    const view = mountDesktop((await bundle).outputFiles[0].text, {
+    const view = mountDesktop(await bundle, {
       async invoke(command: string, args: { request: { kind: string }; summary?: boolean }) {
         assert.equal(command, "workspace_query");
         if (args.request.kind === "relations") return [];
@@ -221,7 +215,7 @@ test("desktop applies partial lists without polling idle details or task relatio
       order: { projects: ["p"], sessions: ["t"] },
     },
   ];
-  const view = mountDesktop((await bundle).outputFiles[0].text, {
+  const view = mountDesktop(await bundle, {
     async invoke(_command: string, args: { request: { kind: string }; known?: string }) {
       calls.push(args.request.kind);
       if (args.request.kind === "rendererIndex") {
@@ -257,7 +251,7 @@ test("desktop applies partial lists without polling idle details or task relatio
 test("the workspace forwards the current run report to the conversation label", async (t) => {
   const { sessionStatusLabel } = await import("../src/lib/session-status.ts");
   let status = "completed";
-  const view = mountDesktop((await bundle).outputFiles[0].text, {
+  const view = mountDesktop(await bundle, {
     async invoke(_command: string, args: { request: { kind: string } }) {
       if (args.request.kind === "relations") return [];
       const outcome = {
@@ -297,7 +291,10 @@ test("the workspace forwards the current run report to the conversation label", 
     const data: Workspace = await view.doc.defaultView.snapshot();
     const session = data.sessions[0];
     assert.ok(session);
-    assert.equal(sessionStatusLabel(session), label);
-    assert.equal(sessionStatusLabel({ ...session, runId: "later" }), "응답 종료 · 완료 미확인");
+    assert.equal(sessionStatusLabel(session, textFor("ko")), label);
+    assert.equal(
+      sessionStatusLabel({ ...session, runId: "later" }, textFor("ko")),
+      "응답 종료 · 완료 미확인",
+    );
   }
 });

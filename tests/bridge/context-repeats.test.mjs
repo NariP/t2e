@@ -1,100 +1,47 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { helpReader, offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
+import {
+  adaptiveWorkInstructions,
+  recoveryAdvice,
+} from "../../integrations/agent-bridge/adaptive-work.ts";
+import { uiCatalog } from "../../integrations/agent-bridge/agent-ui.ts";
+import {
+  fixedRules,
+  helpReader,
+  offer,
+  toolHelp,
+} from "../../integrations/agent-bridge/app-tools.ts";
 import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
-import { contextPrompt, toolNoticeNeeded } from "../../integrations/agent-bridge/context.ts";
-import { isolatedEnv } from "../support/isolated-env.mjs";
-import { killGroup } from "../support/processes.mjs";
+import { rulesUpdate, toolNoticeNeeded } from "../../integrations/agent-bridge/context.ts";
+import { rulesSent } from "../../integrations/agent-bridge/rules-sent.ts";
+import { declared, fakeSpace, launchFake } from "./fixtures/scripted-run.mjs";
 
-const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
-const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
-const declared = JSON.parse(
-  readFileSync(new URL("../../src-tauri/declarations/core-tools.json", import.meta.url), "utf8"),
-);
 const names = declared.map((tool) => tool.name);
 const digest = (text) => createHash("sha256").update(text).digest("hex");
-
-function workspace(t) {
-  const root = mkdtempSync(join(tmpdir(), "t2e-repeats-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const name of ["home", "work", "log"]) mkdirSync(join(root, name));
-  mkdirSync(join(root, "home", ".codex"));
-  const runner = join(root, "codex");
-  writeFileSync(runner, `#!/bin/sh\nexec "${process.execPath}" "${fake}" codex "$@"\n`);
-  chmodSync(runner, 0o755);
-  return { root, runner, storage: join(root, "codex-storage") };
-}
+const storageOf = (space) => join(space.root, "codex-storage");
 
 async function turn(t, space, config = {}, env = {}, respond = () => null) {
-  const log = join(space.root, "log", "codex.jsonl");
-  rmSync(log, { force: true });
-  const child = spawn(process.execPath, [bridge], {
-    cwd: join(space.root, "work"),
-    detached: true,
-    stdio: ["pipe", "pipe", "inherit"],
-    env: isolatedEnv({
-      home: join(space.root, "home"),
-      extra: { FAKE_DIR: join(space.root, "log"), FAKE_MODE: "complete", ...env },
-    }),
-  });
-  t.after(() => killGroup(child));
-  const events = [];
-  const done = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error("the bridge did not finish")), 20000);
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      const event = JSON.parse(line);
-      events.push(event);
-      const reply = respond(event);
-      if (reply) child.stdin.write(`${JSON.stringify(reply)}\n`);
-      if (event.type !== "done") return;
-      clearTimeout(timer);
-      resolve(event);
-    });
-  });
-  child.stdin.write(
-    `${JSON.stringify({
-      type: "start",
-      provider: "codex",
+  rmSync(join(space.log, "codex.jsonl"), { force: true });
+  const bridge = launchFake(t, {
+    space,
+    respond,
+    env: { FAKE_MODE: "complete", ...env },
+    config: {
       sessionId: "repeats",
-      cwd: join(space.root, "work"),
-      prompt: "hello",
-      context: "",
       actions: [...names, "help", "wait", "task_result", "ui_catalog"],
-      tools: declared,
-      appTools: true,
-      permissionMode: "bypass",
-      devServerRoot: join(space.root, "dev-servers"),
-      codexPath: space.runner,
-      codexStorageRoot: space.storage,
       ...config,
-    })}\n`,
-  );
-  const finished = await done;
+    },
+  });
+  const finished = await bridge.done();
   assert.equal(finished.status, "completed", finished.error);
-  const records = existsSync(log)
-    ? readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line))
-    : [];
+  const records = bridge.records();
   return {
-    events,
-    thread: events.find((event) => event.type === "session")?.id,
+    events: bridge.events,
+    thread: bridge.events.find((event) => event.type === "session")?.id,
     text: records.find((entry) => entry.turnText !== undefined)?.turnText ?? "",
     toolResult: records.find((entry) => entry.toolResult)?.toolResult,
   };
@@ -122,7 +69,7 @@ test("help given in a runner session is not repeated on later turns until it cha
 });
 
 test("the bridge reports given help and skips the web guide already in the session", async (t) => {
-  const space = workspace(t);
+  const space = fakeSpace(t);
   const first = await turn(t, space, {}, helpCall("web"));
   const web = toolHelp("web").instructions;
   assert.ok(web.length > 1000);
@@ -148,18 +95,18 @@ test("the bridge reports given help and skips the web guide already in the sessi
 });
 
 test("a resumed Codex turn gets the tool notice only when its frozen tool list differs, once", async (t) => {
-  const space = workspace(t);
-  const notice = /현재 티투이 도구 안내/;
+  const space = fakeSpace(t);
+  const notice = /Current T2E tool notice/;
   const start = await turn(t, space);
   assert.ok(start.thread);
   assert.doesNotMatch(start.text, notice);
   const same = await turn(t, space, { resume: start.thread });
   assert.match(same.text, /hello/);
   assert.doesNotMatch(same.text, notice);
-  const storage = codexStorage({ codexStorageRoot: space.storage });
+  const storage = codexStorage({ codexStorageRoot: storageOf(space) });
   const record = storage.lookup(start.thread);
   writeFileSync(
-    join(space.storage, "t2e-threads", `${start.thread}.json`),
+    join(storageOf(space), "t2e-threads", `${start.thread}.json`),
     JSON.stringify({ id: record.id, sourceId: null }),
   );
   const legacy = await turn(t, space, { resume: start.thread });
@@ -184,11 +131,107 @@ test("the tool notice decision follows the stored digests and compaction", () =>
     true,
   );
   assert.equal(toolNoticeNeeded(null, "x"), false);
-  const config = { appTools: true, provider: "codex", resume: "t", prompt: "go" };
-  assert.doesNotMatch(contextPrompt(config), /현재 티투이 도구 안내/);
-  assert.match(contextPrompt(config, { toolNotice: true }), /현재 티투이 도구 안내/);
-  assert.doesNotMatch(
-    contextPrompt({ ...config, provider: "claude" }, { toolNotice: true }),
-    /현재 티투이 도구 안내/,
+});
+
+test("a continued conversation gets changed working rules once", (t) => {
+  offer(names, declared);
+  const config = { resume: "c1", appTools: true, botChat: true, provider: "gemini" };
+  const first = rulesUpdate(config, undefined);
+  assert.ok(first.text.includes(fixedRules(config)));
+  assert.match(first.text, /replace the earlier working rules/);
+  assert.equal(rulesUpdate(config, first.digest), null);
+  assert.ok(rulesUpdate(config, "an older digest"));
+  assert.equal(rulesUpdate({ ...config, resume: undefined }, undefined), null);
+  assert.equal(rulesUpdate({ ...config, readOnly: true }, undefined), null);
+  assert.equal(rulesUpdate({ ...config, prompt: "/clear" }, undefined), null);
+
+  const dir = mkdtempSync(join(tmpdir(), "t2e-rules-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = rulesSent(dir);
+  assert.equal(store.get("c1"), undefined);
+  store.set("c1", first.digest);
+  assert.equal(rulesSent(dir).get("c1"), first.digest);
+});
+
+test("a blocked route leads to the next route, not to the user", () => {
+  assert.doesNotMatch(adaptiveWorkInstructions, /bypass/i);
+  assert.match(adaptiveWorkInstructions, /next route/);
+  const advised = recoveryAdvice(
+    "browser_control",
+    { action: "open" },
+    { error: "permission denied" },
   );
+  assert.equal(advised.recoveryAdvice.kind, "access");
+  assert.doesNotMatch(advised.recoveryAdvice.next, /bypass|Do not use another tool/i);
+  assert.match(advised.recoveryAdvice.next, /another route/);
+  assert.doesNotMatch(toolHelp("web").instructions, /bypass|remote debugging/i);
+});
+
+test("choices the user picks are offered through one card", () => {
+  const visuals = toolHelp("visuals").instructions;
+  assert.doesNotMatch(visuals, /Choices/);
+  assert.match(visuals, /t2e-next/);
+  assert.throws(() => uiCatalog({ components: ["Choices"] }), /known UI component/);
+  assert.ok(uiCatalog({ components: ["RequestButton"] }).components.RequestButton);
+});
+
+test("a tool that needs an add-on names the next route instead of forbidding it", () => {
+  for (const tool of declared) {
+    assert.doesNotMatch(tool.description ?? "", /\bbypass\b|through other tools/i, tool.name);
+  }
+  for (const name of ["github_actions", "cloud_builds", "cloud_releases"]) {
+    const { description } = declared.find((tool) => tool.name === name);
+    assert.match(description, /not installed.*CLI in the terminal/, name);
+  }
+});
+
+test("fixed work and tool instructions use English even with the Korean interface", async () => {
+  const { fullDescription, fixedRules } = await import(
+    "../../integrations/agent-bridge/app-tools.ts"
+  );
+  const { showIn } = await import("../../integrations/agent-bridge/language.ts");
+  const { quoted } = await import("../../integrations/agent-bridge/recognition.ts");
+  const whatAPersonMightType = [
+    quoted("suggestion_phrases"),
+    quoted("suggestion_phrases_with_checks"),
+  ];
+  try {
+    for (const language of ["ko", "en"]) {
+      showIn(language);
+      for (const prompt of [
+        adaptiveWorkInstructions,
+        fullDescription,
+        fixedRules({ provider: "codex" }),
+      ]) {
+        const ownWords = whatAPersonMightType.reduce(
+          (rest, examples) => rest.replace(examples, ""),
+          prompt,
+        );
+        assert.doesNotMatch(ownWords, /[가-힣]/u);
+      }
+    }
+    assert.match(
+      adaptiveWorkInstructions,
+      /"~하자", "~하자 ㅇㅋ\?", "~해줄래\?", "let's", "shall we"/u,
+    );
+  } finally {
+    showIn(undefined);
+  }
+});
+
+test("recovery recognizes Korean and English failures in English", async (t) => {
+  const { showIn } = await import("../../integrations/agent-bridge/language.ts");
+  showIn("en");
+  t.after(() => showIn(undefined));
+  for (const [kind, ...messages] of [
+    ["access", "권한", "Permission denied"],
+    ["connection", "프로필", "connection"],
+    ["observation", "페이지가 변경됨", "Target changed"],
+    ["discovery", "스크롤", "not found"],
+    ["alternative", "페이지 로딩", "other"],
+  ]) {
+    for (const error of messages) {
+      assert.equal(recoveryAdvice("browser_control", {}, { error }).recoveryAdvice.kind, kind);
+    }
+  }
 });

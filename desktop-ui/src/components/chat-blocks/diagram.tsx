@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { validateDiagram } from "@/lib/chat-blocks";
 import { type Size, bestLayout, diagramBox, flowLayouts, sizedSvg } from "@/lib/diagram-fit";
@@ -21,26 +22,35 @@ function drawn(clean: string): Drawing {
   return { uri: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width, height };
 }
 function DiagramPicture({ drawing }: { drawing: Drawing }) {
+  const t = useText();
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="ghost" className="chat-diagram-open" aria-label="도식 크게 보기">
+        <Button
+          variant="ghost"
+          className="chat-diagram-open"
+          aria-label={t("View diagram larger", "도식 크게 보기")}
+        >
           <img
             src={drawing.uri}
-            alt="대화 도식. 상세 내용은 도식 원문에서 확인할 수 있어요."
+            alt={t(
+              "Chat diagram. See the diagram source for details.",
+              "대화 도식. 상세 내용은 도식 원문에서 확인할 수 있어요.",
+            )}
             width={drawing.width || undefined}
             height={drawing.height || undefined}
           />
         </Button>
       </DialogTrigger>
       <DialogContent className="chat-diagram-dialog">
-        <DialogTitle>도식</DialogTitle>
-        <img src={drawing.uri} alt="크게 본 대화 도식" />
+        <DialogTitle>{t("Diagram", "도식")}</DialogTitle>
+        <img src={drawing.uri} alt={t("Chat diagram, enlarged", "크게 본 대화 도식")} />
       </DialogContent>
     </Dialog>
   );
 }
 export default function ChatDiagram({ source }: { source: string }) {
+  const t = useText();
   const [result, setResult] = useState<{ source: string; drawing?: Drawing; error?: string }>();
   const figure = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState(diagramTheme);
@@ -73,10 +83,10 @@ export default function ChatDiagram({ source }: { source: string }) {
           if (alive)
             setResult({
               source,
-              error: errorMessage(
-                e,
-                "도식을 아직 표시할 수 없어요. 작성이 끝나면 형식을 확인해 주세요.",
-              ),
+              error: errorMessage(e, {
+                en: "Can't show the diagram yet. Check its format once writing finishes.",
+                ko: "도식을 아직 표시할 수 없어요. 작성이 끝나면 형식을 확인해 주세요.",
+              }),
             });
         },
       );
@@ -90,14 +100,14 @@ export default function ChatDiagram({ source }: { source: string }) {
   const current = result?.source === source ? result : undefined;
   return (
     <figure ref={figure} className="chat-block chat-diagram">
-      <figcaption>도식</figcaption>
+      <figcaption>{t("Diagram", "도식")}</figcaption>
       {current?.drawing ? (
         <DiagramPicture drawing={current.drawing} />
       ) : (
-        <output>{current?.error || "도식 작성 중…"}</output>
+        <output>{current?.error || t("Writing the diagram…", "도식 작성 중…")}</output>
       )}
       <details>
-        <summary>도식 원문</summary>
+        <summary>{t("Diagram source", "도식 원문")}</summary>
         <pre>{source}</pre>
       </details>
     </figure>

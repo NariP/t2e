@@ -56,7 +56,7 @@ impl Host for Mac {
             root,
             runner,
             std::process::Command::new(runner.executable()?),
-            chrono::Utc::now().timestamp(),
+            crate::clock::moment().timestamp(),
         )
     }
     fn system(&self, root: &Path) -> Result<Value> {
@@ -129,7 +129,7 @@ fn usage(root: &ProfileRoot, scope: &Scope, args: &Value, host: &dyn Host) -> Re
             Ok(json!({"limits": refreshed["limits"], "subscription": refreshed["subscription"]}))
         }
         "limits" => {
-            let saved = crate::usage::read(&root.0, None, chrono::Utc::now().timestamp())?;
+            let saved = crate::usage::read(&root.0, None, crate::clock::moment().timestamp())?;
             Ok(json!({"limits": saved["limits"]}))
         }
         _ => Err("Choose action: tokens, balances or limits.".into()),
@@ -167,7 +167,7 @@ fn profiles_summary(root: &Path) -> Result<Value> {
                 let masked = p.org_id.as_deref().is_some_and(|org| hidden.contains(org));
                 json!({
                     "id": p.id,
-                    "label": if masked { "프로필" } else { p.label.as_str() },
+                    "label": if masked { "Profile" } else { p.label.as_str() },
                     "isActive": p.is_active,
                 })
             })
@@ -177,7 +177,7 @@ fn profiles_summary(root: &Path) -> Result<Value> {
             json!({
                 "activeProfileId": active.map(|p| p.id.as_str()).unwrap_or(""),
                 "activeProfileLabel": match active {
-                    Some(_) if active_hidden => "프로필",
+                    Some(_) if active_hidden => "Profile",
                     Some(p) => p.label.as_str(),
                     None => "",
                 },

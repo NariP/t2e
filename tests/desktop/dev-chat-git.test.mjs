@@ -2,23 +2,19 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { helpers } from "./bot-helpers.mjs";
 import {
   act,
   ask,
+  buttonIn,
   conversationApp,
-  dom,
   folder,
   ledger,
+  openProject,
   problems,
   until,
 } from "./conversation-helpers.mjs";
 import { git, gitDirectory } from "./dev-tools-helpers.mjs";
-
-const plan = (app, tools) =>
-  writeFile(join(app.root, "fixture-runner-tools.json"), JSON.stringify(tools));
-
-const button = (root, name) =>
-  [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
 
 const approval = (view, text) =>
   until(
@@ -28,7 +24,7 @@ const approval = (view, text) =>
   );
 
 const receipts = (view) =>
-  [...view.doc.querySelectorAll(".work-transcript .decision-receipt button")].map((el) =>
+  [...view.doc.querySelectorAll(".work-transcript .decision-outcome")].map((el) =>
     el.textContent.trim(),
   );
 
@@ -41,7 +37,7 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
   const { id: project } = await act(app, { kind: "connectProject", org: "personal", path });
   await writeFile(join(path, "notes.txt"), "first\nsecond\n");
 
-  await plan(app, {
+  await helpers(app).tools({
     "깃 상태와 변경 확인해줘": [
       { action: "git", args: { operation: "state" } },
       { action: "git", args: { operation: "diff" } },
@@ -51,10 +47,7 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
     ],
   });
 
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
 
   await ui.send("깃 상태와 변경 확인해줘");
   await ui.shows("Local runner response");
@@ -89,12 +82,9 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
   assert.match(firstCard.querySelector("pre").textContent, /First, reworded/);
   assert.equal(git(path, "log", "-1", "--format=%s"), "First");
 
-  button(firstCard, "거절").click();
+  buttonIn(firstCard, "거절").click();
   await until(() => !view.doc.querySelector(".approval-card"), "denied approval closes");
-  await until(
-    () => receipts(view).includes("✕ 거절됨 — Git · amend"),
-    "denied card stays as a receipt",
-  );
+  await until(() => receipts(view).includes("✕ 거절됨"), "denied card stays as a receipt");
   assert.equal(
     git(path, "log", "-1", "--format=%s"),
     "First",
@@ -103,10 +93,10 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
 
   await ui.send("마지막 커밋 메시지 고쳐줘");
   const secondCard = await approval(view, "Git · amend");
-  button(secondCard, "이번만 허용").click();
+  buttonIn(secondCard, "이번만 허용").click();
   await until(() => !view.doc.querySelector(".approval-card"), "approved card closes");
   await until(
-    () => receipts(view).includes("✓ 실행됨 · 이번만 허용 — Git · amend"),
+    () => receipts(view).includes("✓ 실행됨 · 이번만 허용"),
     "approved card stays as a receipt",
   );
   await until(

@@ -63,6 +63,21 @@ fn preview_rejects_secrets_invalid_paths_and_missing_entry_without_writing() {
 }
 
 #[test]
+fn connector_manifest_accepts_worker_source_and_defaults_to_false() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = request(
+        dir.path(),
+        json!({"op":"preview","bundle":bundle("connector","Plain")}),
+    )
+    .unwrap();
+    assert_eq!(plain["manifest"].get("workerSource"), None);
+    let mut cloud = bundle("connector", "Private Cloud");
+    cloud["manifest"]["workerSource"] = json!(true);
+    let preview = request(dir.path(), json!({"op":"preview","bundle":cloud})).unwrap();
+    assert_eq!(preview["manifest"]["workerSource"], json!(true));
+}
+
+#[test]
 fn all_four_kinds_export_independent_snapshots_with_companion_files() {
     let dir = tempfile::tempdir().unwrap();
     for (kind, folder) in [
@@ -279,7 +294,6 @@ fn package_from_git_reads_only_declared_data_at_fetched_commit() {
         market::Market::Reviewed {
             package_id: "report".into(),
         },
-        |_| panic!("unexpected network"),
         || Ok(catalog),
         |url, sha, path| {
             assert_eq!((url, sha, path), (repo, commit.as_str(), Some(prefix)));
@@ -392,7 +406,7 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
     let request_id = Uuid::new_v4();
     let inputs =
         json!({"timeMin":"2026-03-08T00:00:00-05:00","timeMax":"2026-03-09T00:00:00-04:00"});
-    let value=super::calendar::run(&base,"today",&inputs,request_id,&mut |plan|{
+    let value=run_schedule(&base,"today",&inputs,request_id,&mut |plan|{
         urls.push(plan.url.clone());
         if plan.url.path().ends_with("calendarList"){
             return Ok(json!({"items":[{"id":"team@example.invalid","summary":"Team","selected":true},{"id":"ignore","selected":false}]}));
@@ -408,9 +422,22 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
         .query_pairs()
         .any(|(key, value)| key == "timeMax" && value == "2026-03-09T00:00:00-04:00"));
     assert!(!urls.iter().any(|url| url.path().contains("ignore")));
+    let event_args = json!({"calendarId":"owner","eventId":"test","timeMin":inputs["timeMin"],"timeMax":inputs["timeMax"]});
+    let listed=run_schedule(&base,"list",&event_args,request_id,&mut |plan|{
+        assert!(plan.url.path().ends_with("owner/events"));
+        Ok(json!({"items":[{"id":"omit","attendees":[{"self":true,"responseStatus":"declined"}]},{"id":"keep","attendees":[{"self":false,"responseStatus":"declined"}]}]}))
+    }).unwrap();
+    assert_eq!(listed["events"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["events"][0]["eventId"], "keep");
+    run_schedule(&base, "get", &event_args, request_id, &mut |plan| {
+        assert!(plan.url.path().ends_with("/owner/events/test"));
+        assert_eq!(plan.method, "GET");
+        Ok(json!({"id":"test"}))
+    })
+    .unwrap();
     let create =
         json!({"calendarId":"a/b","summary":"Workshop","start":"2026-03-08","end":"2026-03-09"});
-    super::calendar::run(&base, "create", &create, request_id, &mut |plan| {
+    run_schedule(&base, "create", &create, request_id, &mut |plan| {
         assert!(plan.url.path().ends_with("a%2Fb/events"));
         assert_eq!(plan.method, "POST");
         assert_eq!(
@@ -424,11 +451,10 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
     for (verb, method) in [("update", "PATCH"), ("delete", "DELETE")] {
         let bad = json!({"calendarId":"owner","eventId":"evt","summary":"Moved"});
         assert!(
-            super::calendar::run(&base, verb, &bad, request_id, &mut |_| panic!("unexpected"))
-                .is_err()
+            run_schedule(&base, verb, &bad, request_id, &mut |_| panic!("unexpected")).is_err()
         );
         let good = json!({"calendarId":"owner","eventId":"evt","etag":"\"one\"","summary":"Moved"});
-        super::calendar::run(&base, verb, &good, request_id, &mut |plan| {
+        run_schedule(&base, verb, &good, request_id, &mut |plan| {
             assert_eq!(plan.method, method);
             assert_eq!(plan.etag.as_deref(), Some("\"one\""));
             Ok(json!({"id":"evt"}))
@@ -508,7 +534,7 @@ fn gmail_send_posts_utf8_mime_and_reply_metadata() {
         "to":"user@example.invalid", "subject":"보고서 확인", "body":"안녕하세요!\r\n두 번째 줄",
         "threadId":"thread-1", "inReplyTo":"<b@example.invalid>", "references":"<a@example.invalid> <b@example.invalid>"
     });
-    let response = super::gmail::run(&gmail_base(), "send", &args, &mut |call| {
+    let response = run_mail(&gmail_base(), "send", &args, &mut |call| {
         assert_eq!(call.method, "POST");
         assert_eq!(
             call.url.as_str(),
@@ -543,7 +569,7 @@ fn gmail_send_posts_utf8_mime_and_reply_metadata() {
     .unwrap();
     assert_eq!(response, json!({"id":"sent"}));
     let minimal = json!({"to":"a@example.invalid","body":"hello","threadId":""});
-    super::gmail::run(&gmail_base(), "send", &minimal, &mut |call| {
+    run_mail(&gmail_base(), "send", &minimal, &mut |call| {
         let body = call.body.as_ref().unwrap();
         assert!(body.get("threadId").is_none());
         let mime = String::from_utf8(
@@ -567,7 +593,7 @@ fn gmail_subject_folds_on_utf8_boundaries() {
     };
     let subject = "새 메시지 📮".repeat(20);
     let args = json!({"to":"user@example.invalid", "subject":subject, "body":"hello"});
-    super::gmail::run(&gmail_base(), "send", &args, &mut |call| {
+    run_mail(&gmail_base(), "send", &args, &mut |call| {
         let body = call.body.as_ref().unwrap();
         let mime = String::from_utf8(
             URL_SAFE_NO_PAD
@@ -604,12 +630,10 @@ fn gmail_send_rejects_invalid_fields_before_transport() {
     let reject = |key: &str, value: Value| {
         let mut invalid = valid.clone();
         invalid[key] = value;
-        assert!(
-            super::gmail::run(&gmail_base(), "send", &invalid, &mut |_| panic!(
-                "unexpected send"
-            ))
-            .is_err()
-        );
+        assert!(run_mail(&gmail_base(), "send", &invalid, &mut |_| panic!(
+            "unexpected send"
+        ))
+        .is_err());
     };
     for key in ["to", "subject", "inReplyTo", "references"] {
         for separator in ["\r", "\n", "\r\n", "\0"] {
@@ -632,12 +656,10 @@ fn gmail_send_rejects_invalid_fields_before_transport() {
         json!({"to":"user@example.invalid"}),
         json!(["user@example.invalid", "hello"]),
     ] {
-        assert!(
-            super::gmail::run(&gmail_base(), "send", &args, &mut |_| panic!(
-                "unexpected send"
-            ))
-            .is_err()
-        );
+        assert!(run_mail(&gmail_base(), "send", &args, &mut |_| panic!(
+            "unexpected send"
+        ))
+        .is_err());
     }
 }
 
@@ -652,7 +674,7 @@ fn gmail_delete_posts_only_to_trash_for_valid_message_ids() {
         "가",
         &"x".repeat(256),
     ] {
-        assert!(super::gmail::run(
+        assert!(run_mail(
             &gmail_base(),
             "delete",
             &json!({"messageId":id}),
@@ -660,7 +682,7 @@ fn gmail_delete_posts_only_to_trash_for_valid_message_ids() {
         )
         .is_err());
     }
-    let result = super::gmail::run(
+    let result = run_mail(
         &gmail_base(),
         "delete",
         &json!({"messageId":"ab-_23"}),
@@ -715,7 +737,7 @@ fn gmail_writes_require_confirmation_once_in_risky_mode() {
 fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
     let base = gmail_base();
     let mut calls = 0;
-    let response=super::gmail::run(&base,"important", &json!({}), &mut |call|{
+    let response=run_mail(&base,"important", &json!({}), &mut |call|{
         calls+=1;assert_eq!(call.account.as_deref(),Some("account-b"));
         assert_eq!(call.method,"GET");
         if call.url.path().ends_with("/messages"){
@@ -750,13 +772,35 @@ fn comment_plan() -> super::execution::HttpAction {
     }
 }
 
+const COMMENTS_READ_AT: i64 = 1_700_000_000;
+
+pub(super) fn comment_call(
+    id: &str,
+    plan: &super::execution::HttpAction,
+    action: &str,
+    args: &Value,
+    send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let service = crate::artifacts::services::by_id(id)?;
+    let mut call = plan.clone();
+    call.url = url::Url::parse(match id {
+        "slack" if action == "reply" => "https://slack.com/api/chat.postMessage",
+        "slack" => "https://slack.com/api/conversations.history",
+        "figma" => "https://api.figma.com/v1/files",
+        _ => "https://api.notion.com/v1/comments",
+    })
+    .unwrap();
+    call.body = Some(args.clone());
+    service.execute(call, action, COMMENTS_READ_AT, send)
+}
+
 #[test]
 fn figma_collection_excludes_resolved_and_older_than_seven_days() {
-    let now = chrono::Utc::now();
+    let now = chrono::DateTime::from_timestamp(COMMENTS_READ_AT, 0).unwrap();
     let recent = (now - chrono::Duration::days(6)).to_rfc3339();
     let old = (now - chrono::Duration::days(10)).to_rfc3339();
-    let response = super::comments::run(
-        &super::manifest::Provider::Figma,
+    let response = comment_call(
+        "figma",
         &comment_plan(),
         "collect",
         &json!({"target":"Design123"}),
@@ -782,16 +826,15 @@ fn figma_collection_excludes_resolved_and_older_than_seven_days() {
 
 #[test]
 fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
-    use super::manifest::Provider;
     let plan = comment_plan();
     let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
     for (provider, target, host) in [
-        (Provider::Slack, "C123", "slack.com"),
-        (Provider::Notion, page, "api.notion.com"),
-        (Provider::Figma, "Design123", "api.figma.com"),
+        ("slack", "C123", "slack.com"),
+        ("notion", page, "api.notion.com"),
+        ("figma", "Design123", "api.figma.com"),
     ] {
-        let result = super::comments::run(
-            &provider,
+        let result = comment_call(
+            provider,
             &plan,
             "collect",
             &json!({"target":target}),
@@ -799,8 +842,8 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
                 assert_eq!(call.method, "GET");
                 assert_eq!(call.url.host_str(), Some(host));
                 Ok(match provider {
-                    Provider::Slack => json!({"ok":true,"messages":[{"ts":"1.2","text":"Test"}]}),
-                    Provider::Notion => json!({"results":[{"id":"message"}],"has_more":false}),
+                    "slack" => json!({"ok":true,"messages":[{"ts":"1.2","text":"Test"}]}),
+                    "notion" => json!({"results":[{"id":"message"}],"has_more":false}),
                     _ => json!({"comments":[{"id":"comment"}]}),
                 })
             },
@@ -814,24 +857,24 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
     }
     for (provider, params) in [
         (
-            Provider::Slack,
+            "slack",
             json!({"channel":"C123","thread_ts":"1.2","text":"Reply"}),
         ),
         (
-            Provider::Notion,
+            "notion",
             json!({"discussion_id":page,"rich_text":[{"type":"text","text":{"content":"Reply"}}]}),
         ),
         (
-            Provider::Figma,
+            "figma",
             json!({"fileKey":"Design123","comment_id":"123","message":"Reply"}),
         ),
     ] {
         let mut calls = 0;
-        super::comments::run(&provider, &plan, "reply", &params, &mut |call| {
+        comment_call(provider, &plan, "reply", &params, &mut |call| {
             calls += 1;
             assert_eq!(call.method, "POST");
             assert!(call.body.as_ref().unwrap().get("fileKey").is_none());
-            Ok(if matches!(provider, Provider::Slack) {
+            Ok(if matches!(provider, "slack") {
                 json!({"ok":true,"ts":"reply"})
             } else {
                 json!({"id":"reply"})
@@ -840,8 +883,8 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
         .unwrap();
         assert_eq!(calls, 1);
     }
-    assert!(super::comments::run(
-        &Provider::Notion,
+    assert!(comment_call(
+        "notion",
         &plan,
         "collect",
         &json!({"target":".."}),
@@ -859,12 +902,33 @@ fn weather_connector_enforces_public_read_endpoints_and_rejects_invalid_coordina
     let manifest = json!({"schemaVersion":1,"kind":"connector","packageId":"fixture-weather",
         "name":"Forecast fixture","version":"1.0.0","provider":"openMeteo","baseUrl":"https://api.open-meteo.com",
         "actions":[{"id":"forecast","title":"Read forecast","operation":"read","path":"/v1/forecast"}]});
+    let parsed: super::manifest::Manifest = serde_json::from_value(manifest.clone()).unwrap();
+    let normalized = serde_json::to_value(parsed).unwrap();
+    assert_eq!(normalized["service"], "open-meteo");
+    assert!(normalized.get("provider").is_none());
     let make = |m| {
         crate::artifacts::handle(
             &profile.0,
             json!({"op":"create","requestId":Uuid::new_v4(),"context":{"organization":"work"},"bundle":{"manifest":m,"files":{}}}),
         )
     };
+    let mut bad = manifest.clone();
+    bad["provider"] = json!("bogus");
+    assert!(make(bad).is_err());
+    let mut search = manifest.clone();
+    search["baseUrl"] = json!("https://geocoding-api.open-meteo.com");
+    search["actions"][0] =
+        json!({"id":"places","title":"Search","operation":"read","path":"/v1/search"});
+    let entry = make(search).unwrap();
+    let lookup = json!({"id":entry["id"],"revision":entry["revision"],"context":{"organization":"work"},"requestId":Uuid::new_v4(),"action":"places","mode":"ask","confirmed":true,"account":null,"body":{"query":"Seoul","language":"ko"}});
+    crate::artifacts::run_with_transport(&profile, lookup, |r| {
+        assert_eq!(
+            r.url.as_str(),
+            "https://geocoding-api.open-meteo.com/v1/search?name=Seoul&language=ko&count=5"
+        );
+        Ok(json!({}))
+    })
+    .unwrap();
     let x = make(manifest.clone()).unwrap();
     let call = |lat: f64| json!({"id":x["id"],"revision":x["revision"],"context":{"organization":"work"},"requestId":Uuid::new_v4(),"action":"forecast","mode":"ask","confirmed":true,"account":null,"body":{"latitude":lat,"longitude":120.11111}});
     assert!(
@@ -980,6 +1044,165 @@ fn a_connector_on_a_retired_service_adapter_becomes_its_declared_template() {
 }
 
 #[test]
+fn an_installed_gemini_text_editing_connector_from_before_the_upgrade_is_removed_and_the_library_loads(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let context = json!({"organization":"personal"});
+    let keep = request(
+        dir.path(),
+        json!({"op":"install","origin":"git:https://example.invalid/registry","context":context,"bundle":bundle("connector","Catalog")}),
+    )
+    .unwrap();
+    let mut old_copies = vec![];
+    for (op, name) in [
+        ("install", "Gemini text editing"),
+        ("create", "Review text"),
+    ] {
+        let mut made = bundle("connector", name);
+        made["manifest"]["packageId"] = json!(format!("old-{op}"));
+        let mut call = json!({"op":op,"context":context,"bundle":made});
+        if op == "install" {
+            call["origin"] = json!("git:https://example.invalid/registry");
+        } else {
+            call["requestId"] = json!(Uuid::new_v4());
+        }
+        let made = request(dir.path(), call).unwrap();
+        let folder = ["connectors", "studio/connectors"]
+            .iter()
+            .filter_map(|base| fs::read_dir(dir.path().join(base)).ok())
+            .flatten()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                fs::read_to_string(p.join(".t2e-local.json"))
+                    .is_ok_and(|meta| meta.contains(made["id"].as_str().unwrap()))
+            })
+            .unwrap();
+        let stored = json!({"schemaVersion":1,"packageId":"490aa469-bd82-4dfa-9ec8-7942e6c208d5",
+            "name":name,"version":"1.0.0","kind":"connector","provider":"geminiText",
+            "baseUrl":"https://generativelanguage.googleapis.com","requiresAuth":true,
+            "auth":{"header":"x-goog-api-key"},
+            "actions":[{"id":"polish","title":"Polish original text","operation":"create",
+                "path":"/v1beta/models/gemini-3.8-flash:generateContent"}]});
+        fs::write(folder.join("artifact.json"), stored.to_string()).unwrap();
+        old_copies.push(folder);
+    }
+    let list = || request(dir.path(), json!({"op":"list","context":context}));
+    assert!(
+        list().is_err(),
+        "the old definition no longer reads, which is why it must go"
+    );
+    assert_eq!(remove_withdrawn(dir.path()).unwrap(), 2);
+    assert_eq!(remove_withdrawn(dir.path()).unwrap(), 0);
+    assert!(old_copies.iter().all(|folder| !folder.exists()));
+    let listed = list().unwrap();
+    let ids: Vec<&Value> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["id"])
+        .collect();
+    assert_eq!(ids, [&keep["id"]]);
+    assert_eq!(
+        request(
+            dir.path(),
+            json!({"op":"get","id":keep["id"],"context":context})
+        )
+        .unwrap()["revision"],
+        keep["revision"]
+    );
+}
+
+fn shipped_text_editor() -> Value {
+    json!({
+        "manifest":{"schemaVersion":1,"packageId":"32cae65e-7163-439c-9694-09ec6b4b0ef1","kind":"addon",
+            "name":"Text editor","names":{"ko":"텍스트 편집기"},"version":"1.0.0",
+            "panels":[{"id":"editor","title":"Text editor","titles":{"ko":"텍스트 편집기"},"entry":"panels/edit.json"}],
+            "headers":[],"scripts":[]},
+        "files":{"panels/edit.json":{"type":"list","items":["Review a draft with Gemini and edit the result."]}}
+    })
+}
+
+#[test]
+fn startup_removes_installed_copies_of_the_shipped_text_editor_and_leaves_changed_or_authored_ones()
+{
+    let named = shipped_text_editor();
+    let mut before_names = named.clone();
+    before_names["manifest"]
+        .as_object_mut()
+        .unwrap()
+        .remove("names");
+    before_names["manifest"]["panels"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("titles");
+    let mut retitled = named.clone();
+    retitled["manifest"]["panels"][0]["title"] = json!("My editor");
+    let mut renamed = named.clone();
+    renamed["manifest"]["names"] = json!({"ko": "내 편집기"});
+    let mut new_text = before_names.clone();
+    new_text["files"]["panels/edit.json"]["items"] = json!(["My own notes."]);
+    let mut other_package = named.clone();
+    other_package["manifest"]["packageId"] = json!("my-text-editor");
+    for (form, stored, removed) in [
+        ("shipped before per-language names", &before_names, true),
+        ("shipped with per-language names", &named, true),
+        ("panel title changed", &retitled, false),
+        ("Korean name changed", &renamed, false),
+        ("panel text changed", &new_text, false),
+        (
+            "another package with the same content",
+            &other_package,
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = request(
+            dir.path(),
+            json!({"op":"install","origin":"local:bundled/text-editor","bundle":stored,"context":null}),
+        )
+        .unwrap();
+        let authored = request(
+            dir.path(),
+            json!({"op":"create","requestId":Uuid::new_v4(),"bundle":named,"context":null}),
+        )
+        .unwrap();
+        let kept = request(
+            dir.path(),
+            json!({"op":"install","origin":"local:reports","bundle":bundle("addon","Reports"),"context":null}),
+        )
+        .unwrap();
+        assert_eq!(
+            remove_withdrawn(dir.path()).unwrap(),
+            usize::from(removed),
+            "{form}"
+        );
+        assert_eq!(remove_withdrawn(dir.path()).unwrap(), 0, "{form}");
+        let listed = request(dir.path(), json!({"op":"list","context":null})).unwrap();
+        let mut ids: Vec<&Value> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| &i["id"])
+            .collect();
+        ids.sort_by_key(|id| id.to_string());
+        let mut expected = vec![&authored["id"], &kept["id"]];
+        if !removed {
+            expected.push(&installed["id"]);
+        }
+        expected.sort_by_key(|id| id.to_string());
+        assert_eq!(ids, expected, "{form}");
+    }
+    let older_profile = tempfile::tempdir().unwrap();
+    request(
+        older_profile.path(),
+        json!({"op":"install","origin":"local:bundled/text-editor","bundle":named,"context":null}),
+    )
+    .unwrap();
+    fs::remove_dir_all(older_profile.path().join("studio")).unwrap();
+    assert_eq!(remove_withdrawn(older_profile.path()).unwrap(), 1);
+}
+
+#[test]
 fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::profile::ProfileRoot(dir.path().into());
@@ -1049,7 +1272,7 @@ fn gmail_reads_today_s_inbox_without_promotions_or_social() {
     let base = gmail_base();
     let mut query = String::new();
     let mut size = String::new();
-    super::gmail::run(&base, "unread", &json!({}), &mut |call| {
+    run_mail(&base, "unread", &json!({}), &mut |call| {
         for (k, v) in call.url.query_pairs() {
             match k.as_ref() {
                 "q" => query = v.into_owned(),
@@ -1069,30 +1292,36 @@ fn gmail_reads_today_s_inbox_without_promotions_or_social() {
 #[test]
 fn core_weather_requests_open_meteo_without_any_connector() {
     let mut seen = vec![];
-    let send = |call: &super::execution::HttpAction| -> Result<Value, String> {
+    let mut send = |call: &super::execution::HttpAction| -> Result<Value, String> {
         assert!(call.account.is_none() && !call.requires_auth && call.body.is_none());
-        Ok(json!({"url": call.url.as_str()}))
+        seen.push(call.url.to_string());
+        Ok(json!({}))
     };
-    let places =
-        super::weather::request("places", json!({"query":"Seoul","language":"ko"}), send).unwrap();
-    seen.push(places["url"].as_str().unwrap().to_owned());
-    let forecast = super::weather::request(
-        "forecast",
-        json!({"latitude":37.566,"longitude":126.978}),
-        send,
+    crate::artifacts::services::weather(
+        "places",
+        json!({"query":"Seoul","language":"ko"}),
+        &mut send,
     )
     .unwrap();
-    seen.push(forecast["url"].as_str().unwrap().to_owned());
+    crate::artifacts::services::weather(
+        "forecast",
+        json!({"latitude":37.566,"longitude":126.978}),
+        &mut send,
+    )
+    .unwrap();
+    assert!(crate::artifacts::services::weather("radar", json!({}), &mut send).is_err());
+    assert!(crate::artifacts::services::weather(
+        "forecast",
+        json!({"latitude":91.0,"longitude":0.0}),
+        &mut send
+    )
+    .is_err());
+    assert_eq!(seen.len(), 2);
     assert!(seen[0].starts_with(
         "https://geocoding-api.open-meteo.com/v1/search?name=Seoul&language=ko&count=5"
     ));
     assert!(seen[1]
         .starts_with("https://api.open-meteo.com/v1/forecast?latitude=37.57&longitude=126.98"));
-    assert!(super::weather::request("radar", json!({}), send).is_err());
-    assert!(
-        super::weather::request("forecast", json!({"latitude":91.0,"longitude":0.0}), send)
-            .is_err()
-    );
 }
 
 #[test]
@@ -1323,7 +1552,6 @@ fn registry_recommended_packages_pin_the_reviewed_commit_and_paths() {
     let list = |data| {
         market::handle_with_recommended(
             market::Market::Recommended,
-            |_| panic!("unexpected network"),
             || Ok(data),
             |_, _, _| panic!("unexpected checkout"),
         )
@@ -1341,11 +1569,6 @@ fn registry_recommended_packages_pin_the_reviewed_commit_and_paths() {
             "331538c9-2bb7-5a5f-9ed3-2451ed702b82",
             "MiniMax image and video",
             "packages/minimax-creative",
-        ),
-        (
-            "490aa469-bd82-4dfa-9ec8-7942e6c208d5",
-            "Gemini text editing",
-            "packages/gemini-polish",
         ),
         (
             "adf954f0-d67e-55db-b81c-e6b3b78ea021",
@@ -1414,8 +1637,8 @@ fn registry_subpaths_are_bounded_relative_git_paths() {
 
 fn collect_slack(target: &str, mut send: impl FnMut(&str, &str) -> Result<Value, String>) -> Value {
     let plan = comment_plan();
-    super::comments::run(
-        &super::manifest::Provider::Slack,
+    comment_call(
+        "slack",
         &plan,
         "collect",
         &json!({"target":target}),
@@ -1454,7 +1677,7 @@ fn collect_slack(target: &str, mut send: impl FnMut(&str, &str) -> Result<Value,
 #[test]
 fn slack_personal_resolves_direct_and_discussion_mentions_once_including_self() {
     let mut lookups = Vec::new();
-    let now = chrono::Utc::now().timestamp();
+    let now = COMMENTS_READ_AT;
     let row = |offset: i64, user: &str, text: &str| {
         json!({
             "ts":format!("{}.1",now-offset),"channel":{"id":"C00000001"},"user":user,"text":text
@@ -1541,7 +1764,7 @@ fn slack_channel_resolves_across_pages_and_caches_failed_lookups() {
 fn slack_missing_scope_stops_profile_calls_but_keeps_message_names() {
     for target in ["", "C00000001"] {
         let mut calls = 0;
-        let ts = chrono::Utc::now().timestamp();
+        let ts = COMMENTS_READ_AT;
         let rows = json!([
             {"ts":format!("{ts}.1"),"channel":{"id":"C00000001"},"user":"U00000002","username":"Reporter","bot_profile":{"name":"Other"},"text":"<@W00000004|Robin>"},
             {"ts":format!("{ts}.2"),"channel":{"id":"C00000001"},"user":"U00000003","username":"  ","bot_profile":{"name":"Alerts"},"text":"update"}
@@ -1568,7 +1791,7 @@ fn slack_profile_budget_counts_failed_lookups_and_the_personal_seed() {
     for target in ["C00000001", ""] {
         let mut calls = 0;
         let mentions = (1..=45).map(|i| format!("<@U{i:08}>")).collect::<String>();
-        let ts = chrono::Utc::now().timestamp();
+        let ts = COMMENTS_READ_AT;
         let rows = json!([{"user":"U00000001","channel":{"id":"C00000001"},"ts":format!("{ts}.1"),"text":mentions}]);
         let data = collect_slack(target, |path, _| match path {
             "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000099"})),
@@ -1590,7 +1813,7 @@ fn gmail_reads_full_mime_and_includes_starred_and_recruiting_candidates() {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     let mut query = String::new();
     let mut formats = vec![];
-    let data=super::gmail::run(&gmail_base(),"unread",&json!({}),&mut |call|{
+    let data=run_mail(&gmail_base(),"unread",&json!({}),&mut |call|{
         if call.url.path().ends_with("messages") {
             query=call.url.query_pairs().find(|(k,_)|k=="q").unwrap().1.into_owned();
             return Ok(json!({"messages":[{"id":"a"},{"id":"b"}]}));
@@ -1601,7 +1824,7 @@ fn gmail_reads_full_mime_and_includes_starred_and_recruiting_candidates() {
         if call.url.path().ends_with("/a") {
             return Ok(json!({"id":"a","snippet":"short","labelIds":["STARRED"],"payload":{"parts":[html,{"parts":[{"mimeType":"text/plain","body":{"data":text("전체 내용 금요일까지")}}]},{"filename":"private.txt","mimeType":"text/plain","body":{"data":text("attachment")}}]}}));
         }
-        Ok(json!({"id":"b","payload":html}))
+        Ok(json!({"id":"b","payload":{"parts":[{"mimeType":"text/plain","body":{"data":text("HTML 지원")}},html]}}))
     }).unwrap();
     assert_eq!(formats, ["full", "full"]);
     assert!(query.contains("채용") && query.contains("recruiter") && query.contains("is:starred"));
@@ -1655,4 +1878,147 @@ fn workflow_definition_validates_tools_and_previous_step_ids() {
         assert!(error.contains("other") || error.contains("read"), "{error}");
     }
     assert!(preview(bundle("workflow", "Legacy")).is_ok());
+}
+
+#[test]
+fn weather_declaration_validates_origins_and_auth() {
+    let load = |v: &Value| crate::artifacts::services::parse(v);
+    let mut data: Value =
+        serde_json::from_str(include_str!("../../declarations/services/open-meteo.json")).unwrap();
+    assert!(load(&data).is_ok());
+    for kind in ["bearer", "basic", "oauth2Loopback", "interactive", "poppy"] {
+        data["auth"] = json!({"kind":kind});
+        let parsed = load(&data).unwrap();
+        assert!(parsed.requires_auth());
+        assert!(parsed
+            .request(
+                "places",
+                json!({"query":"Seoul","language":"en"}),
+                |_| panic!("sent credentials")
+            )
+            .is_err());
+    }
+    data["auth"] = json!({"kind":"header"});
+    assert!(load(&data).is_err());
+    data["auth"]["header"] = json!("X-Token");
+    assert!(load(&data).is_ok());
+    data["auth"] = json!({"kind":"unknown"});
+    assert!(load(&data).is_err());
+    data["auth"]["kind"] = json!("none");
+    let mut broken = data.clone();
+    broken["does"]["weather"]["forecast"]["inputs"]["latitude"]["min"] = json!(91);
+    assert!(load(&broken).is_err());
+    data["origins"][1] = json!("http://unsafe.example");
+    assert!(load(&data).is_err());
+}
+
+#[test]
+fn synthetic_weather_maps_both_endpoints() {
+    let mut data: Value =
+        serde_json::from_str(include_str!("../../declarations/services/open-meteo.json")).unwrap();
+    data["origins"] = json!(["https://cities.example", "https://sky.example"]);
+    let w = &mut data["does"]["weather"];
+    w["places"]["each"] = json!("/cities");
+    w["places"]["fields"]["name"] = json!("/town");
+    w["forecast"]["current"]["temperature"] = json!("/now/c");
+    w["forecast"]["daily"]["date"] = json!("/days");
+    let service = crate::artifacts::services::parse(&data).unwrap();
+    let places = service
+        .request("places", json!({"query":"Town","language":"en"}), |r| {
+            assert_eq!(r.url.host_str(), Some("cities.example"));
+            Ok(json!({"cities":[{"town":"Town","latitude":1,"longitude":2,"id":3}]}))
+        })
+        .unwrap();
+    assert_eq!(
+        places,
+        json!({"places":[{"name":"Town","latitude":1,"longitude":2,"id":3,"country":null,"admin":null}]})
+    );
+    let forecast = service
+        .request("forecast", json!({"latitude":1,"longitude":2}), |r| {
+            assert_eq!(r.url.host_str(), Some("sky.example"));
+            Ok(json!({"now":{"c":17},"days":["2026-12-09"]}))
+        })
+        .unwrap();
+    assert_eq!(
+        forecast,
+        json!({"current":{"temperature":17,"apparentTemperature":null,"windSpeed":null,"conditionCode":null},"daily":[{"date":"2026-12-09","minTemperature":null,"maxTemperature":null,"precipitationProbability":null}]})
+    );
+}
+
+#[test]
+fn isolated_feeds_block_external_network() {
+    for (id, endpoint) in [
+        ("slack", "https://slack.com/api/conversations.history"),
+        ("telegram", "https://telegram.org/unread"),
+    ] {
+        let mut plan = comment_plan();
+        plan.url = url::Url::parse(endpoint).unwrap();
+        plan.body = Some(json!({"target":"C123"}));
+        let result = crate::artifacts::services::by_id(id).unwrap().execute(
+            plan,
+            "collect",
+            1700000000,
+            |call| {
+                if id == "telegram" {
+                    assert_eq!(call.method,"MTPROTO");
+                    return crate::artifacts::telegram::collect(
+                       br#"{"type":"t2e.telegram.v1","session":"fixture","consent":{"direct":false,"peers":["C123"]}}"#,call);
+                }
+                super::execution::send_http(call, None)
+            },
+        );
+        assert!(result.unwrap_err().contains("blocked"));
+    }
+}
+
+#[test]
+fn legacy_mail_and_schedule_use_declared_actions() {
+    for (provider, id) in [
+        ("googleGmail", "google-gmail"),
+        ("googleCalendar", "google-calendar"),
+    ] {
+        let mut input = gmail_bundle();
+        input["manifest"]["provider"] = json!(provider);
+        let parsed: manifest::Bundle = serde_json::from_value(input.clone()).unwrap();
+        let output = serde_json::to_value(parsed).unwrap();
+        assert_eq!(output["manifest"]["service"], id);
+        assert!(output["manifest"]["provider"].is_null());
+        let spec = crate::artifacts::services::by_id(id).unwrap();
+        assert_eq!(crate::artifacts::services::legacy_id(provider), Some(id));
+        assert!(spec.accepts(&manifest::Auth::Bearer));
+        assert_eq!(input["manifest"]["provider"], provider);
+    }
+}
+
+fn run_capability(
+    id: &str,
+    base: &super::execution::HttpAction,
+    action: &str,
+    args: &Value,
+    request_id: Uuid,
+    send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let service = crate::artifacts::services::by_id(id)?;
+    let mut plan = base.clone();
+    plan.body = Some(args.clone());
+    crate::artifacts::services::run(Path::new("."), request_id, service, plan, action, send)
+}
+
+fn run_mail(
+    base: &super::execution::HttpAction,
+    action: &str,
+    args: &Value,
+    send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    run_capability("google-gmail", base, action, args, Uuid::nil(), send)
+}
+
+fn run_schedule(
+    base: &super::execution::HttpAction,
+    action: &str,
+    args: &Value,
+    request_id: Uuid,
+    send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    run_capability("google-calendar", base, action, args, request_id, send)
 }

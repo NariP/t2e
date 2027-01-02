@@ -55,10 +55,11 @@ fn status_is_allowed_in_read_only_and_reads_desktop_pet_preference() {
 }
 
 #[test]
-fn enabling_requires_writable_context_then_saves_preference() {
+fn enabling_requires_a_writable_context_and_a_boolean_then_saves_the_preference() {
     let (dir, db, thread) = setup();
     let readonly = run(&db, dir.path(), &thread, true, json!({"enabled": true}));
     assert!(readonly.is_err());
+    assert!(run(&db, dir.path(), &thread, false, json!({"enabled": "yes"})).is_err());
     assert!(ProfileRoot(dir.path().to_path_buf())
         .read("desktop-pet")
         .unwrap()
@@ -86,10 +87,4 @@ fn enabling_requires_writable_context_then_saves_preference() {
             .unwrap()["enabled"],
         false
     );
-}
-
-#[test]
-fn rejects_non_boolean_enabled_value() {
-    let (dir, db, thread) = setup();
-    assert!(run(&db, dir.path(), &thread, false, json!({"enabled": "yes"})).is_err());
 }

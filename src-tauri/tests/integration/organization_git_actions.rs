@@ -50,7 +50,7 @@ fn reviewed_git_cards_bind_revision_scope_and_remote_and_use_saved_undo_point() 
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES(?1,'p','T')",
+        "INSERT INTO threads(id,space_id,title) VALUES(?1,'p','T')",
         [id],
     )
     .unwrap();

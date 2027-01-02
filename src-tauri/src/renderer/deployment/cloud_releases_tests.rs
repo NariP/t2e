@@ -23,7 +23,7 @@ impl Api for Mock {
             Ok(json!({"id":"dpl_new","name":"test","readyState":"QUEUED"}))
         }
     }
-    fn oci(&self, args: &[&str]) -> Result<Value, String> {
+    fn cli(&self, args: &[&str]) -> Result<Value, String> {
         let key = args.join(" ");
         if args.contains(&"get") || args.contains(&"list") {
             self.get(&key)
@@ -346,4 +346,252 @@ fn vercel_base_env_override_accepts_only_loopback_urls() {
         "https://api.vercel.com"
     );
     assert_eq!(resolved_base(None, true), "https://api.vercel.com");
+}
+
+#[test]
+fn cloud_release_wire_preserves_provider_queue_and_oracle_approval_detail() {
+    let d = "ocid1.devopsdeployment.oc1.test";
+    let api = Mock::default();
+    api.reads.borrow_mut().insert(
+        format!("devops deployment get --deployment-id {d}"),
+        json!({"data":{
+            "id":d,"compartment-id":"ocid1.compartment.oc1.test",
+            "display-name":"Fixture Release","lifecycle-state":"IN_PROGRESS",
+            "deploy-pipeline-id":"ocid1.devopsdeploypipeline.oc1.test",
+            "deployment-execution-progress":{"deploy-stage-execution-progress":{
+                "manual":{"deploy-stage-type":"MANUAL_APPROVAL","status":"IN_PROGRESS",
+                    "deploy-stage-id":"ocid1.devopsdeploystage.oc1.test","deploy-stage-display-name":"Approve"}
+            }}
+        }}),
+    );
+    api.reads
+        .borrow_mut()
+        .insert("/v6/deployments?limit=30".into(), json!({"deployments":[]}));
+    for legacy in [
+        list_api(&api, &account("vercel"), "hobby", None).unwrap(),
+        list_api(&api, &account("oci"), "hobby", Some(d)).unwrap(),
+    ] {
+        let reply =
+            super::super::commands::wire::decode_cloud_release_list(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), legacy);
+    }
+}
+
+fn declared() -> Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/declarations/release-pipelines.json"
+        ))
+        .expect("release pipeline declaration"),
+    )
+    .unwrap()
+}
+fn every_action() -> [(Value, Action); 4] {
+    [
+        (
+            json!({"action":"vercel_redeploy","deployment":"dpl_test","production":true,"latest":false}),
+            Action::VercelRedeploy {
+                deployment: "dpl_test".into(),
+                production: true,
+                latest: false,
+            },
+        ),
+        (
+            json!({"action":"vercel_promote","deployment":"dpl_test"}),
+            Action::VercelPromote {
+                deployment: "dpl_test".into(),
+            },
+        ),
+        (
+            json!({"action":"oracle_run","pipeline":PIPE}),
+            Action::OracleRun {
+                pipeline: PIPE.into(),
+            },
+        ),
+        (
+            json!({"action":"oracle_approve","deployment":DEPLOY,"stage":STAGE,"approve":false,"reason":"No"}),
+            Action::OracleApprove {
+                deployment: DEPLOY.into(),
+                stage: STAGE.into(),
+                approve: false,
+                reason: "No".into(),
+            },
+        ),
+    ]
+}
+#[test]
+fn every_action_keeps_its_wire_form() {
+    for (wire, action) in every_action() {
+        assert_eq!(serde_json::to_value(&action).unwrap(), wire);
+        let read: Action = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), wire);
+    }
+    let without_latest: Action = serde_json::from_value(
+        json!({"action":"vercel_redeploy","deployment":"dpl_test","production":false}),
+    )
+    .unwrap();
+    assert!(matches!(
+        without_latest,
+        Action::VercelRedeploy { latest: false, .. }
+    ));
+}
+#[test]
+fn release_declaration_keeps_its_addresses_rules_and_action_names() {
+    let d = declared();
+    let web = &d["releases"]["vercel"];
+    for (key, origin) in [
+        ("apiOrigin", "https://api.vercel.com"),
+        ("consoleOrigin", "https://vercel.com"),
+    ] {
+        assert_eq!(web[key], origin);
+        assert_eq!(reqwest::Url::parse(origin).unwrap().scheme(), "https");
+    }
+    assert_eq!(web["kind"], "api-key");
+    assert_eq!(web["overrideEnv"], "T2E_VERCEL_API_BASE");
+    assert_eq!(web["idPrefix"], "dpl_");
+    let cli = &d["releases"]["oci"];
+    assert_eq!(cli["kind"], "cli");
+    assert_eq!(cli["cliBinary"], "oci");
+    assert_eq!(
+        cli["scopePrefixes"],
+        json!(["ocid1.tenancy.", "ocid1.compartment."])
+    );
+    assert_eq!(
+        cli["idPrefixes"],
+        json!({"pipeline":"ocid1.devopsdeploypipeline.","deployment":"ocid1.devopsdeployment.","stage":"ocid1.devopsdeploystage."})
+    );
+    assert_eq!(cli["maxReasonLength"], 500);
+    let mut wired: Vec<_> = every_action()
+        .iter()
+        .map(|(wire, _)| s(wire, "action").to_owned())
+        .collect();
+    wired.sort();
+    let declared: Vec<_> = d["actions"].as_object().unwrap().keys().cloned().collect();
+    assert_eq!(declared, wired);
+}
+#[test]
+fn targets_scopes_and_reasons_stay_inside_their_limits() {
+    let a = account("oci");
+    let run = |pipeline: &str| Action::OracleRun {
+        pipeline: pipeline.into(),
+    };
+    let decide = |deployment: &str, stage: &str, reason: String| Action::OracleApprove {
+        deployment: deployment.into(),
+        stage: stage.into(),
+        approve: true,
+        reason,
+    };
+    assert!(validate(&a, &run(PIPE)).is_ok());
+    assert!(validate(&a, &decide(DEPLOY, STAGE, "x".repeat(500))).is_ok());
+    for refused in [
+        run(DEPLOY),
+        run("ocid1.devopsdeploypipeline.oc1/../x"),
+        decide(PIPE, STAGE, "ok".into()),
+        decide(DEPLOY, DEPLOY, "ok".into()),
+        decide(DEPLOY, STAGE, "x".repeat(501)),
+        decide(DEPLOY, STAGE, "  ".into()),
+        redeploy(),
+    ] {
+        assert!(validate(&a, &refused).is_err(), "{refused:?}");
+    }
+    let mut tenancy = a.clone();
+    tenancy.scope = "ocid1.tenancy.oc1.test".into();
+    assert!(validate(&tenancy, &run(PIPE)).is_ok());
+    for (scope, identity) in [
+        ("ocid1.instance.oc1.test", "profile"),
+        ("", "profile"),
+        ("ocid1.compartment.oc1.test", "two words"),
+    ] {
+        let mut other = a.clone();
+        other.scope = scope.into();
+        other.identity = identity.into();
+        assert!(validate(&other, &run(PIPE)).is_err());
+    }
+    for (service, kind) in [("vercel", "cli"), ("oci", "api-key"), ("gcp", "cli")] {
+        let mut other = account(service);
+        other.kind = kind.into();
+        assert!(validate(&other, &redeploy()).is_err());
+        assert!(validate(&other, &run(PIPE)).is_err());
+        assert!(Provider::with_base(&other, String::new(), "http://127.0.0.1:1").is_err());
+    }
+}
+#[test]
+fn release_refusals_and_links_keep_their_words_in_both_languages() {
+    for (language, target, scope, outside, id, choose, note) in [
+        (
+            Language::English,
+            "Check the registered account and deployment target and connect a Vercel API key in the Vault before running the deployment.",
+            "Check the profile and compartment scope.",
+            "The target is outside the registered compartment.",
+            "The deployment ID is invalid.",
+            "Choose an API key for web deployment or a CLI account for pipeline deployment.",
+            "This uses the artifacts and default arguments registered in Oracle. It may change servers and traffic.",
+        ),
+        (
+            Language::Korean,
+            "등록된 계정과 배포 대상을 확인해 주세요. Vercel 실행에는 금고의 API 키 연결이 필요해요.",
+            "Oracle 프로필과 컴파트먼트 범위를 확인해 주세요.",
+            "등록한 Oracle 컴파트먼트 밖의 대상이에요.",
+            "Oracle 배포 ID 오류",
+            "Vercel API 키 또는 Oracle CLI 계정을 선택해 주세요.",
+            "Oracle에 등록된 아티팩트와 기본 인자로 실행합니다. 서버·트래픽이 변경될 수 있어요.",
+        ),
+    ] {
+        let mut a = account("oci");
+        a.language = language;
+        let run = Action::OracleRun {
+            pipeline: PIPE.into(),
+        };
+        let m = oracle_mock();
+        assert_eq!(validate(&a, &redeploy()).unwrap_err(), target);
+        assert_eq!(inspect(&m, &a, &run).unwrap().0["note"], note);
+        assert_eq!(
+            list_api(&m, &a, "hobby", Some("dpl_test")).unwrap_err(),
+            id
+        );
+        a.scope = "ocid1.compartment.oc1.other".into();
+        assert_eq!(inspect(&m, &a, &run).unwrap_err(), outside);
+        a.scope = "other".into();
+        assert_eq!(validate(&a, &run).unwrap_err(), scope);
+        a.service = "gcp".into();
+        assert_eq!(
+            Provider::with_base(&a, String::new(), "http://127.0.0.1:1")
+                .err()
+                .unwrap(),
+            choose
+        );
+    }
+    let api = Mock::default();
+    api.reads.borrow_mut().insert(
+        "/v6/deployments?limit=30".into(),
+        json!({"deployments":[{"uid":"dpl_1"}]}),
+    );
+    assert_eq!(
+        list_api(&api, &account("vercel"), "hobby", None).unwrap()["rows"][0]["url"],
+        "https://vercel.com/deployments/dpl_1"
+    );
+}
+#[test]
+fn service_answers_keep_their_words_in_both_languages() {
+    for (status, english, korean) in [
+        (
+            401,
+            "Check whether the token expired or deployment permissions are missing.",
+            "Vercel 토큰 만료 또는 배포 권한을 확인해 주세요.",
+        ),
+        (
+            412,
+            "Refresh the list because the deployment status changed.",
+            "배포 상태가 바뀌었어요. 다시 조회해 주세요.",
+        ),
+        (
+            500,
+            "The request failed with HTTP 500.",
+            "Vercel 요청 실패 (HTTP 500)",
+        ),
+    ] {
+        assert_eq!(refusal(Language::English, status), english);
+        assert_eq!(refusal(Language::Korean, status), korean);
+    }
 }

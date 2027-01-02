@@ -1,28 +1,22 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attemptSync } from "@/lib/attempt";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
+import { builtinConnectors } from "@/lib/connector-text";
 import { errorMessage } from "@/lib/error-text";
 import { isShared, visibleIn } from "@/lib/orgs";
+import type { ProviderProfile as Provider } from "@/lib/provider-profile";
 import { preferredProviderId } from "@/lib/provider-selection";
 import { readRecords } from "@/lib/records";
 import { useAction } from "@/lib/use-action";
+import { useConnectorCatalog } from "@/lib/use-connector-catalog";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
-import builtin from "../../connectors/registry.json";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
-type Provider = {
-  id: string;
-  org: string;
-  label: string;
-  service: string;
-  accountId: string;
-  model: string;
-  budget?: { dailyUsd: number; requestUsd: number } | null;
-};
 type Account = {
   id: string;
   org: string;
@@ -35,17 +29,19 @@ type Account = {
   scope: string;
 };
 const isVisible = (scope: string, org: string) => visibleIn(org, scope);
-const kinds: Record<string, string> = {
-  video: "영상",
-  audio: "음악",
-  image: "이미지",
-  text: "텍스트",
-  decision: "판단",
-};
+const kinds = (t: Text): Record<string, string> => ({
+  video: t("Video", "영상"),
+  audio: t("Music", "음악"),
+  image: t("Image", "이미지"),
+  text: t("Text", "텍스트"),
+  decision: t("Decision", "판단"),
+});
 export function ProviderPanel({ org, onVault }: { org: string; onVault: () => void }) {
+  const t = useText();
   const [providers, setProviders] = useState<Provider[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [catalog, setCatalog] = useState<Connector[]>(builtin as Connector[]);
+  const [rawCatalog, setCatalog] = useState<Connector[]>(builtinConnectors);
+  const catalog = useConnectorCatalog(rawCatalog);
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState<Provider | null>(null);
   const { busy, error, run: execute, setError } = useAction("");
@@ -61,10 +57,8 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
     let live = true;
     void Promise.all([
       readRecords<Provider[]>("providers", []),
-      nativeWorkspace ? call<Account[]>("vault_accounts", { org }) : Promise.resolve([]),
-      nativeWorkspace
-        ? call<Connector[]>("connector_catalog")
-        : Promise.resolve(builtin as Connector[]),
+      nativeWorkspace ? call("vault_accounts", { org }) : Promise.resolve([]),
+      nativeWorkspace ? call("connector_catalog") : Promise.resolve(builtinConnectors),
     ])
       .then(([p, a, c]) => {
         if (live) {
@@ -82,7 +76,13 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
         }
       })
       .catch((e) => {
-        if (live) setError(errorMessage(e, "AI 연결 정보를 불러오지 못했어요."));
+        if (live)
+          setError(
+            errorMessage(e, {
+              en: "Could not load AI connections.",
+              ko: "AI 연결 정보를 불러오지 못했어요.",
+            }),
+          );
       });
     return () => {
       live = false;
@@ -138,7 +138,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
     await execute(
       async () => {
         setProviders(
-          await call<Provider[]>("provider_save", {
+          await call("provider_save", {
             provider: draft,
             expected: providers.find((p) => p.id === draft.id) || null,
           }),
@@ -146,16 +146,25 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
         setSelected(draft.id);
         setDraft(null);
       },
-      (e) => errorMessage(e, "AI 연결 설정을 바꾸지 못했어요."),
+      (e) =>
+        errorMessage(e, {
+          en: "Could not change the AI connection settings.",
+          ko: "AI 연결 설정을 바꾸지 못했어요.",
+        }),
     );
   }
   return (
     <div className="tool-pane">
-      <h2>AI 연결</h2>
-      <p>커넥터의 실행 방식과 금고 계정을 연결합니다. 키 원문은 이 설정에 저장되지 않아요.</p>
+      <h2>{t("AI connections", "AI 연결")}</h2>
+      <p>
+        {t(
+          "Links a connector's run method to a vault account. The key itself is not saved in this setting.",
+          "커넥터의 실행 방식과 금고 계정을 연결합니다. 키 원문은 이 설정에 저장되지 않아요.",
+        )}
+      </p>
       <div className="tool-controls">
         <Button variant="outline" onClick={onVault}>
-          키 관리
+          {t("Manage keys", "키 관리")}
         </Button>
         <Button
           disabled={!nativeWorkspace || !services.length || org === "all"}
@@ -172,16 +181,16 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
             });
           }}
         >
-          연결 추가
+          {t("Add connection", "연결 추가")}
         </Button>
         {provider && (
           <Button variant="ghost" onClick={() => setDraft(provider)}>
-            수정
+            {t("Edit", "수정")}
           </Button>
         )}
       </div>
       <Select
-        label="사용할 AI 연결"
+        label={t("AI connection to use", "사용할 AI 연결")}
         value={selected}
         onValueChange={(v) => {
           setSelected(v);
@@ -196,9 +205,12 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>AI 연결 설정</DialogTitle>
+            <DialogTitle>{t("AI connection settings", "AI 연결 설정")}</DialogTitle>
             <DialogDescription>
-              서비스 정의는 커넥터에서, 인증 정보는 금고에서 관리합니다.
+              {t(
+                "Services are defined in connectors and credentials are kept in the vault.",
+                "서비스 정의는 커넥터에서, 인증 정보는 금고에서 관리합니다.",
+              )}
             </DialogDescription>
           </DialogHeader>
           {draft && (
@@ -210,7 +222,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
               }}
             >
               <label>
-                연결 이름
+                {t("Connection name", "연결 이름")}
                 <Input
                   required
                   value={draft.label}
@@ -218,49 +230,59 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
                 />
               </label>
               <Select
-                label="서비스"
+                label={t("Service", "서비스")}
                 value={draft.service}
                 onValueChange={changeService}
                 options={services.map((c) => ({
                   value: c.id,
-                  label: c.api ? `${c.name} · ${kinds[c.api.kind]}` : c.name,
+                  label: c.api ? `${c.name} · ${kinds(t)[c.api.kind]}` : c.name,
                 }))}
               />
               {draftApi?.auth.type !== "none" && (
                 <>
                   <Select
-                    label="연결 계정"
+                    label={t("Connected account", "연결 계정")}
                     value={draft.accountId}
                     onValueChange={(id) => setDraft({ ...draft, accountId: id })}
                     options={eligible.map((a) => ({ value: a.id, label: `${a.label} · ${a.org}` }))}
                   />
-                  {!eligible.length && <p>먼저 이 서비스의 인증 정보를 금고에 등록하세요.</p>}
+                  {!eligible.length && (
+                    <p>
+                      {t(
+                        "Add this service's credentials to the vault first.",
+                        "먼저 이 서비스의 인증 정보를 금고에 등록하세요.",
+                      )}
+                    </p>
+                  )}
                 </>
               )}
               <label>
-                모델 ID
+                {t("Model ID", "모델 ID")}
                 <Input
-                  aria-label="API 모델 ID"
+                  aria-label={t("API model ID", "API 모델 ID")}
                   value={draft.model}
-                  placeholder={draftApi?.defaultModel || "공급자의 모델 또는 엔드포인트 ID"}
+                  placeholder={
+                    draftApi?.defaultModel ||
+                    t("The provider's model or endpoint ID", "공급자의 모델 또는 엔드포인트 ID")
+                  }
                   onChange={(e) => setDraft({ ...draft, model: e.target.value })}
                 />
               </label>
               {draftApi?.kind !== "decision" && (
                 <details className="generation-inputs">
-                  <summary>생성 예산</summary>
+                  <summary>{t("Generation budget", "생성 예산")}</summary>
                   <Checkbox
                     checked={!!draft.budget}
                     onChange={(on) =>
                       setDraft({ ...draft, budget: on ? { dailyUsd: 0, requestUsd: 0 } : null })
                     }
                   >
-                    예상 비용으로 일일 생성 제한
+                    {t("Limit daily generation by estimated cost", "예상 비용으로 일일 생성 제한")}
                   </Checkbox>
                   {draft.budget && (
                     <>
                       <label>
-                        일일 한도 (USD)
+                        {t("Daily limit (USD)", "일일 한도 (USD)")}
                         <Input
                           type="number"
                           min="0.01"
@@ -279,7 +301,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
                         />
                       </label>
                       <label>
-                        생성 1건당 예상 비용 (USD)
+                        {t("Estimated cost per generation (USD)", "생성 1건당 예상 비용 (USD)")}
                         <Input
                           type="number"
                           min="0.001"
@@ -298,15 +320,18 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
                         />
                       </label>
                       <small>
-                        입력한 예상 비용을 접수 시 예약합니다. 실제 청구 한도가 아니며 옵션별 비용은
-                        공급자에서 확인하세요. 실패·접수 불명 요청도 중복 결제를 막기 위해 예약액을
-                        유지해요. Mac 현지 날짜 기준입니다.
+                        {t(
+                          "The estimated cost is reserved when a request is accepted. It is not a real billing limit; check option prices with the provider. Failed or unconfirmed requests keep their reservation to avoid double charges. Days follow the Mac's local date.",
+                          "입력한 예상 비용을 접수 시 예약합니다. 실제 청구 한도가 아니며 옵션별 비용은 공급자에서 확인하세요. 실패·접수 불명 요청도 중복 결제를 막기 위해 예약액을 유지해요. Mac 현지 날짜 기준입니다.",
+                        )}
                       </small>
                     </>
                   )}
                 </details>
               )}
-              <small>요청 서버: {draftApi?.baseUrl}</small>
+              <small>
+                {t("Request server: {url}", "요청 서버: {url}", { url: draftApi?.baseUrl ?? "" })}
+              </small>
               <ErrorLine>{error}</ErrorLine>
               <Button
                 disabled={
@@ -315,14 +340,19 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
                   (draftApi?.auth.type !== "none" && !draft.accountId)
                 }
               >
-                저장
+                {t("Save", "저장")}
               </Button>
             </form>
           )}
         </DialogContent>
       </Dialog>
       {api?.kind === "decision" && (
-        <p>브라우저 작업의 다음 동작을 판단할 때 사용해요. 키와 모델은 이 연결에서 관리합니다.</p>
+        <p>
+          {t(
+            "Used to decide the next step of browser tasks. The key and model are managed in this connection.",
+            "브라우저 작업의 다음 동작을 판단할 때 사용해요. 키와 모델은 이 연결에서 관리합니다.",
+          )}
+        </p>
       )}
       {error && !draft && <ErrorLine>{error}</ErrorLine>}
     </div>

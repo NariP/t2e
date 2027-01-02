@@ -60,7 +60,6 @@ for (const approve of [true, false]) {
     const panel = await until(
       () => s.doc().querySelector('.bot-chat-pane [aria-label="다음 작업 승인"]'),
       "pending recommendation in chat",
-      5000,
     );
     assert.match(panel.textContent, /Release approved notes/);
     assert.match(panel.textContent, /Publish notes/);
@@ -69,7 +68,6 @@ for (const approve of [true, false]) {
     await until(
       () => !s.doc().querySelector('[aria-label="다음 작업 승인"]'),
       "gate removed from the screen",
-      5000,
     );
     const decisions = app.backend.calls.filter(
       (c) => c.args.action?.operation?.kind === "decideNext",
@@ -115,7 +113,6 @@ test("the bot renders a decision card after two design checks and does not start
         .all('.bot-chat-pane [aria-label="설계 점검 결과"]')
         .find((el) => el.textContent.includes("결정 필요")),
     "second review card",
-    5000,
   );
   assert.match(card.textContent, /2차/);
   assert.match(card.textContent, /Check names/);
@@ -143,7 +140,7 @@ for (const proceed of [true, false]) {
     const s = screen(app);
     await s.openBot("Planner");
     const cards = () => s.all('.bot-chat-pane [aria-label="설계 점검 결과"]');
-    const card = await until(() => cards()[0], "missing review choice", 5000);
+    const card = await until(() => cards()[0], "missing review choice");
     assert.equal(cards().length, 1);
     assert.match(card.textContent, /Plan a release/);
     assert.match(card.textContent, /설계서.*완성/);
@@ -161,9 +158,19 @@ for (const proceed of [true, false]) {
     assert.equal(button.disabled, false);
     button.click();
     button.click();
-    await until(async () => (await replies()).length === 1, "explicit review reply", 5000);
+    await until(async () => (await replies()).length === 1, "explicit review reply");
     const [sent] = await replies();
-    assert.match(sent.text, proceed ? /점검 없이/ : /맡기지 마/);
+    assert.deepEqual(JSON.parse(sent.text.split("\n")[1]), {
+      design: id,
+      decision: proceed ? "without_review" : "stop",
+    });
+    await until(
+      () =>
+        s
+          .all(".bot-chat-pane .work-message.user")
+          .some((el) => el.textContent.includes(proceed ? "점검 없이" : "맡기지 마")),
+      "translated decision",
+    );
     assert.equal(await tick("Unexpected automatic work"), null);
     assert.equal((await replies()).length, 1);
     assert.deepEqual(noErrors(app), []);

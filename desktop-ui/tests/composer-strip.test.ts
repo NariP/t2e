@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi, computedStyles } from "../../tests/support/ui.mjs";
 
 test("the strip caps counts, hides zero, and opens only the chosen drawer", async (t) => {
-  const src = resolve(import.meta.dirname, "../src");
-  const result = await build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  const result = await bundleUi(`
         import {createRoot} from "react-dom/client";
         import {ComposerStrip} from "./components/composer-strip";
         import {CountBadge} from "./components/count-badge";
@@ -23,16 +17,8 @@ test("the strip caps counts, hides zero, and opens only the chosen drawer", asyn
           <CountBadge count={0}/><CountBadge count={4}/><CountBadge count={145} tone="warning"/>
           <ComposerStrip items={items}/>
         </>);
-      `,
-    },
-    alias: { "@": src },
-    bundle: true,
-    jsx: "automatic",
-    write: false,
-    define: { "process.env.NODE_ENV": '"production"' },
-    loader: { ".css": "empty" },
-  });
-  const view = mountDesktop(result.outputFiles[0].text, {});
+      `);
+  const view = mountDesktop(result, {});
   t.after(() => view.close());
   await view.button("First · pending 99");
   const badges = view.doc.querySelectorAll(".count-badge");
@@ -50,20 +36,19 @@ test("the strip caps counts, hides zero, and opens only the chosen drawer", asyn
   await view.find(() => !view.doc.querySelector('[role="dialog"]'), "closed drawer");
 });
 
-test("the count badge never shares its background with the drawer button", () => {
-  const read = (file: string) =>
-    readFileSync(resolve(import.meta.dirname, "../src/components", file), "utf8");
-  const fill = (css: string, selector: string) =>
-    css
-      .split(`${selector} {`)[1]
-      ?.split("}")[0]
-      .match(/background:\s*([^;]+);/u)?.[1];
-  const badge = fill(read("count-badge.css"), ".count-badge");
-  const strip = read("composer-strip.css");
-  assert.ok(badge);
-  assert.notEqual(badge, fill(strip, '.composer-strip > [data-slot="popover-trigger"]'));
-  assert.notEqual(
-    badge,
-    fill(strip, '.composer-strip > [data-slot="popover-trigger"][aria-expanded="true"]'),
+test("the count badge never shares its background with the drawer button", async (t) => {
+  const components = resolve(import.meta.dirname, "../src/components");
+  const style = await computedStyles(
+    t,
+    `<div class="composer-strip">
+      <button id="closed" data-slot="popover-trigger"><span class="count-badge">1</span></button>
+      <button id="open" data-slot="popover-trigger" aria-expanded="true"></button>
+    </div>`,
+    resolve(components, "count-badge.css"),
+    resolve(components, "composer-strip.css"),
   );
+  const badge = style(".count-badge").background;
+  assert.ok(badge);
+  assert.notEqual(badge, style("#closed").background);
+  assert.notEqual(badge, style("#open").background);
 });

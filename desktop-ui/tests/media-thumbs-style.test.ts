@@ -14,7 +14,7 @@ test("thumbnails keep their own size inside a message, whichever stylesheet load
     [...page, thumbs],
   ]) {
     const { window } = new JSDOM(`<style>${sheets.join("\n")}</style>
-      <div class="remote-transcript"><div class="remote-message"><div class="markdown">
+      <div class="remote-transcript"><div class="work-message"><div class="markdown">
       <button class="media-thumb"><span class="media-thumb-frame"><video></video></span></button>
       <button class="media-thumb"><span class="media-thumb-frame"><img alt=""></span></button>
       </div></div></div>`);

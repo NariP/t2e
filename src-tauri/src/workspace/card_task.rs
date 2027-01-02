@@ -1,5 +1,5 @@
 use super::{delegation, error, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -34,11 +34,11 @@ fn contains_card(body: &str, source: &str) -> bool {
     }
     false
 }
-pub fn prepare(db: &Connection, choice: Choice) -> Result<Value> {
+pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> {
     if choice.source.len() > 20000 || choice.option >= 3 {
         return Err("Invalid card choice.".into());
     }
-    let (body,space,kind,org):(String,String,String,String)=db.query_row("SELECT m.body,s.id,s.kind,s.org FROM messages m JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE m.id=? AND m.thread=? AND m.role='assistant' AND t.archived=0 AND s.connected=1",params![choice.message,choice.thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(error)?;
+    let (body,space,kind,org):(String,String,String,String)=db.query_row("SELECT m.body,s.id,s.kind,s.org FROM messages m JOIN threads t ON t.id=m.thread_id JOIN spaces s ON s.id=t.space_id WHERE m.id=? AND m.thread_id=? AND m.role='assistant' AND t.archived=0 AND s.connected=1",params![choice.message,choice.thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(error)?;
     if !contains_card(&body, &choice.source) {
         return Err("This action is absent from the saved response.".into());
     }
@@ -61,6 +61,10 @@ pub fn prepare(db: &Connection, choice: Choice) -> Result<Value> {
         .path()
         .and_then(|p| Path::new(p).parent())
         .ok_or("Missing local profile.")?;
+    let changes = crate::organizations::project_git::named_changes(&action["changes"])?;
+    if let Some(names) = &changes {
+        crate::organizations::project_git::check_changes(db, project, names)?;
+    }
     let hidden = crate::today::dialogue::privacy(profile, &org)?;
     let target:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces WHERE kind='project' AND connected=1 AND org=? AND id=?)",params![org,project],|r|r.get(0)).map_err(error)?;
     if !target
@@ -82,7 +86,7 @@ pub fn prepare(db: &Connection, choice: Choice) -> Result<Value> {
     );
     let previous: Option<(String, String)> = db
         .query_row(
-            "SELECT child,state FROM tasks WHERE request=?",
+            "SELECT child_thread_id AS child,state FROM tasks WHERE request=?",
             [&key],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -92,16 +96,30 @@ pub fn prepare(db: &Connection, choice: Choice) -> Result<Value> {
         return Ok(json!({"id":child,"request":key,"prompt":prompt,"state":state}));
     }
     let parent = if space == bot {
-        choice.thread
+        choice.thread.clone()
     } else {
         let title: String = prompt.chars().take(80).collect();
         db.query_row(
-            "INSERT INTO threads(space,title) VALUES(?,?) RETURNING id",
+            "INSERT INTO threads(space_id,title) VALUES(?,?) RETURNING id",
             params![bot, title],
             |r| r.get(0),
         )
         .map_err(error)?
     };
-    let child = delegation::create(db, &parent, project, prompt, &key)?;
+    let child = delegation::create_in_tx(db, &parent, project, prompt, &key)?;
+    if let Some(id) = child["id"].as_str() {
+        use crate::organizations::project_git;
+        let spec = project_git::selection(db, project, &choice.thread, &action["feature"], false)?;
+        project_git::bind_feature(
+            profile,
+            db,
+            id,
+            &spec,
+            changes.as_ref().is_none_or(|v| !v.is_empty()),
+        )?;
+    }
+    if let (Some(names), Some(id)) = (&changes, child["id"].as_str()) {
+        crate::organizations::project_git::apply_changes(profile, db, id, Some(names))?;
+    }
     Ok(json!({"id":child["id"],"request":key,"prompt":prompt,"state":"ready"}))
 }

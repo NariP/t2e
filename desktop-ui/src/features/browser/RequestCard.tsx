@@ -4,6 +4,7 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { signals } from "@/lib/signals";
+import { textFor } from "@/lib/translation";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { PairedChrome } from "./PairedChrome";
@@ -39,8 +40,8 @@ function runnable(request: BrowserRequest) {
       return null;
   }
 }
-function details(request: BrowserRequest, ko: boolean) {
-  const t = (en: string, kr: string) => (ko ? kr : en);
+function details(request: BrowserRequest, language: "en" | "ko") {
+  const t = textFor(language);
   if (request.action === "search" && request.text)
     return `${t("Search", "검색어")} · ${request.text}`;
   if (request.action === "button" && request.label)
@@ -57,15 +58,20 @@ function details(request: BrowserRequest, ko: boolean) {
 function HiddenTabStep({
   request,
   org,
-  ko,
+  language,
   onDraft,
-}: { request: BrowserRequest; org: string; ko: boolean; onDraft: (text: string) => void }) {
+}: {
+  request: BrowserRequest;
+  org: string;
+  language: "en" | "ko";
+  onDraft: (text: string) => void;
+}) {
   const tab = useMatchingBrowserTab(org, request.url);
   const step = runnable(request);
   const [busy, wait] = useState(false);
   const [result, report] = useState("");
   const [error, fail] = useState("");
-  const t = (en: string, kr: string) => (ko ? kr : en);
+  const t = textFor(language);
   if (!step)
     return (
       <p className="text-[13px] text-muted-foreground">
@@ -134,19 +140,19 @@ function HiddenTabStep({
 export function BrowserRequestCard({
   source,
   org,
-  ko,
+  language,
   projectId,
   sessionId,
-}: { source: string; org: string; ko: boolean } & Draft) {
+}: { source: string; org: string; language: "en" | "ko" } & Draft) {
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
   const [receipt, show] = useState<Receipt | null | undefined>();
   const request = parseBrowserRequest(source);
-  const t = (en: string, kr: string) => (ko ? kr : en);
+  const t = textFor(language);
   if (!request)
     return <output>{t("Unsupported browser request", "지원하지 않는 브라우저 요청")}</output>;
   const draft = (text: string) => signals.uiRequest.send({ projectId, sessionId, text });
-  const detail = details(request, ko);
+  const detail = details(request, language);
   const isChromeOnly = request.action === "chooseFile" || request.action === "publish";
   async function receipts() {
     if (!request) return;
@@ -176,7 +182,7 @@ export function BrowserRequestCard({
       className="flex flex-col items-stretch gap-3 rounded-xl border border-border/50 bg-card p-4 shadow-[var(--shadow-row)]"
     >
       <p className="text-[13px] font-medium">
-        {browserSteps[request.action][ko ? 1 : 0]} · {request.url}
+        {browserSteps[request.action][language]} · {request.url}
       </p>
       {detail && <p className="text-[13px] text-muted-foreground">{detail}</p>}
       <div className="inline-card-actions">
@@ -189,14 +195,20 @@ export function BrowserRequestCard({
           org={org}
           thread={sessionId}
           url={request.url}
-          ko={ko}
+          language={language}
           label={t("Review in conversation Chrome group", "대화 Chrome 그룹에서 검토")}
         />
         <Button variant="outline" disabled={busy} onClick={() => void receipts()}>
           {t("Check shared Chrome results", "Chrome 작업 결과 확인")}
         </Button>
       </div>
-      <HiddenTabStep key={source + org} request={request} org={org} ko={ko} onDraft={draft} />
+      <HiddenTabStep
+        key={source + org}
+        request={request}
+        org={org}
+        language={language}
+        onDraft={draft}
+      />
       {receipt && (
         <div className="flex flex-col items-start gap-2">
           <p className="text-[13px]">

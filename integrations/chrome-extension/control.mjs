@@ -2,7 +2,7 @@ import { ControlTabs } from "./control-tabs.mjs";
 import { Chunks, ExtensionRelay, packets } from "./kit.mjs";
 
 export const CONTROL = 1;
-const STOPPED = "Chrome 연결이 중지됐어요. 완료한 변경을 확인하고 이어가세요.";
+const STOPPED = "Chrome stopped. Check completed changes before continuing.";
 
 export function createControl(api) {
   const tabs = new ControlTabs(api);
@@ -48,7 +48,7 @@ export function createControl(api) {
     const ensure = () => {
       if (connection !== owner) throw Error(STOPPED);
       if (!(Date.now() < message.deadlineMs))
-        throw Error("요청 시간이 지났어요. 완료한 변경을 확인하고 이어가세요.");
+        throw Error("The request timed out. Check completed changes before continuing.");
     };
     await ready;
     await cleanup;

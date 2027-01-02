@@ -1,25 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import test from "node:test";
-import { openConversation, pause } from "./addon-helpers.mjs";
+import { openConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import { personalOnly } from "./conversation-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const org = "personal";
-const organizations = {
-  organizations: [{ id: org, name: "Personal", color: "#487b69" }],
-  current: org,
-  accounts: [],
-  defaults: [],
-};
 const at = Math.floor(new Date("2031-03-04T09:00").getTime() / 1000);
 
 async function routineChat(t) {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
-  const act = (request) => app.backend.invoke("workspace_mutate", { request });
-  const path = join(app.root, "routine-project");
-  await mkdir(path);
-  const { id: project } = await act({ kind: "connectProject", org, path });
+  const app = await openApp(t, {
+    language: "ko",
+    sections: { organizations: personalOnly },
+    clock: FIXED_NOW,
+  });
+  const { act, project: connect } = helpers(app);
+  const project = await connect("routine-project", org);
+  const { id: thread } = await act({ kind: "newThread", space: project, title: "Routine check" });
   const [routine] = await app.backend.invoke("routines_control", {
     organization: org,
     action: {
@@ -31,13 +29,12 @@ async function routineChat(t) {
         project,
         prompt: "Summarize the synthetic notes",
         options: { runner: "codex", model: "", effort: null },
-        thread: null,
+        thread,
         artifactRef: null,
         trigger: { kind: "clock", at, repeat: "weekdays" },
       },
     },
   });
-  const { id: thread } = await act({ kind: "newThread", space: project, title: "Routine check" });
   await act({
     kind: "localExchange",
     id: thread,
@@ -52,7 +49,7 @@ async function routineChat(t) {
       view.doc.querySelector('section[aria-label="루틴"]'),
     "routine card",
   );
-  return { app, view, card, routine, project };
+  return { app, view, card, routine, project, thread };
 }
 
 const row = (card, name) =>
@@ -72,10 +69,10 @@ const routineCalls = (app) =>
   );
 
 test("a routine card in a conversation shows the saved schedule and state and pauses and resumes the routine through the host after confirming", async (t) => {
-  const { app, view, card, routine } = await routineChat(t);
+  const { app, view, card, routine, thread } = await routineChat(t);
   assert.equal(card.querySelector("strong").textContent, "Morning summary");
   assert.match(card.querySelector("header").textContent, /예약 켜짐/);
-  assert.equal(row(card, "실행할 대화"), "새 대화");
+  assert.equal(row(card, "실행할 대화"), `기존 대화 · ${thread}`);
   assert.match(row(card, "예약"), /^평일 · /);
   assert.equal(row(card, "최근 결과"), "아직 실행하지 않았어요");
   assert.ok(!card.textContent.includes("실행 위치"), "AI routine card has no location wording");
@@ -144,8 +141,7 @@ test("a routine card shows the latest run result after refresh and refuses a tog
   const alert = await view.find(() => card.querySelector('[role="alert"]'), "stale toggle error");
   assert.ok(alert.textContent.length > 0);
   assert.doesNotMatch(alert.textContent, /compare|expected|Error:/i);
-  await pause(20);
-  cardButton(card, "새로고침").click();
+  (await view.find(() => cardButton(card, "새로고침"), "refresh button")).click();
   await view.find(
     () => card.querySelector("header")?.textContent.includes("예약 꺼짐"),
     "fresh state",

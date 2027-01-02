@@ -6,10 +6,6 @@ use std::{path::Path, sync::LazyLock, thread, time::Duration};
 use uuid::Uuid;
 
 static PROCESS: LazyLock<String> = LazyLock::new(|| Uuid::new_v4().to_string());
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS worktree_locks(
-    ticket INTEGER PRIMARY KEY,process TEXT NOT NULL,root BLOB NOT NULL,owner_thread TEXT NOT NULL,
-    command TEXT NOT NULL,acquired_at INTEGER);
-    CREATE INDEX IF NOT EXISTS worktree_queue ON worktree_locks(process,root,ticket)";
 
 pub(super) fn heavy(input: &str) -> Option<String> {
     let mut quote = None;
@@ -87,9 +83,8 @@ pub(super) fn heavy(input: &str) -> Option<String> {
 
 pub(super) fn status(db: &Connection, path: &Path) -> Result<Value> {
     let root = path.canonicalize().map_err(error)?;
-    db.execute_batch(SCHEMA).map_err(error)?;
     db.query_row(
-        "SELECT owner_thread,command,acquired_at,count(*) OVER ()-1
+        "SELECT owner_thread_id,command,acquired_at,count(*) OVER ()-1
         FROM worktree_locks WHERE process=? AND root=? ORDER BY ticket LIMIT 1",
         params![*PROCESS, root.as_os_str().as_encoded_bytes()],
         |r| {
@@ -112,16 +107,12 @@ struct WorktreeLock {
 impl WorktreeLock {
     fn enqueue(profile: &Connection, path: &Path, owner: &str, command: &str) -> Result<Self> {
         let root = path.canonicalize().map_err(error)?;
-        let mut db = Connection::open(profile.path().ok_or("Missing workspace database.")?)
-            .map_err(error)?;
-        crate::workspace::model::configure_connection(&db)?;
-        db.busy_timeout(Duration::from_secs(5)).map_err(error)?;
+        let mut db = crate::workspace::migrations::reopen(profile, Duration::from_secs(5))?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        tx.execute_batch(SCHEMA).map_err(error)?;
         tx.execute(
-            "INSERT INTO worktree_locks(process,root,owner_thread,command) VALUES(?,?,?,?)",
+            "INSERT INTO worktree_locks(process,root,owner_thread_id,command) VALUES(?,?,?,?)",
             params![
                 *PROCESS,
                 root.as_os_str().as_encoded_bytes(),
@@ -164,21 +155,19 @@ fn monitor(terminals: &Terminals, id: &str, marker: &[u8]) {
     let mut tail = Vec::new();
     let mut next = 0;
     while let Ok(page) = terminals.read(id, next) {
-        if page["running"] != true {
+        if !page.running {
             break;
         }
-        let Some(bytes) = page["bytes"].as_array() else {
-            break;
-        };
-        if page["reset"] == true {
+        let bytes = &page.bytes;
+        if page.reset {
             tail.clear()
         }
-        tail.extend(bytes.iter().filter_map(|n| n.as_u64().map(|n| n as u8)));
+        tail.extend_from_slice(bytes);
         if tail.windows(marker.len()).any(|window| window == marker) {
             break;
         }
         tail.drain(..tail.len().saturating_sub(marker.len() - 1));
-        next = page["next"].as_u64().unwrap_or(next);
+        next = page.next;
         if bytes.len() < 65536 {
             thread::sleep(Duration::from_millis(80))
         }
@@ -294,7 +283,7 @@ mod tests {
     fn same_canonical_root_serializes_and_releases_across_sessions() {
         let root = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
-        let db = rusqlite::Connection::open(root.path().join("locks.db")).unwrap();
+        let db = crate::workspace::model::database(root.path()).unwrap();
         let first = WorktreeLock::enqueue(&db, root.path(), "a", "cargo test").unwrap();
         let mut second =
             WorktreeLock::enqueue(&db, &root.path().join("."), "b", "pnpm build").unwrap();
@@ -316,7 +305,7 @@ mod tests {
     #[test]
     fn shell_echo_does_not_release_the_lock_before_the_command_finishes() {
         let root = tempfile::tempdir().unwrap();
-        let db = Connection::open(root.path().join("locks.db")).unwrap();
+        let db = crate::workspace::model::database(root.path()).unwrap();
         let terminals = Terminals::shared();
         let id = terminals
             .start_program(Path::new("/bin/sh"), "local")
@@ -325,15 +314,15 @@ mod tests {
             .write(&id, "PATH=; cargo() { read reply; echo finished; }\n")
             .unwrap();
         write(&db, root.path(), "owner", &id, "cargo test\n", "cargo test").unwrap();
-        thread::sleep(Duration::from_millis(200));
+        crate::test_support::until_true("the build to start", || {
+            let shown = super::super::page(&terminals.read(&id, 0).unwrap());
+            shown["text"].as_str().unwrap().contains("cargo test")
+        });
         assert_eq!(status(&db, root.path()).unwrap()["owner_thread"], "owner");
         terminals.write(&id, "continue\n").unwrap();
-        for _ in 0..100 {
-            if status(&db, root.path()).unwrap().is_null() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(30));
-        }
+        crate::test_support::until_true("the build lock to be released", || {
+            status(&db, root.path()).unwrap().is_null()
+        });
         terminals.close(&id).unwrap();
         assert!(status(&db, root.path()).unwrap().is_null());
     }
@@ -342,7 +331,7 @@ mod tests {
     #[test]
     fn contended_build_returns_a_queue_receipt_without_blocking_the_caller() {
         let root = tempfile::tempdir().unwrap();
-        let db = Connection::open(root.path().join("locks.db")).unwrap();
+        let db = crate::workspace::model::database(root.path()).unwrap();
         let holder = WorktreeLock::enqueue(&db, root.path(), "a", "cargo build").unwrap();
         let terminals = Terminals::shared();
         let id = terminals
@@ -357,12 +346,9 @@ mod tests {
         assert_eq!(receipt["lock"]["owner_thread"], "a");
         assert_eq!(receipt["lock"]["queued_waiters"], 1);
         drop(holder);
-        for _ in 0..100 {
-            if status(&db, root.path()).unwrap().is_null() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(30));
-        }
+        crate::test_support::until_true("the build lock to be released", || {
+            status(&db, root.path()).unwrap().is_null()
+        });
         let result = super::super::page(&terminals.read(&id, 0).unwrap());
         terminals.close(&id).unwrap();
         assert!(result["text"].as_str().unwrap().contains("cargo test"));

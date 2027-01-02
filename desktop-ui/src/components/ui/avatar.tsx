@@ -22,7 +22,3 @@ export function AvatarFallback(props: ComponentProps<"span">) {
 export function AvatarBadge(props: ComponentProps<"span">) {
   return <span data-slot="avatar-badge" {...props} />;
 }
-
-export function AvatarGroup(props: ComponentProps<"span">) {
-  return <span data-slot="avatar-group" {...props} />;
-}

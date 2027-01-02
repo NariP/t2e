@@ -40,9 +40,9 @@ function indexOf(shards) {
     return `| [${label}](${file}) | ${sections} | ${count} | ${ranges} |`;
   });
   return [
-    "# 기능 명세",
+    "# Functional specification",
     "",
-    "| 문서 | 소절 | ID 수 | ID 범위 |",
+    "| Document | Subsections | ID count | ID range |",
     "|---|---:|---:|---|",
     ...rows,
     "",

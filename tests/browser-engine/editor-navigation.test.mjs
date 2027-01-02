@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { MAX_SELECTOR_CHARS } from "../../integrations/browser-engine/src/dom-selectors.mjs";
-import { validateSteps } from "../../integrations/browser-engine/src/executor.mjs";
-import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
-import { browserTest } from "./fixture.mjs";
-
-const isValueError = (error) => error instanceof ValueError;
+import { browserTest, isValueError } from "./fixture.mjs";
 
 browserTest("deep selector can be inspected scoped and clicked", async (f) => {
   await f.page.setContent(
@@ -104,18 +99,4 @@ browserTest("shift tab uses background page keyboard", async (f) => {
   const snap = await f.snapshot();
   await f.execute(snap, [{ op: "press", selector: "#two", key: "Shift+Tab" }]);
   assert.equal(await f.page.evaluate("document.activeElement.id"), "one");
-});
-
-test("bounds and scroll shape", () => {
-  validateSteps([{ op: "click", selector: "x".repeat(MAX_SELECTOR_CHARS) }]);
-  for (const step of [
-    { op: "click", selector: "x".repeat(MAX_SELECTOR_CHARS + 1) },
-    { op: "scroll", selector: "#panel" },
-    { op: "scroll", selector: "#panel", deltaY: 4001 },
-    { op: "scroll", selector: "#panel", deltaY: true },
-    { op: "scroll", selector: "#panel", deltaY: 1.5 },
-    { op: "click", selector: "#panel", deltaY: 200 },
-  ]) {
-    assert.throws(() => validateSteps([step]), isValueError, JSON.stringify(step));
-  }
 });

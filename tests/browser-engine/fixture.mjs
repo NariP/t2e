@@ -2,9 +2,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import * as playwright from "playwright-core";
-import { Service } from "../../integrations/browser-engine/src/worker.mjs";
+import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
+import { Service, limits } from "../../integrations/browser-engine/src/worker.mjs";
+import { waitFor } from "../desktop/dom-fixture.mjs";
+import { waitScale } from "../desktop/wait-scale.mjs";
 import { trustLocalPort } from "../fixtures/network-guard.mjs";
 
 function browserExecutable() {
@@ -16,22 +18,39 @@ export const CHROME = browserExecutable();
 export const skip = CHROME
   ? false
   : "Chrome for Testing is not installed: run pnpm exec playwright-core install chromium";
-export const HTML = `<html><body><input aria-label="Name"><button onclick="document.querySelector('#result').innerText=document.querySelector('input').value;window.count=(window.count||0)+1">Apply</button><p id="result"></p><input type="file"></body></html>`;
+export const isValueError = (error) => error instanceof ValueError;
 
-export async function debugEndpoint(dir) {
-  const file = join(dir, "DevToolsActivePort");
-  const deadline = Date.now() + 5000;
-  do {
-    if (existsSync(file)) {
-      const [port, path] = readFileSync(file, "utf8").trim().split(/\r?\n/);
-      if (Number(port) > 0 && path?.startsWith("/devtools/browser/")) return [port, path];
-    }
-    await delay(25);
-  } while (Date.now() < deadline);
-  throw new Error("Chrome for Testing did not write a debugging endpoint within five seconds");
+export function tracked(promise) {
+  const state = { done: false, promise };
+  const finish = () => {
+    state.done = true;
+  };
+  promise.then(finish, finish);
+  return state;
 }
 
-export const OFFLINE_BROWSER_ARGS = [
+export async function patchLimit(name, value, fn) {
+  const original = limits[name];
+  limits[name] = value;
+  try {
+    return await fn();
+  } finally {
+    limits[name] = original;
+  }
+}
+
+export const HTML = `<html><body><input aria-label="Name"><button onclick="document.querySelector('#result').innerText=document.querySelector('input').value;window.count=(window.count||0)+1">Apply</button><p id="result"></p><input type="file"></body></html>`;
+
+export function debugEndpoint(dir) {
+  const file = join(dir, "DevToolsActivePort");
+  return waitFor(() => {
+    if (!existsSync(file)) return null;
+    const [port, path] = readFileSync(file, "utf8").trim().split(/\r?\n/);
+    return Number(port) > 0 && path?.startsWith("/devtools/browser/") ? [port, path] : null;
+  }, "Chrome for Testing to write a debugging endpoint");
+}
+
+const OFFLINE_BROWSER_ARGS = [
   "--disable-background-networking",
   "--disable-component-update",
   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -44,7 +63,7 @@ export const painted = (page) =>
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
 
-export async function openFixture() {
+async function openFixture() {
   const dir = mkdtempSync(join(tmpdir(), "browser-engine-test-"));
   const context = await playwright.chromium.launchPersistentContext(dir, {
     executablePath: CHROME,
@@ -104,12 +123,9 @@ export async function openFixture() {
 }
 
 export function browserTest(name, fn, options = {}) {
-  return test(name, { timeout: 120000, skip, ...options }, async (t) => {
+  return test(name, { timeout: 120000 * waitScale, skip, ...options }, async (t) => {
     const f = await openFixture();
-    try {
-      await fn(f, t);
-    } finally {
-      await f.close();
-    }
+    t.after(() => f.close());
+    await fn(f, t);
   });
 }

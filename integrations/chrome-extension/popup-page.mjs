@@ -3,51 +3,44 @@ import { documentFor, readDocument, record } from "./procedure.mjs";
 import { PROTOCOL } from "./protocol.mjs";
 import { applyTab, inspectTab } from "./selected-tab.mjs";
 const historyKey = "t2e-page-reviews";
-const stepLabels = {
-  inspect: "탭 검토",
-  scroll: "스크롤",
-  search: "검색어 입력",
-  navigate: "페이지 이동",
-  button: "버튼 누르기",
-  chooseFile: "첨부 파일 선택",
-  publish: "게시",
-};
-const pageErrors = new Map([
-  ["Open an HTTPS tab first.", "HTTPS 웹페이지 탭에서 열어 주세요."],
-  ["Review this tab again.", "이 탭을 다시 검토해 주세요."],
-  [
-    "Allow page actions for this selected tab.",
-    "이 탭에서 작업하려면 페이지 작업 권한을 허용해 주세요.",
-  ],
-  ["Resume this paired profile.", "일시정지된 프로필을 다시 연결해 주세요."],
-  [
-    "The selected tab changed. Review it again.",
-    "선택한 탭이 바뀌었어요. 이 탭을 다시 검토해 주세요.",
-  ],
-  ["Select a reviewed same-site link.", "검토한 사이트 안의 링크를 선택해 주세요."],
-  ["Select an available action.", "현재 사용할 수 있는 작업을 선택해 주세요."],
-  ["Choose a reviewed browser procedure.", "검토한 브라우저 절차를 선택해 주세요."],
-  [
-    "This procedure belongs to another origin or version.",
-    "다른 사이트나 버전에서 저장한 절차예요.",
-  ],
-]);
-
 export function pageControls(api, doc, paired) {
+  const message = (key, ...values) => api.i18n.getMessage(key, values);
+  const stepLabels = {
+    inspect: message("review"),
+    scroll: message("scroll"),
+    search: message("search"),
+    navigate: message("navigate"),
+    button: message("click"),
+    chooseFile: message("attach"),
+    publish: message("publish"),
+  };
+  const pageErrors = new Map([
+    ["Open an HTTPS tab first.", message("https")],
+    ["Review this tab again.", message("reviewAgain")],
+    ["Allow page actions for this selected tab.", message("permission")],
+    ["Resume this paired profile.", message("resumePaired")],
+    ["The selected tab changed. Review it again.", message("tabChanged")],
+    ["Select a reviewed same-site link.", message("link")],
+    ["Select an available action.", message("action")],
+    ["Choose a reviewed browser procedure.", message("procedure")],
+    ["This procedure belongs to another origin or version.", message("version")],
+  ]);
+
   const box = doc.getElementById("page-actions");
   const toggle = doc.getElementById("inspect");
   const notice = doc.getElementById("error");
+  class PageError extends Error {}
   function showError(error) {
     notice.dataset.error = "";
-    const fallback = "페이지 작업을 완료하지 못했어요. 이 탭을 다시 검토해 주세요.";
+    const fallback = message("fallback");
     notice.textContent =
-      pageErrors.get(error.message) ?? (/[가-힣]/.test(error.message) ? error.message : fallback);
+      error instanceof PageError ? error.message : (pageErrors.get(error.message) ?? fallback);
   }
   let steps = [];
   let scope = "";
   async function binding() {
     const { token } = await api.storage.local.get("token");
-    if (!token) throw Error("이 Chrome 프로필을 먼저 연결해 주세요.");
+    if (!token) throw new PageError(message("pairChrome"));
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
     return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
   }
@@ -56,8 +49,7 @@ export function pageControls(api, doc, paired) {
     return all.filter((v) => v.owner === owner);
   };
   async function remember(owner, org, data) {
-    if ((await binding()) !== owner)
-      throw Error("프로필 연결이 바뀌었어요. 이 탭을 다시 검토해 주세요.");
+    if ((await binding()) !== owner) throw new PageError(message("profileChanged"));
     const all = await stored(owner);
     const old = all.find((item) => item.origin === org) || {};
     await api.storage.local.set({
@@ -102,12 +94,12 @@ export function pageControls(api, doc, paired) {
       const key = `t2e-review-${review.id}`;
       const grant = (await api.storage.session?.get(key))?.[key];
       if (grant?.origin === origin)
-        button("마지막 단계 결과 공유", async () => {
+        button(message("shareStep"), async () => {
           if ((await binding()) !== owner || !(await paired()))
-            throw Error("Chrome 연결이 바뀌었어요. 이 탭을 다시 검토해 주세요.");
+            throw new PageError(message("connectionChanged"));
           const [tab] = await api.tabs.query({ active: true, currentWindow: true });
           if (tab?.id !== review.id || tab.url !== review.url)
-            throw Error("이 탭을 다시 검토해 주세요.");
+            throw new PageError(message("reviewAgain"));
           const { token } = await api.storage.local.get("token");
           const ack = await api.runtime.sendNativeMessage(identity.host, {
             protocol: PROTOCOL,
@@ -116,15 +108,15 @@ export function pageControls(api, doc, paired) {
             grant: grant.grant,
             ...latest,
           });
-          if (!ack?.ok) throw Error("공유 권한이 만료됐거나 이미 사용됐어요.");
-          notice.textContent = "대화에서 실행 결과를 확인할 수 있어요.";
+          if (!ack?.ok) throw new PageError(message("expiredGrant"));
+          notice.textContent = message("result");
         });
       const p = doc.createElement("p");
       p.textContent = [review.page.title, review.page.heading].filter(Boolean).join(" · ");
       box.append(p);
       const apply = async (action) => {
         if ((await binding()) !== owner || !(await paired()))
-          throw Error("프로필 연결이 해제됐거나 일시정지됐어요.");
+          throw new PageError(message("profileUnavailable"));
         if (action.kind === "publish")
           await remember(owner, origin, { receipt: { at: Date.now(), state: "uncertain" } });
         const response = await applyTab(api, review, action);
@@ -136,32 +128,31 @@ export function pageControls(api, doc, paired) {
         if (action.kind === "navigate") box.replaceChildren();
         if (action.kind === "chooseFile")
           notice.textContent = response.needsPageClick
-            ? "페이지에서 선택된 파일 입력란을 눌러 파일을 고른 뒤 이 탭을 다시 검토해 주세요."
-            : "파일을 고른 뒤 이 탭을 다시 검토해 주세요.";
+            ? message("clickInput")
+            : message("chooseAgain");
         if (action.kind === "publish") {
           await remember(owner, origin, { receipt: { at: Date.now(), state: "dispatched" } });
-          notice.textContent = "게시 요청을 보냈어요. 사이트에서 결과를 확인해 주세요.";
+          notice.textContent = message("sent");
         }
       };
-      button("위로 스크롤", () => apply({ kind: "scroll", direction: "up" }));
-      button("아래로 스크롤", () => apply({ kind: "scroll", direction: "down" }));
+      button(message("up"), () => apply({ kind: "scroll", direction: "up" }));
+      button(message("down"), () => apply({ kind: "scroll", direction: "down" }));
       if (review.page.search) {
         const input = doc.createElement("input");
         input.maxLength = 256;
-        input.setAttribute("aria-label", "검색어");
+        input.setAttribute("aria-label", message("query"));
         box.append(input);
-        button("검색어 입력", () => apply({ kind: "search", text: input.value }));
+        button(message("search"), () => apply({ kind: "search", text: input.value }));
       }
       for (const label of review.page.buttons || [])
         button(label, () => apply({ kind: "button", label }));
-      if (review.page.upload)
-        button("페이지에서 첨부 파일 선택", () => apply({ kind: "chooseFile" }));
+      if (review.page.upload) button(message("chooseFile"), () => apply({ kind: "chooseFile" }));
       if (review.page.publish) {
         const pub = review.page.publish;
-        const reviewButton = button("게시 내용 검토", async () => {
-          notice.textContent = `선택한 파일 ${pub.count}개를 ${pub.destination}에 게시할까요?`;
+        const reviewButton = button(message("reviewPost"), async () => {
+          notice.textContent = message("publishQuestion", String(pub.count), pub.destination);
           if (box.querySelector("[data-publish]")) return;
-          const confirm = button("선택한 파일 게시 확정", async () => {
+          const confirm = button(message("confirmPost"), async () => {
             await apply({ kind: "publish", ticket: pub.ticket });
             confirm.remove();
           });
@@ -172,24 +163,29 @@ export function pageControls(api, doc, paired) {
       }
       for (const link of review.page.links)
         button(link.label, () => apply({ kind: "navigate", url: link.url }));
-      button("검토한 단계 저장", async () => {
+      button(message("saveSteps"), async () => {
         const doc = documentFor("t2e-browser-procedure", record(origin, steps));
         await remember(owner, origin, { skill: doc });
-        notice.textContent = "이 사이트에서 검토한 단계를 저장했어요.";
+        notice.textContent = message("saved");
       });
       const history = (await stored(owner)).find((v) => v.origin === origin);
       if (history?.receipt) {
         const note = doc.createElement("p");
-        const state = history.receipt.state === "dispatched" ? "요청 보냄" : "결과 미확인";
-        note.textContent = `이전 게시: ${state} · ${new Date(history.receipt.at).toLocaleString("ko-KR")}`;
+        const state =
+          history.receipt.state === "dispatched" ? message("dispatched") : message("uncertain");
+        note.textContent = message(
+          "previous",
+          state,
+          new Date(history.receipt.at).toLocaleString(api.i18n.getUILanguage()),
+        );
         box.append(note);
       }
       if (history?.skill) {
-        button("저장한 절차 보기", async () => {
+        button(message("history"), async () => {
           const p = readDocument(history.skill, origin);
           notice.textContent = p.steps.map((step) => stepLabels[step]).join(" → ");
         });
-        button("SKILL.md 다운로드", async () => {
+        button(message("download"), async () => {
           const blob = new Blob([history.skill], { type: "text/markdown" });
           const link = doc.createElement("a");
           link.href = URL.createObjectURL(blob);

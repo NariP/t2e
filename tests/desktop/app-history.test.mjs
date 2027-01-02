@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, conversationApp, dom, folder, pause, until } from "./conversation-helpers.mjs";
+import {
+  act,
+  ask,
+  conversationApp,
+  dom,
+  folder,
+  settledRender,
+  until,
+} from "./conversation-helpers.mjs";
 
 test("desktop history restores bot and project drafts, reading position and split focus", async (t) => {
   const app = await conversationApp(t);
@@ -44,11 +52,11 @@ test("desktop history restores bot and project drafts, reading position and spli
   }
   back.click();
   assert.equal((await ui.composer()).value, "project draft");
-  await until(() => transcript()?.scrollTop === 236, "restored reading position", 3000);
+  await until(() => transcript()?.scrollTop === 236, "restored reading position");
   ui.key(ui.w, "[", { metaKey: true });
-  await until(() => box()?.value === "bot draft", "restored bot draft", 3000);
+  await until(() => box()?.value === "bot draft", "restored bot draft");
   ui.key(ui.w, "]", { metaKey: true });
-  await until(transcript, "forward to project", 3000);
+  await until(transcript, "forward to project");
   assert.equal((await ui.composer()).value, "project draft");
   ui.key(ui.w, "d", { metaKey: true });
   const panes = () => ui.all(".desk-pane");
@@ -57,12 +65,12 @@ test("desktop history restores bot and project drafts, reading position and spli
   const original = geometry();
   assert.ok(forward.disabled);
   back.click();
-  await until(() => panes()[0]?.classList.contains("focused"), "left pane", 3000);
+  await until(() => panes()[0]?.classList.contains("focused"), "left pane");
   assert.deepEqual(geometry(), original);
   forward.click();
-  await until(() => panes()[1]?.classList.contains("focused"), "right pane", 3000);
+  await until(() => panes()[1]?.classList.contains("focused"), "right pane");
   assert.deepEqual(geometry(), original);
-  await pause();
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
   const restarted = await app.restart();
   const fresh = await until(() => restarted.doc.querySelector(".topbar"), "fresh header");
   assert.ok(fresh.querySelector('[aria-label="뒤로 가기"]').disabled);
@@ -87,7 +95,6 @@ test("a settings link and a tab change each create one visit, while repeated lin
           .all('[aria-label="설정 종류"] [aria-selected="true"]')
           .some((el) => el.textContent === name),
       name,
-      3000,
     );
   open();
   await selected("AI · 프로필");
@@ -98,11 +105,11 @@ test("a settings link and a tab change each create one visit, while repeated lin
   await ui.click("뒤로 가기");
   await selected("AI · 프로필");
   await ui.click("뒤로 가기");
-  await until(() => app.view.doc.querySelector(".project-nav-list"), "project menu", 3000);
+  await until(() => app.view.doc.querySelector(".project-nav-list"), "project menu");
   await ui.click("뒤로 가기");
-  await until(() => ui.w.location.hash === "#today", "today", 3000);
+  await until(() => ui.w.location.hash === "#today", "today");
   await ui.click("앞으로 가기");
-  await until(() => app.view.doc.querySelector(".project-nav-list"), "project menu again", 3000);
+  await until(() => app.view.doc.querySelector(".project-nav-list"), "project menu again");
   await ui.click("앞으로 가기");
   await selected("AI · 프로필");
 });
@@ -132,7 +139,6 @@ test("a removed project and a deleted conversation are skipped in both direction
           .querySelector(".desk-pane.focused .session-pane-heading")
           ?.textContent.includes(title),
       title,
-      3000,
     );
   }
   await ui.click("discard 프로젝트 제거");
@@ -152,7 +158,7 @@ test("a removed project and a deleted conversation are skipped in both direction
   await ui.click("1개 삭제");
   await until(() => !view.doc.querySelector("label.archive-session-checkbox"), "chat deleted");
   await ui.click("뒤로 가기");
-  await until(() => ui.w.location.hash === "#today", "past deleted destinations", 3000);
+  await until(() => ui.w.location.hash === "#today", "past deleted destinations");
   await ui.click("앞으로 가기");
   await until(
     () =>
@@ -160,7 +166,6 @@ test("a removed project and a deleted conversation are skipped in both direction
         .querySelector(".desk-pane.focused .session-pane-heading")
         ?.textContent.includes("Remaining"),
     "remaining chat",
-    3000,
   );
 });
 
@@ -181,13 +186,13 @@ test("an incoming link to today's open conversation keeps its draft without dupl
   ui.w.dispatchEvent(
     new ui.w.CustomEvent("t2e-assistant-resume", { detail: { sessionId: thread.id } }),
   );
-  await pause();
+  await settledRender(app.view, ask(app, { kind: "rendererIndex" }));
   assert.equal(composer()?.value, "unfinished");
   const back = app.view.doc.querySelector('.topbar [aria-label="뒤로 가기"]');
   assert.ok(back.disabled);
   await ui.click("연결 및 설정");
   back.click();
-  await until(() => composer()?.value === "unfinished", "today draft", 3000);
+  await until(() => composer()?.value === "unfinished", "today draft");
 });
 
 test("revisiting the project menu from before the first selection never opens an extra split", async (t) => {
@@ -203,25 +208,9 @@ test("revisiting the project menu from before the first selection never opens an
   await ui.click("original");
   ui.type(await ui.composer(), "pending");
   await ui.click("뒤로 가기");
-  await until(() => ui.w.location.hash === "#connections", "settings again", 3000);
+  await until(() => ui.w.location.hash === "#connections", "settings again");
   await ui.click("뒤로 가기");
-  await until(
-    () => view.doc.querySelector(".desk-pane.focused textarea"),
-    "project workspace",
-    3000,
-  );
+  await until(() => view.doc.querySelector(".desk-pane.focused textarea"), "project workspace");
   assert.equal(ui.all(".desk-pane").length, 1);
   assert.equal((await ui.composer()).value, "pending");
-});
-
-test("an old creative link opens the generation panel on Today from another page", async (t) => {
-  const app = await conversationApp(t);
-  const ui = dom(app.view);
-  const panel = () =>
-    ui.all('#workbench-panel [role="tab"]').some((tab) => tab.textContent.includes("생성 현황"));
-  ui.w.location.hash = "skills";
-  await until(() => app.view.doc.querySelector("main.page-skills"), "skills page");
-  ui.w.location.hash = "studio";
-  await until(() => app.view.doc.querySelector("main.page-home"), "Today");
-  await until(panel, "generation panel", 5000);
 });

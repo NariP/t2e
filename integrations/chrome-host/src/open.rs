@@ -367,11 +367,11 @@ where
         } else {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
-                return Err("Chrome 확장이 연결되지 않아 작업 탭을 열지 않았어요. 프로필과 확장 연결을 확인해 주세요.".into());
+                return Err("The task tab did not open because the Chrome extension is disconnected. Check the profile and extension connection.".into());
             }
             std::thread::sleep(remaining.min(Duration::from_millis(100)));
         }
-        if super::links::destination(root, organization, Some(&selected_profile))?.0 != digest {
+        if super::links::digest_of_chosen(root, organization, &selected_profile)? != digest {
             return Err("Chrome pairing changed. Choose the profile again.".into());
         }
     };

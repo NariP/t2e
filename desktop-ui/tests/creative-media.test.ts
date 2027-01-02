@@ -7,6 +7,8 @@ import {
   uniqueMedia,
   writtenMedia,
 } from "../src/lib/creative-media.ts";
+import { setDisplayLanguage } from "../src/lib/error-text.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 test("media references reject executable, credentialed and ambiguous URLs", () => {
   for (const u of [
@@ -63,7 +65,7 @@ test("conversation collection distinguishes reference attachments and shared res
       },
     ],
   } as unknown as Workspace;
-  const items = conversationMedia(data);
+  const items = conversationMedia(data, textFor("ko"));
   assert.equal(items.length, 4);
   assert.equal(items.filter((i) => i.source === "채팅 첨부").length, 1);
   assert.equal(items.filter((i) => i.path === "/project/out.png").length, 2);
@@ -118,4 +120,40 @@ test("a media path written as code opens as media and joins the thumbnails once"
       ["film/out/sheet.png", true],
     ],
   );
+});
+
+test("where a piece of media came from", () => {
+  const run = (t: Text) =>
+    conversationMedia(
+      {
+        projects: [{ id: "p", org: "acme" }],
+        sessions: [
+          {
+            id: "s",
+            projectId: "p",
+            title: "Chat",
+            messages: [
+              {
+                role: "user",
+                text: "",
+                attachments: [{ id: "a", name: "a.png", mime: "image/png" }],
+              },
+              { role: "assistant", text: "![cut](/work/cut.mp4)" },
+            ],
+          },
+        ],
+      } as unknown as Workspace,
+      t,
+    ).map((item) => item.source);
+  assert.deepEqual(run(textFor("ko")), ["대화에서 공유", "채팅 첨부"]);
+  assert.deepEqual(run(textFor("en")), ["Shared in a chat", "Chat attachment"]);
+});
+
+test("the name of an unnamed piece of media", (t) => {
+  t.after(() => setDisplayLanguage("ko"));
+  const run = () => mediaReference("https://example.com/x.png", "p", "")?.name;
+  setDisplayLanguage("ko");
+  assert.deepEqual(run(), "결과물");
+  setDisplayLanguage("en");
+  assert.deepEqual(run(), "Output");
 });

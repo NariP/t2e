@@ -1,0 +1,19 @@
+{
+  "addons/youtube-player/ui/page-scripts.ts": 2,
+  "desktop-ui/src/components/approval-card.tsx": 1,
+  "desktop-ui/src/components/journal-panel.tsx": 2,
+  "desktop-ui/src/components/task-results.tsx": 1,
+  "desktop-ui/src/features/organizations/tier-presets.ts": 1,
+  "desktop-ui/src/lib/connector-actions.ts": 1,
+  "desktop-ui/src/lib/early-answer.ts": 5,
+  "desktop-ui/src/lib/error-text.ts": 2,
+  "desktop-ui/src/lib/notice-timeline.ts": 2,
+  "integrations/chrome-host/src/links.rs": 1,
+  "scripts/eval-live.mjs": 1,
+  "scripts/packaged-contracts.mjs": 1,
+  "src-tauri/src/inbox/alerts.rs": 1,
+  "src-tauri/src/today/memory_sections.rs": 1,
+  "src-tauri/src/workspace/legacy_baseline/today.rs": 3,
+  "src-tauri/src/workspace/model.rs": 1,
+  "src-tauri/src/workspace/tools/settings_presets.rs": 1
+}

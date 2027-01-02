@@ -1,9 +1,8 @@
 use super::*;
+use crate::language::words;
 use crate::today::memory_sections::{
     line, Lesson, Memory, Slot, LESSONS_MAX, LESSONS_MAX_CHARS, LINES_MAX_CHARS,
 };
-
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_memory_sections(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,data TEXT NOT NULL CHECK(json_valid(data)));";
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -38,7 +37,7 @@ pub(crate) struct SectionsInput {
 
 const LISTED: usize = 12;
 fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    crate::clock::moment().timestamp()
 }
 fn usage(memory: &Memory) -> String {
     format!(
@@ -109,7 +108,7 @@ fn full_report(prior: &Memory, size: usize) -> Value {
         .all_lines()
         .into_iter()
         .filter_map(|(slot, i, l)| {
-            let (log, reason) = super::migration::classify(l, false);
+            let (log, reason) = super::work_log_lines::classify(l);
             log.then(|| {
                 let mut item = described(i, l);
                 item["section"] = json!(slot_name(slot));
@@ -153,7 +152,7 @@ fn index(memory: &Memory, query: &str) -> Result<(Slot, usize)> {
 fn stored(db: &Connection, bot: &str) -> Result<(String, Option<Memory>)> {
     let (text, data): (String, Option<String>) = db
         .query_row(
-            "SELECT s.memory,m.data FROM spaces s LEFT JOIN bot_memory_sections m ON m.bot=s.id WHERE s.id=? AND s.kind='bot'",
+            "SELECT s.memory,m.data FROM spaces s LEFT JOIN bot_memory_sections m ON m.bot_id=s.id WHERE s.id=? AND s.kind='bot'",
             [bot],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -192,7 +191,7 @@ pub(crate) fn store(db: &Connection, org: &str, bot: &str, memory: &Memory) -> R
         return Err("Choose a bot in this organization.".into());
     }
     db.execute(
-        "INSERT INTO bot_memory_sections(bot,data) VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET data=excluded.data",
+        "INSERT INTO bot_memory_sections(bot_id,data) VALUES(?,?) ON CONFLICT(bot_id) DO UPDATE SET data=excluded.data",
         params![bot, data],
     )
     .map_err(err)?;
@@ -323,20 +322,48 @@ pub(crate) fn open_threads(db: &Connection, bot: &str) -> Result<Value> {
             "SELECT json_group_array(json(item)) FROM (
             SELECT json_object('kind',CASE WHEN o.status='needs_input' THEN 'needsInput' ELSE 'task' END,
               'id',c.id,'title',c.title,'detail',coalesce(o.summary,'')) item
-            FROM tasks k JOIN threads p ON p.id=k.parent JOIN threads c ON c.id=k.child
-            LEFT JOIN (SELECT thread,json_extract(body,'$.status') status,json_extract(body,'$.summary') summary,
-              row_number() OVER (PARTITION BY thread ORDER BY rowid DESC) n FROM run_outcomes) o ON o.thread=c.id AND o.n=1
-            WHERE p.space=?1 AND c.archived=0 AND (k.state='ready' OR (k.state='done' AND o.status='needs_input'))
+            FROM tasks k JOIN threads p ON p.id=k.parent_thread_id JOIN threads c ON c.id=k.child_thread_id
+            LEFT JOIN (SELECT thread_id AS thread,json_extract(body,'$.status') status,json_extract(body,'$.summary') summary,
+              row_number() OVER (PARTITION BY thread_id ORDER BY rowid DESC) n FROM run_outcomes) o ON o.thread=c.id AND o.n=1
+            WHERE p.space_id=?1 AND c.archived=0 AND (k.state='ready' OR (k.state='done' AND o.status='needs_input'))
             UNION ALL
             SELECT json_object('kind',q.kind,'id',c.id,'title',c.title,'detail',substr(q.prompt,1,200))
-            FROM thread_decisions q JOIN tasks k ON k.child=q.thread JOIN threads p ON p.id=k.parent JOIN threads c ON c.id=k.child
-            WHERE p.space=?1 AND q.state='pending'
+            FROM thread_decisions q JOIN tasks k ON k.child_thread_id=q.thread_id JOIN threads p ON p.id=k.parent_thread_id JOIN threads c ON c.id=k.child_thread_id
+            WHERE p.space_id=?1 AND q.state='pending'
             LIMIT 30)",
             [bot],
             |r| r.get(0),
         )
         .map_err(err)?;
-    serde_json::from_str(&raw).map_err(err)
+    let mut items: Vec<Value> = serde_json::from_str(&raw).map_err(err)?;
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT l.thread,c.title,l.outcome FROM ({}) l JOIN threads p ON p.id=l.parent JOIN threads c ON c.id=l.thread WHERE p.space_id=?1 ORDER BY c.rowid DESC",
+            crate::workspace::model::delegation::LEFTOVER_TASKS
+        ))
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([bot], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(err)?;
+    for row in rows {
+        let (id, title, raw) = row.map_err(err)?;
+        let outcome = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        if items.len() >= 30 {
+            break;
+        }
+        if let Some((kind, left)) =
+            crate::workspace::model::delegation::Leftover::of(outcome.as_ref())
+        {
+            items.push(json!({"kind":kind.code(),"id":id,"title":title,"detail":left.first().cloned().unwrap_or_default(),"count":left.len()}));
+        }
+    }
+    Ok(Value::Array(items))
 }
 
 #[derive(Deserialize)]
@@ -382,28 +409,24 @@ fn has_uuid_pair(line: &str) -> bool {
     false
 }
 
+const MEMORY_CLEANED: &str = "[Bot memory cleaned] Lasting rules and facts from earlier chats moved into the cleaned bot memory and a journal backup.\nWork only from the latest repository state and the current request.";
+
 fn is_stale_other_line(line: &str) -> bool {
-    if super::migration::classify(line, false).0 {
+    if super::work_log_lines::classify(line).0 {
         return true;
     }
     let lower = line.to_ascii_lowercase();
-    line.contains("남음:")
-        || line.contains("남은 일:")
-        || line.contains("로컬 미커밋")
-        || line.contains("기존 실패 테스트")
-        || lower.contains("pr #")
+    words("stale_markers")
+        .iter()
+        .any(|word| lower.contains(word))
         || has_uuid_pair(line)
 }
 
 fn is_prohibition_line(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    line.contains("금지")
-        || line.contains("말 것")
-        || line.contains("하지 말")
-        || line.contains("않는다")
-        || lower.contains("don't")
-        || lower.contains("never ")
-        || lower.starts_with("never ")
+    words("prohibitions")
+        .iter()
+        .any(|word| lower.contains(word))
 }
 
 fn chunk_text_for_log(text: &str, max_chars: usize) -> Vec<String> {
@@ -505,8 +528,8 @@ fn count_or_prune_project_runs(
         if dry_run {
             let count: i64 = db
                 .query_row(
-                    "SELECT count(*) FROM memories WHERE space=?1 AND category='run'
-                     AND id NOT IN (SELECT id FROM memories WHERE space=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
+                    "SELECT count(*) FROM memories WHERE space_id=?1 AND category='run'
+                     AND id NOT IN (SELECT id FROM memories WHERE space_id=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
                     params![space_id, keep as i64],
                     |r| r.get(0),
                 )
@@ -515,8 +538,8 @@ fn count_or_prune_project_runs(
         } else {
             let deleted = db
                 .execute(
-                    "DELETE FROM memories WHERE space=?1 AND category='run'
-                     AND id NOT IN (SELECT id FROM memories WHERE space=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
+                    "DELETE FROM memories WHERE space_id=?1 AND category='run'
+                     AND id NOT IN (SELECT id FROM memories WHERE space_id=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
                     params![space_id, keep as i64],
                 )
                 .map_err(err)?;
@@ -534,7 +557,7 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
     if !opts.dry_run {
         let busy: bool = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread WHERE t.space=?1 AND f.state IN ('sending','running'))",
+                "SELECT EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread_id WHERE t.space_id=?1 AND f.state IN ('sending','running'))",
                 [bot],
                 |r| r.get(0),
             )
@@ -621,7 +644,8 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
         }));
     }
     let ts = now();
-    let local_date = chrono::Local::now().date_naive();
+    let local_date = crate::clock::date_now(db);
+    let language = crate::language::Language::for_database(db);
     let mut backup_keys = Vec::new();
     if !raw_memory.trim().is_empty() {
         let chunks = chunk_text_for_log(&raw_memory, 3500);
@@ -629,7 +653,11 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
         let tags = vec!["memory-backup".to_owned()];
         for (idx, chunk) in chunks.into_iter().enumerate() {
             let key = format!("memory-backup-{ts}-p{}", idx + 1);
-            let title = format!("메모리 리셋 전 원문 백업 ({}/{})", idx + 1, total);
+            let title = language.fill(
+                "Original memory backup before reset ({part}/{total})",
+                "메모리 리셋 전 원문 백업 ({part}/{total})",
+                &[("part", &(idx + 1)), ("total", &total)],
+            );
             super::log::add(
                 db,
                 org,
@@ -649,7 +677,7 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
     }
     store(db, org, bot, &next)?;
     let mut stmt = db
-        .prepare("SELECT id FROM threads WHERE space=?1 AND archived=0")
+        .prepare("SELECT id FROM threads WHERE space_id=?1 AND archived=0")
         .map_err(err)?;
     let home_threads = stmt
         .query_map([bot], |r| r.get::<_, String>(0))
@@ -661,24 +689,22 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
     for tid in &home_threads {
         let max_id: i64 = db
             .query_row(
-                "SELECT coalesce(max(id), 0) FROM messages WHERE thread=?1",
+                "SELECT coalesce(max(id), 0) FROM messages WHERE thread_id=?1",
                 [tid],
                 |r| r.get(0),
             )
             .map_err(err)?;
         if max_id > 0 {
-            crate::workspace::model::history::save(
-                db,
-                tid,
-                max_id,
-                "[봇 기억 세척 완료] 이전 대화의 영구 규칙과 사실은 정리된 봇 기억과 작업 일지 백업으로 이관되었습니다. 최신 저장소 상태와 현재 요청만 기준으로 작업하세요.",
-            )?;
+            crate::workspace::model::history::save(db, tid, max_id, MEMORY_CLEANED)?;
             crate::workspace::model::history::mark_compacted(db, tid)?;
         }
-        db.execute("DELETE FROM thread_sessions WHERE thread=?1", [tid])
+        db.execute("DELETE FROM thread_sessions WHERE thread_id=?1", [tid])
             .map_err(err)?;
-        db.execute("DELETE FROM thread_context_sections WHERE thread=?1", [tid])
-            .map_err(err)?;
+        db.execute(
+            "DELETE FROM thread_context_sections WHERE thread_id=?1",
+            [tid],
+        )
+        .map_err(err)?;
         refreshed_threads += 1;
     }
     let project_runs_deleted = if keep_runs > 0 {

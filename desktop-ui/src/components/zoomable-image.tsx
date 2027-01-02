@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import "./zoomable-image.css";
 type Point = { x: number; y: number };
@@ -18,6 +19,7 @@ export function ZoomableImage({
   ref?: Ref<ZoomHandle>;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
+  const t = useText();
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [natural, setNatural] = useState({ width: 0, height: 0 });
   const pending = useRef<Point | null>(null);
@@ -115,7 +117,7 @@ export function ZoomableImage({
         className="image-zoom-viewport"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: 확대한 이미지를 키보드로 옮기려면 포커스를 받아야 한다
         tabIndex={0}
-        aria-label="이미지 확대 및 이동"
+        aria-label={t("Zoom and move the image", "이미지 확대 및 이동")}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);

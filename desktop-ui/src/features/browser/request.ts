@@ -1,16 +1,16 @@
 import { attemptSync } from "@/lib/attempt";
+import { words } from "@/lib/recognition";
 import { z } from "zod";
 
 export const browserSteps = {
-  inspect: ["Review page details", "페이지 정보 검토"],
-  scroll: ["Scroll on the page", "페이지 스크롤"],
-  navigate: ["Review a link", "링크 검토"],
-  search: ["Fill a search field", "검색창 입력"],
-  button: ["Review a page button", "페이지 버튼 검토"],
-  chooseFile: ["Choose an attachment", "첨부 파일 선택"],
-  publish: ["Review publication", "게시 검토"],
+  inspect: { en: "Review page details", ko: "페이지 정보 검토" },
+  scroll: { en: "Scroll on the page", ko: "페이지 스크롤" },
+  navigate: { en: "Review a link", ko: "링크 검토" },
+  search: { en: "Fill a search field", ko: "검색창 입력" },
+  button: { en: "Review a page button", ko: "페이지 버튼 검토" },
+  chooseFile: { en: "Choose an attachment", ko: "첨부 파일 선택" },
+  publish: { en: "Review publication", ko: "게시 검토" },
 } as const;
-export type BrowserStep = keyof typeof browserSteps;
 const url = z
   .string()
   .max(2048)
@@ -35,7 +35,7 @@ const request = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("button"),
     url,
-    label: z.enum(["Show details", "More details", "Next", "자세히", "다음"]).optional(),
+    label: z.enum(words("detail_buttons")).optional(),
   }),
   z.strictObject({ action: z.literal("chooseFile"), url }),
   z.strictObject({ action: z.literal("publish"), url }),

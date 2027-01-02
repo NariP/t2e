@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { JSDOM } from "jsdom";
+import { injectedPage } from "./injected-page.mjs";
 test("a reviewed login fills one empty login form at the exact HTTPS document and cannot submit or export a saved password", async () => {
   const code = await readFile("integrations/webview/login-form.js", "utf8");
   const page = (
@@ -9,11 +9,10 @@ test("a reviewed login fills one empty login form at the exact HTTPS document an
     action = "/session",
     auto = "current-password",
   ) => {
-    const dom = new JSDOM(
+    const dom = injectedPage(
       `<form action="${action}"><input autocomplete="username"><input type=password autocomplete="${auto}"><button>Submit</button></form>`,
-      { url, runScripts: "outside-only" },
+      { url },
     );
-    dom.window.HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 24 }];
     return {
       dom,
       run: (call) => dom.window.eval(`(${code.trim().replace(/;$/, "")})(${JSON.stringify(call)})`),
@@ -62,9 +61,8 @@ test("separate login steps deliver only the requested field and notify form list
     ["<input autocomplete=username><input autocomplete=username>", null],
     ["<input autocomplete=username><input autocomplete=one-time-code>", null],
   ]) {
-    const dom = new JSDOM(`<form>${markup}</form>`, { url, runScripts: "outside-only" });
-    const { document, HTMLElement } = dom.window;
-    HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 24 }];
+    const dom = injectedPage(`<form>${markup}</form>`, { url });
+    const { document } = dom.window;
     const events = [];
     for (const type of ["input", "change", "submit"])
       document.addEventListener(type, () => events.push(type));

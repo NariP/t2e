@@ -1,0 +1,39 @@
+{
+  "id": "gcp-cloud-run",
+  "legacyProvider": "deployment",
+  "names": {
+    "en": "Cloud Run services",
+    "ko": "Cloud Run 서비스"
+  },
+  "origins": [
+    "https://run.googleapis.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "does": {
+    "deployment": {
+      "path": [
+        "v2",
+        "projects",
+        "_",
+        "locations",
+        "_",
+        "services"
+      ],
+      "status": [
+        {
+          "path": "{{path}}",
+          "each": "/services",
+          "row": {
+            "copy": {
+              "id": "/name",
+              "title": "/name",
+              "state": "/terminalCondition/state"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

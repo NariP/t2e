@@ -2,42 +2,34 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mapInboxNoticeMeta, noticeLink } from "../src/lib/inbox-notice-map.ts";
 
-test("mapInboxNoticeMeta maps Gmail buckets to mail context and distinct classification labels", () => {
-  const base = { score: 80, sender: "sender@example.com", place: "inbox" };
-  const importantMail = mapInboxNoticeMeta("gmail", { ...base, bucket: "important" });
-  assert.equal(importantMail.important, true);
-  assert.equal(importantMail.classification.label, "important");
-  assert.equal(importantMail.context.kind, "mail");
-
-  const replyMail = mapInboxNoticeMeta("gmail", { ...base, bucket: "reply" });
-  assert.equal(replyMail.important, true);
-  assert.equal(replyMail.classification.label, "important");
-  assert.equal(replyMail.context.kind, "mail");
-
-  const normalMail = mapInboxNoticeMeta("gmail", { ...base, bucket: "normal" });
-  assert.equal(normalMail.important, false);
-  assert.equal(normalMail.classification.label, "normal");
-  assert.equal(normalMail.context.kind, "mail");
-});
-
-test("mapInboxNoticeMeta preserves non-gmail service context kind", () => {
-  const slack = mapInboxNoticeMeta("slack", {
-    bucket: "normal",
-    score: 50,
-    sender: "U1",
-    place: "#general",
-  });
-  assert.equal(slack.important, false);
-  assert.equal(slack.classification.label, "normal");
-  assert.equal(slack.context.kind, "slack");
+test("a notice is important in the reply and important buckets and takes its context kind from its service", () => {
+  const cases = [
+    { service: "gmail", bucket: "important", important: true, label: "important", kind: "mail" },
+    { service: "gmail", bucket: "reply", important: true, label: "important", kind: "mail" },
+    { service: "gmail", bucket: "normal", important: false, label: "normal", kind: "mail" },
+    { service: "slack", bucket: "normal", important: false, label: "normal", kind: "slack" },
+  ];
+  for (const { service, bucket, important, label, kind } of cases) {
+    const notice = mapInboxNoticeMeta(service, {
+      bucket,
+      score: 80,
+      sender: "sender@example.com",
+      place: "inbox",
+    });
+    assert.deepEqual(
+      [notice.important, notice.classification.label, notice.context.kind],
+      [important, label, kind],
+      `${service} ${bucket}`,
+    );
+  }
 });
 
 test("native inbox keeps grounded summaries and learned Slack classifications", () => {
   const summary = {
     status: "ready",
-    request: "안내",
-    action: "일정 확인",
-    evidence: "일정 확인 부탁",
+    request: "Notice",
+    action: "Check the schedule",
+    evidence: "Please check the schedule",
     model: "fixture",
     updatedAt: "now",
   };

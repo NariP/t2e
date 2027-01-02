@@ -1,3 +1,4 @@
+import {referenceNotes} from './context.ts';
 import type {Ask, BridgeEvent, Finish, RunConfig} from './types.ts';
 
 export interface ToolResult { error?: string; value?: any; [key: string]: unknown }
@@ -28,5 +29,7 @@ export interface RunnerAdapter {
 
 export function steerActiveRun(host: RunHost, message: Inbound): Promise<void> | void {
   if (!host.acceptInput) return host.steerAck(message.id, 'defer');
-  return host.acceptInput(message);
+  if (!message.notes) return host.acceptInput(message);
+  const {notes, ...input} = message;
+  return host.acceptInput({...input, type: message.type, prompt: (message.prompt ?? '') + referenceNotes(notes)});
 }

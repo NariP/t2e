@@ -30,7 +30,8 @@
 .work-diff pre,
 .work-activities pre,
 .work-context pre,
-.approval-card pre {
+.approval-card pre,
+.decision-receipt pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 12px;
@@ -69,6 +70,10 @@
   list-style: revert;
   margin: 10px 0;
 }
+.markdown .task-list-item {
+  margin-left: -22px;
+  list-style: none;
+}
 .markdown h1,
 .markdown h2,
 .markdown h3 {
@@ -84,20 +89,15 @@
   font-size: 13px;
 }
 
-.remote-message {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.remote-message pre {
+.remote-transcript .work-message pre {
   max-width: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.remote-message pre code {
+.remote-transcript .work-message pre code {
   white-space: inherit;
 }
-.remote-message img {
+.remote-transcript .work-message img {
   max-width: 100%;
   height: auto;
 }

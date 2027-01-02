@@ -1,49 +1,94 @@
-use super::{vault::Account, vault::Vault};
+use crate::language::Language;
+use serde::Deserialize;
 use serde_json::Value;
+use std::sync::OnceLock;
 
-type Inventory = fn(&Vault, &Account, &str) -> Result<Value, String>;
-type Resources = fn(&Account) -> Result<Vec<Value>, String>;
-
-pub struct CloudService {
-    pub id: &'static str,
-    pub inventory: Option<Inventory>,
-    pub resources: Option<Resources>,
-    pub targets: bool,
-    pub api_key: bool,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKey {
+    pub origin: String,
+    pub missing: Value,
+    pub override_env: String,
+    legacy_providers: Vec<String>,
+    connector_services: Vec<String>,
 }
-pub const SERVICES: [CloudService; 4] = [
-    CloudService {
-        id: "github",
-        inventory: Some(super::deployments::github_inventory),
-        resources: Some(super::connectors::github_resources),
-        targets: false,
-        api_key: false,
-    },
-    CloudService {
-        id: "vercel",
-        inventory: Some(super::deployments::vercel_inventory),
-        resources: Some(super::connectors::vercel_resources),
-        targets: false,
-        api_key: true,
-    },
-    CloudService {
-        id: "gcp",
-        inventory: Some(super::deployments::gcp_inventory),
-        resources: Some(super::connectors::gcp_resources),
-        targets: true,
-        api_key: false,
-    },
-    CloudService {
-        id: "oci",
-        inventory: Some(super::deployments::oci_inventory),
-        resources: Some(super::connectors::oci_resources),
-        targets: false,
-        api_key: false,
-    },
-];
+
+impl ApiKey {
+    pub fn accepts(&self, manifest: &Value) -> bool {
+        manifest["baseUrl"] == self.origin
+            && (self
+                .legacy_providers
+                .iter()
+                .any(|id| manifest["provider"] == *id)
+                || self
+                    .connector_services
+                    .iter()
+                    .any(|id| manifest["service"] == *id))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudService {
+    pub id: String,
+    pub inventory: Value,
+    pub resources: Value,
+    pub discovery: Value,
+    pub targets: bool,
+    pub target_rule: Option<Value>,
+    pub supported_kinds: Vec<String>,
+    pub api_key: Option<ApiKey>,
+}
+
+#[derive(Deserialize)]
+struct Registry {
+    services: Vec<CloudService>,
+}
+
+pub fn services() -> &'static [CloudService] {
+    static REGISTRY: OnceLock<Registry> = OnceLock::new();
+    &REGISTRY
+        .get_or_init(|| {
+            serde_json::from_str(include_str!(
+                "../../../declarations/deployment-services.json"
+            ))
+            .expect("Invalid deployment declaration")
+        })
+        .services
+}
 pub fn uses_api_key(id: &str) -> bool {
-    service(id).is_some_and(|s| s.api_key)
+    service(id).is_some_and(|s| s.api_key.is_some())
 }
 pub fn service(id: &str) -> Option<&'static CloudService> {
-    SERVICES.iter().find(|s| s.id == id)
+    services().iter().find(|s| s.id == id)
+}
+pub fn message(value: &Value, language: Language) -> &str {
+    value[language.code()]
+        .as_str()
+        .expect("Missing localized deployment text")
+}
+pub fn field<'a>(value: &'a Value, name: &str) -> &'a str {
+    value[name].as_str().expect("Missing deployment field")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dashboard_declarations_are_complete() {
+        assert_eq!(services().len(), 4);
+        for (id, parser, strategy) in [
+            ("github", "hostsJson", "workflows"),
+            ("vercel", "trimmedLine", "deploymentsApiOrCli"),
+            ("gcp", "jsonArrayField", "groupedCliProject"),
+            ("oci", "iniProfiles", "cliInstances"),
+        ] {
+            let s = service(id).unwrap();
+            assert_eq!(s.discovery["parser"], parser);
+            assert_eq!(s.inventory["strategy"], strategy);
+            assert_eq!(s.resources["binary"], s.discovery["binary"]);
+            assert!(!s.resources["args"].as_array().unwrap().is_empty());
+            assert!(s.supported_kinds.iter().any(|k| k == "cli"));
+        }
+    }
 }

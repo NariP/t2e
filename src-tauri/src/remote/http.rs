@@ -1,5 +1,5 @@
-use super::store;
-use crate::workspace::model::database;
+use super::{rpc::BOT_SUGGESTIONS_NEED_EVERY_ORGANIZATION, store};
+use crate::{language::Language, workspace::model::database};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Request, State},
@@ -19,7 +19,7 @@ struct Context {
     origin: String,
     previews: super::previews::Shared,
     host: super::Host,
-    assets: Option<super::assets::Loader>,
+    assets: super::assets::Loader,
 }
 fn deny(code: StatusCode, error: &str) -> Response {
     (code, Json(json!({"error":error}))).into_response()
@@ -39,6 +39,7 @@ async fn protect(State(c): State<Context>, req: Request, next: Next) -> Response
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok());
     let is_preview = req.uri().path().starts_with("/api/preview/");
+    let is_page = req.uri().path().starts_with("/api/page/");
     let mut response = if host.is_none()
         || host != expected
         || (req.method() != Method::GET && origin != Some(c.origin.as_str()))
@@ -64,6 +65,18 @@ async fn protect(State(c): State<Context>, req: Request, next: Next) -> Response
             if h.get(header::CONTENT_TYPE).is_some_and(|v|v=="application/pdf") {
                 HeaderValue::from_static("default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
             }else{HeaderValue::from_static("sandbox; default-src 'none'; frame-ancestors 'none'")},
+        );
+    }
+    if is_page {
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'",
+            ),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
         );
     }
     response
@@ -171,11 +184,11 @@ async fn command(
     };
     let secret = token.clone();
     match tokio::task::spawn_blocking(move || {
-        let decision = match &cmd {store::Command::Answer{thread,id,..}=>Some((thread.clone(),id.clone())),_=>None};
+        let decision = match &cmd {store::Command::Answer{thread_id,decision_id,..}=>Some((thread_id.clone(),decision_id.clone())),_=>None};
         let mut db = database(&c.root)?;
         let data = store::access(&mut db, &secret, cmd, store::unix_now())?;
         if let Some((thread,id))=decision {
-            let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions d JOIN followups f ON d.resume=f.request AND d.thread=f.thread WHERE d.thread=? AND d.id=? AND d.state='answered' AND f.state='ready')",rusqlite::params![thread,id],|r|r.get(0)).map_err(|e|e.to_string())?;
+            let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions d JOIN followups f ON d.resume=f.request AND d.thread_id=f.thread_id WHERE d.thread_id=? AND d.id=? AND d.state='answered' AND f.state='ready')",rusqlite::params![thread,id],|r|r.get(0)).map_err(|e|e.to_string())?;
             if ready {(c.host.resume)(thread);}
         }
         Ok::<_, String>(data)
@@ -201,15 +214,46 @@ async fn logout(State(c): State<Context>, headers: HeaderMap) -> Response {
         _ => deny(StatusCode::INTERNAL_SERVER_ERROR, "Logout failed"),
     }
 }
-pub(super) fn phone_reason(error: &str) -> Option<&str> {
+fn phone_reason(error: &str, language: Language) -> Option<&str> {
     let korean = error.chars().any(|c| ('가'..='힣').contains(&c));
     let private = error.contains(['/', '\\', '~', '@', '='])
         || error
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
             .any(|word| word.len() >= 16);
-    (korean && !private && error.chars().count() <= 200).then_some(error)
+    let is_sentence = match language {
+        Language::Korean => korean,
+        Language::Pack(_) => {
+            plain_english_sentence(error)
+                || (!error.is_ascii()
+                    && !technical_text(error)
+                    && error.ends_with(['.', '!', '?', '。', '！', '？', '…', '।', '؟']))
+        }
+        Language::English => !korean && plain_english_sentence(error),
+    };
+    (is_sentence && !private && error.chars().count() <= 200).then_some(error)
 }
-fn rpc_failure(error: &str) -> Response {
+fn technical_text(error: &str) -> bool {
+    error.contains(['_', '[', ']', '{', '}', '(', ')', '`', '<', '>']) || error.contains("::")
+}
+fn plain_english_sentence(error: &str) -> bool {
+    error.starts_with(|c: char| c.is_ascii_uppercase())
+        && error.ends_with(['.', '!', '?'])
+        && !technical_text(error)
+}
+fn bad_request(error: &str, language: Language) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json({
+            let mut body = json!({"error":error,"language":language.code()});
+            if let Some(pack) = language.phone_pack(false) {
+                body["pack"] = pack;
+            }
+            body
+        }),
+    )
+        .into_response()
+}
+fn rpc_failure(error: &str, language: Language) -> Response {
     match error {
         "Read-only device"
         | "Outside device scope"
@@ -225,15 +269,11 @@ fn rpc_failure(error: &str) -> Response {
         | "Wrong session"
         | "Unsupported command"
         | "Unknown command"
-        | "봇 제안은 모든 조직을 공유한 기기에서만 볼 수 있어요." => deny(
+        | BOT_SUGGESTIONS_NEED_EVERY_ORGANIZATION => deny(
             StatusCode::FORBIDDEN,
             "This action is unavailable for this device",
         ),
-        "다른 화면에서 대기 메시지를 변경했어요."
-        | "다른 대기 메시지에 사용된 요청 ID입니다."
-        | "대기 메시지 저장 실패"
-        | "다른 화면에서 변경된 기록입니다. 다시 확인해 주세요."
-        | "Wait for the active run or maintenance to finish before importing or cleaning up."
+        "Wait for the active run or maintenance to finish before importing or cleaning up."
         | "This request was already submitted. Check its conversation history."
         | "Selected attachment is unavailable in this conversation"
         | "This cleanup review is no longer available. Review it again."
@@ -261,10 +301,13 @@ fn rpc_failure(error: &str) -> Response {
         | "Choose a regular file of at most 8 MiB"
         | "Preview limit reached. Revoke an active link or wait for expiry"
         | "Desktop unavailable"
-        | "Enter between 1 and 256 characters." => deny(StatusCode::BAD_REQUEST, error),
-        _ => deny(
-            StatusCode::BAD_REQUEST,
-            phone_reason(error).unwrap_or("요청을 처리하지 못했어요."),
+        | "Enter between 1 and 256 characters." => bad_request(error, Language::English),
+        _ => bad_request(
+            phone_reason(error, language).unwrap_or(language.text(
+                "The Mac couldn't handle the request.",
+                "요청을 처리하지 못했어요.",
+            )),
+            language,
         ),
     }
 }
@@ -277,9 +320,9 @@ async fn rpc(
         return deny(StatusCode::UNAUTHORIZED, "Pair this phone");
     };
     let secret = token.clone();
+    let failures = c.root.clone();
     match tokio::task::spawn_blocking(move || {
         let mut db = database(&c.root)?;
-        store::schema(&db)?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -302,23 +345,52 @@ async fn rpc(
         Ok(Err(error)) if error == "Device disconnected" => {
             deny(StatusCode::UNAUTHORIZED, "Pair this phone")
         }
-        Ok(Err(error)) => rpc_failure(&error),
+        Ok(Err(error)) => rpc_failure(&error, Language::read(&failures)),
         Err(_) => deny(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Remote service unavailable",
         ),
     }
 }
-async fn asset(State(c): State<Context>, uri: axum::http::Uri) -> Response {
-    let Some(loader) = c.assets else {
-        return StatusCode::NOT_FOUND.into_response();
+async fn page(
+    axum::extract::Path((token, path)): axum::extract::Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    use crate::organizations::pages::SITES;
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|range| range.to_str().ok())
+        .map(str::to_owned);
+    let Ok(reply) =
+        tokio::task::spawn_blocking(move || SITES.serve(&token, &path, range.as_deref())).await
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    let mut response = (
+        StatusCode::from_u16(reply.status).unwrap_or(StatusCode::NOT_FOUND),
+        [
+            (header::CONTENT_TYPE, reply.mime),
+            (header::ACCEPT_RANGES, "bytes"),
+        ],
+        reply.body,
+    )
+        .into_response();
+    if let Some(range) = reply
+        .range
+        .and_then(|range| HeaderValue::from_str(&range).ok())
+    {
+        response.headers_mut().insert(header::CONTENT_RANGE, range);
+    }
+    response
+}
+async fn asset(State(c): State<Context>, uri: axum::http::Uri) -> Response {
+    let loader = c.assets.clone();
     tokio::task::spawn_blocking(move || {
         let path = match uri.path() {
             "/remote/" => "/remote",
             path => path,
         };
-        super::assets::serve(&loader, path)
+        super::assets::serve(&loader, path, crate::language::Language::read(&c.root))
     })
     .await
     .ok()
@@ -326,54 +398,18 @@ async fn asset(State(c): State<Context>, uri: axum::http::Uri) -> Response {
     .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 #[cfg(test)]
-fn file(content_type: &'static str, bytes: &'static [u8]) -> Response {
-    ([(header::CONTENT_TYPE, content_type)], Body::from(bytes)).into_response()
-}
-#[cfg(test)]
 pub fn router(root: PathBuf, origin: String) -> Router {
-    with_previews(root, origin, Default::default())
-}
-#[cfg(test)]
-pub(super) fn with_previews(
-    root: PathBuf,
-    origin: String,
-    previews: super::previews::Shared,
-) -> Router {
-    with_resume(root, origin, previews, std::sync::Arc::new(|_| {}))
-}
-#[cfg(test)]
-pub(super) fn with_resume(
-    root: PathBuf,
-    origin: String,
-    previews: super::previews::Shared,
-    resume: std::sync::Arc<dyn Fn(String) + Send + Sync>,
-) -> Router {
-    with_host(
+    with_assets(
         root,
         origin,
-        previews,
+        Default::default(),
+        std::sync::Arc::new(|_| None),
         super::Host {
             app: None,
-            resume,
+            resume: std::sync::Arc::new(|_| {}),
             answer: None,
         },
     )
-}
-#[cfg(test)]
-pub(super) fn with_host(
-    root: PathBuf,
-    origin: String,
-    previews: super::previews::Shared,
-    host: super::Host,
-) -> Router {
-    let ctx = Context {
-        root,
-        origin,
-        previews,
-        host,
-        assets: None,
-    };
-    routes(legacy(), ctx)
 }
 pub(super) fn with_assets(
     root: PathBuf,
@@ -386,7 +422,7 @@ pub(super) fn with_assets(
         root,
         origin,
         previews,
-        assets: Some(assets),
+        assets,
         host,
     };
     routes(
@@ -399,116 +435,10 @@ pub(super) fn with_assets(
         ctx,
     )
 }
-#[cfg(test)]
-fn legacy() -> Router<Context> {
-    use axum::response::Html;
-    Router::new()
-        .route(
-            "/remote",
-            get(|| async { axum::response::Redirect::temporary("/") }),
-        )
-        .route(
-            "/remote/",
-            get(|| async { axum::response::Redirect::temporary("/") }),
-        )
-        .route(
-            "/sw.js",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/sw.js"),
-                )
-            }),
-        )
-        .route(
-            "/install.mjs",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/install.mjs"),
-                )
-            }),
-        )
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../../../integrations/mobile/index.html")) }),
-        )
-        .route(
-            "/dictation.mjs",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/dictation.mjs"),
-                )
-            }),
-        )
-        .route(
-            "/dashboard.mjs",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/dashboard.mjs"),
-                )
-            }),
-        )
-        .route(
-            "/mobile.mjs",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/app.mjs"),
-                )
-            }),
-        )
-        .route(
-            "/style.css",
-            get(|| async {
-                file(
-                    "text/css",
-                    include_bytes!("../../../integrations/mobile/style.css"),
-                )
-            }),
-        )
-        .route(
-            "/manifest.webmanifest",
-            get(|| async {
-                file(
-                    "application/manifest+json",
-                    include_bytes!("../../../integrations/mobile/manifest.webmanifest"),
-                )
-            }),
-        )
-        .route(
-            "/icon.png",
-            get(|| async {
-                file(
-                    "image/png",
-                    include_bytes!("../../../integrations/chrome-extension/icon.png"),
-                )
-            }),
-        )
-        .route(
-            "/icon-192.png",
-            get(|| async {
-                file(
-                    "image/png",
-                    include_bytes!("../../../integrations/mobile/icon-192.png"),
-                )
-            }),
-        )
-        .route(
-            "/icon-512.png",
-            get(|| async {
-                file(
-                    "image/png",
-                    include_bytes!("../../../integrations/mobile/icon-512.png"),
-                )
-            }),
-        )
-}
 fn routes(router: Router<Context>, ctx: Context) -> Router {
     router
         .route("/api/preview/{id}", get(preview))
+        .route("/api/page/{token}/{*path}", get(page))
         .route("/api/logout", post(logout))
         .route(
             "/api/rpc",
@@ -520,3 +450,7 @@ fn routes(router: Router<Context>, ctx: Context) -> Router {
         .layer(middleware::from_fn_with_state(ctx.clone(), protect))
         .with_state(ctx)
 }
+
+#[cfg(test)]
+#[path = "http_tests.rs"]
+mod tests;

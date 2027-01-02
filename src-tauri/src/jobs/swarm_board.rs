@@ -7,57 +7,7 @@ pub(crate) const MAX_ATTEMPT_OUTBOUND: usize = 32;
 pub(crate) const MAX_SENDER_TARGET_IN_FLIGHT: usize = 4;
 pub(crate) const DEFAULT_LEASE_SECS: i64 = 900;
 
-pub(crate) const SWARM_BOARD_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS swarm_boards(
-    id TEXT PRIMARY KEY,
-    org_id TEXT NOT NULL,
-    repo_root TEXT NOT NULL,
-    title TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS swarm_tasks(
-    id TEXT PRIMARY KEY,
-    board_id TEXT NOT NULL REFERENCES swarm_boards(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    status TEXT NOT NULL,
-    claimed_by TEXT,
-    lease_until INTEGER,
-    summary TEXT,
-    artifacts_json TEXT NOT NULL DEFAULT '[]',
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS swarm_messages(
-    id TEXT PRIMARY KEY,
-    board_id TEXT NOT NULL REFERENCES swarm_boards(id) ON DELETE CASCADE,
-    author TEXT NOT NULL,
-    body TEXT NOT NULL,
-    mentions_json TEXT NOT NULL DEFAULT '[]',
-    artifacts_json TEXT NOT NULL DEFAULT '[]',
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS swarm_message_acks(
-    board_id TEXT NOT NULL,
-    message_id TEXT NOT NULL,
-    mention_handle TEXT NOT NULL,
-    acked_at INTEGER NOT NULL,
-    PRIMARY KEY (board_id, message_id, mention_handle)
-);
-CREATE TABLE IF NOT EXISTS swarm_members(
-    board_id TEXT NOT NULL REFERENCES swarm_boards(id) ON DELETE CASCADE,
-    handle TEXT NOT NULL,
-    thread_id TEXT,
-    role TEXT NOT NULL DEFAULT 'worker',
-    bot_id TEXT,
-    depth INTEGER NOT NULL DEFAULT 1,
-    state TEXT NOT NULL DEFAULT 'idle',
-    worktree_branch TEXT,
-    worktree_path TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (board_id, handle)
-);
-";
-
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmBoard {
@@ -68,6 +18,7 @@ pub(crate) struct SwarmBoard {
     pub created_at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TaskStatus {
@@ -95,6 +46,7 @@ impl TaskStatus {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmTask {
@@ -109,6 +61,7 @@ pub(crate) struct SwarmTask {
     pub updated_at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmMessage {
@@ -128,6 +81,7 @@ pub(crate) struct ActorContext {
     pub repo_root: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmMember {
@@ -144,6 +98,7 @@ pub(crate) struct SwarmMember {
     pub updated_at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmTaskView {
@@ -161,6 +116,7 @@ pub(crate) struct SwarmTaskView {
     pub updated_at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmQuotaSummary {
@@ -169,6 +125,7 @@ pub(crate) struct SwarmQuotaSummary {
     pub my_outbound: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmBoardStatus {
@@ -248,7 +205,7 @@ fn assert_board_scope(db: &Connection, board_id: &str, actor: &ActorContext) -> 
 
     let board = db
         .query_row(
-            "SELECT id, org_id, repo_root, title, created_at FROM swarm_boards WHERE id = ?1",
+            "SELECT id, org AS org_id, repo_root, title, created_at FROM swarm_boards WHERE id = ?1",
             [&board_id],
             |r| {
                 Ok(SwarmBoard {
@@ -304,50 +261,6 @@ fn row_to_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<SwarmMessage> {
     })
 }
 
-fn ensure_column(db: &Connection, table: &str, column: &str, definition: &str) -> Result<()> {
-    let exists: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
-            params![table, column],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if !exists {
-        db.execute(
-            &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
-            [],
-        )
-        .map_err(err)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn ensure_schema(db: &Connection) -> Result<()> {
-    db.execute_batch(SWARM_BOARD_SCHEMA).map_err(err)?;
-    for (col, def) in [
-        ("project_id", "TEXT NOT NULL DEFAULT ''"),
-        ("lead_thread", "TEXT NOT NULL DEFAULT ''"),
-        ("lead_bot", "TEXT"),
-        ("staging_branch", "TEXT"),
-        ("staging_path", "TEXT"),
-        ("state", "TEXT NOT NULL DEFAULT 'active'"),
-        ("max_concurrent", "INTEGER NOT NULL DEFAULT 3"),
-        ("max_depth", "INTEGER NOT NULL DEFAULT 2"),
-        ("summary", "TEXT"),
-        ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
-    ] {
-        ensure_column(db, "swarm_boards", col, def)?;
-    }
-    for (col, def) in [
-        ("detail", "TEXT NOT NULL DEFAULT ''"),
-        ("depends_on_json", "TEXT NOT NULL DEFAULT '[]'"),
-        ("branch", "TEXT"),
-    ] {
-        ensure_column(db, "swarm_tasks", col, def)?;
-    }
-    Ok(())
-}
-
 pub(crate) fn create_board(
     db: &mut Connection,
     id: &str,
@@ -365,7 +278,7 @@ pub(crate) fn create_board(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     tx.execute(
-        "INSERT INTO swarm_boards(id, org_id, repo_root, title, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO swarm_boards(id, org, repo_root, title, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
         params![id, org_id, repo_root, title, now],
     )
     .map_err(err)?;
@@ -395,14 +308,14 @@ pub(crate) fn create_task(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     tx.execute(
-        "INSERT INTO swarm_tasks(id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at)
+        "INSERT INTO swarm_tasks(id, board_id, title, state, claimed_by, lease_until, summary, artifacts_json, updated_at)
          VALUES(?1, ?2, ?3, 'open', NULL, NULL, NULL, '[]', ?4)",
         params![task_id, board.id, title, now],
     )
     .map_err(err)?;
     let task = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -433,7 +346,7 @@ pub(crate) fn claim_task(
         .map_err(err)?;
     let existing = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -456,7 +369,7 @@ pub(crate) fn claim_task(
     for dep_id in deps {
         let dep_status: Option<String> = tx
             .query_row(
-                "SELECT status FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
+                "SELECT state AS status FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
                 params![board.id, dep_id],
                 |r| r.get(0),
             )
@@ -480,7 +393,7 @@ pub(crate) fn claim_task(
     }
 
     tx.execute(
-        "UPDATE swarm_tasks SET status = ?1, claimed_by = ?2, lease_until = ?3, updated_at = ?4
+        "UPDATE swarm_tasks SET state = ?1, claimed_by = ?2, lease_until = ?3, updated_at = ?4
          WHERE board_id = ?5 AND id = ?6",
         params![
             TaskStatus::Claimed.as_str(),
@@ -494,7 +407,7 @@ pub(crate) fn claim_task(
     .map_err(err)?;
     let updated = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -529,7 +442,7 @@ pub(crate) fn complete_task(
         .map_err(err)?;
     let existing = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -546,7 +459,7 @@ pub(crate) fn complete_task(
     }
 
     tx.execute(
-        "UPDATE swarm_tasks SET status = ?1, claimed_by = NULL, lease_until = NULL, summary = ?2, artifacts_json = ?3, updated_at = ?4
+        "UPDATE swarm_tasks SET state = ?1, claimed_by = NULL, lease_until = NULL, summary = ?2, artifacts_json = ?3, updated_at = ?4
          WHERE board_id = ?5 AND id = ?6",
         params![
             TaskStatus::Done.as_str(),
@@ -560,7 +473,7 @@ pub(crate) fn complete_task(
     .map_err(err)?;
     let updated = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -742,7 +655,7 @@ pub(crate) fn create_board_conn(
     let tx =
         rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
     tx.execute(
-        "INSERT INTO swarm_boards(id, org_id, repo_root, title, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5, ?5)",
+        "INSERT INTO swarm_boards(id, org, repo_root, title, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, ?5, ?5)",
         params![id, org_id, repo_root, title, now],
     )
     .map_err(err)?;
@@ -775,7 +688,7 @@ pub(crate) fn configure_team_board(
         rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
     tx.execute(
         "UPDATE swarm_boards
-         SET project_id=?1, lead_thread=?2, lead_bot=?3, staging_branch=?4, staging_path=?5,
+         SET project_id=?1, lead_thread_id=nullif(?2,''), lead_bot_id=?3, staging_branch=?4, staging_path=?5,
              max_concurrent=?6, max_depth=?7, state='active', updated_at=?8
          WHERE id=?9",
         params![
@@ -828,14 +741,14 @@ pub(crate) fn create_task_with_deps(
     let tx =
         rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
     tx.execute(
-        "INSERT INTO swarm_tasks(id, board_id, title, detail, depends_on_json, status, claimed_by, lease_until, summary, artifacts_json, updated_at)
+        "INSERT INTO swarm_tasks(id, board_id, title, detail, depends_on_json, state, claimed_by, lease_until, summary, artifacts_json, updated_at)
          VALUES(?1, ?2, ?3, ?4, ?5, 'open', NULL, NULL, NULL, '[]', ?6)",
         params![task_id, board.id, title, detail_clean, deps_json, now],
     )
     .map_err(err)?;
     let task = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -864,7 +777,7 @@ pub(crate) fn claim_task_conn(
         rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
     let existing = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -886,7 +799,7 @@ pub(crate) fn claim_task_conn(
     for dep_id in deps {
         let dep_status: Option<String> = tx
             .query_row(
-                "SELECT status FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
+                "SELECT state AS status FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
                 params![board.id, dep_id],
                 |r| r.get(0),
             )
@@ -908,7 +821,7 @@ pub(crate) fn claim_task_conn(
         ));
     }
     tx.execute(
-        "UPDATE swarm_tasks SET status = ?1, claimed_by = ?2, lease_until = ?3, updated_at = ?4
+        "UPDATE swarm_tasks SET state = ?1, claimed_by = ?2, lease_until = ?3, updated_at = ?4
          WHERE board_id = ?5 AND id = ?6",
         params![
             TaskStatus::Claimed.as_str(),
@@ -922,7 +835,7 @@ pub(crate) fn claim_task_conn(
     .map_err(err)?;
     let updated = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -951,7 +864,7 @@ pub(crate) fn heartbeat_task(
         rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
     let existing = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -973,7 +886,7 @@ pub(crate) fn heartbeat_task(
     .map_err(err)?;
     let updated = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -1006,7 +919,7 @@ pub(crate) fn complete_task_conn(
         rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
     let existing = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -1021,7 +934,7 @@ pub(crate) fn complete_task_conn(
         return Err("Swarm task is claimed by another agent.".into());
     }
     tx.execute(
-        "UPDATE swarm_tasks SET status = ?1, claimed_by = NULL, lease_until = NULL, summary = ?2, artifacts_json = ?3, updated_at = ?4
+        "UPDATE swarm_tasks SET state = ?1, claimed_by = NULL, lease_until = NULL, summary = ?2, artifacts_json = ?3, updated_at = ?4
          WHERE board_id = ?5 AND id = ?6",
         params![
             TaskStatus::Done.as_str(),
@@ -1035,7 +948,7 @@ pub(crate) fn complete_task_conn(
     .map_err(err)?;
     let updated = tx
         .query_row(
-            "SELECT id, board_id, title, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 AND id = ?2",
             params![board.id, task_id],
             row_to_task,
@@ -1295,7 +1208,7 @@ pub(crate) fn reconcile_members_with_tasks(
             "SELECT m.handle, m.state, t.archived, k.state, coalesce(k.interrupted, 0)
              FROM swarm_members m
              JOIN threads t ON t.id = m.thread_id
-             LEFT JOIN tasks k ON k.child = m.thread_id
+             LEFT JOIN tasks k ON k.child_thread_id = m.thread_id
              WHERE m.board_id = ?1 AND m.role <> 'lead' AND m.thread_id IS NOT NULL",
         )
         .map_err(err)?;
@@ -1353,8 +1266,8 @@ pub(crate) fn reconcile_members_with_tasks(
         if release_lease {
             tx.execute(
                 "UPDATE swarm_tasks
-                 SET status='open', claimed_by=NULL, lease_until=NULL, updated_at=?1
-                 WHERE board_id=?2 AND status='claimed' AND claimed_by=?3",
+                 SET state='open', claimed_by=NULL, lease_until=NULL, updated_at=?1
+                 WHERE board_id=?2 AND state='claimed' AND claimed_by=?3",
                 params![now, board_id, handle],
             )
             .map_err(err)?;
@@ -1371,7 +1284,7 @@ pub(crate) fn board_status(
 ) -> Result<SwarmBoardStatus> {
     let board = assert_board_scope(db, board_id, actor)?;
     reconcile_members_with_tasks(db, &board.id, now)?;
-    let (state, project_id, lead_thread, lead_bot, staging_branch, staging_path, max_concurrent, max_depth, summary): (
+    type BoardRow = (
         String,
         String,
         String,
@@ -1381,9 +1294,20 @@ pub(crate) fn board_status(
         i64,
         i64,
         Option<String>,
-    ) = db
+    );
+    let (
+        state,
+        project_id,
+        lead_thread,
+        lead_bot,
+        staging_branch,
+        staging_path,
+        max_concurrent,
+        max_depth,
+        summary,
+    ): BoardRow = db
         .query_row(
-            "SELECT state, project_id, lead_thread, lead_bot, staging_branch, staging_path, max_concurrent, max_depth, summary
+            "SELECT state, project_id, coalesce(lead_thread_id,''), lead_bot_id, staging_branch, staging_path, max_concurrent, max_depth, summary
              FROM swarm_boards WHERE id = ?1",
             [&board.id],
             |r| {
@@ -1404,7 +1328,7 @@ pub(crate) fn board_status(
 
     let mut task_stmt = db
         .prepare(
-            "SELECT id, board_id, title, detail, depends_on_json, branch, status, claimed_by, lease_until, summary, artifacts_json, updated_at
+            "SELECT id, board_id, title, detail, depends_on_json, branch, state AS status, claimed_by, lease_until, summary, artifacts_json, updated_at
              FROM swarm_tasks WHERE board_id = ?1 ORDER BY updated_at ASC, id ASC",
         )
         .map_err(err)?;
@@ -1512,16 +1436,10 @@ pub(crate) fn board_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::TransactionBehavior;
 
     fn test_db() -> Connection {
-        let mut db = Connection::open_in_memory().unwrap();
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .unwrap();
-        tx.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        tx.commit().unwrap();
-        ensure_schema(&db).unwrap();
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../../schema.sql")).unwrap();
         db
     }
 
@@ -1775,7 +1693,14 @@ mod tests {
 
     #[test]
     fn swarm_board_renews_heartbeat_and_reports_team_status() {
-        let db = test_db();
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::workspace::model::database(root.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO spaces(id,kind,name,org) VALUES('proj_1','project','Fixture','org_main');
+             INSERT INTO threads(id,space_id,title) VALUES
+               ('lead','proj_1','Lead'), ('thread_w1','proj_1','Worker');",
+        )
+        .unwrap();
         let lead = actor("lead", "org_main", "/repos/t2e");
         let w = actor("worker-1", "org_main", "/repos/t2e");
         create_board_conn(&db, "board_st", &lead, "Team Status", 100).unwrap();

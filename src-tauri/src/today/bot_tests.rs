@@ -185,7 +185,7 @@ fn handoff_uses_same_organization_unique_role_match_and_model_can_only_request_c
 ) {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org)VALUES('a','bot','Editor','one'),('b','bot','Editor','two'),('today:one','today','Today','one');INSERT INTO threads(id,space,title)VALUES('today-q','today:one','Today');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org)VALUES('a','bot','Editor','one'),('b','bot','Editor','two');INSERT INTO threads(id,space_id,title)VALUES('today-q','today','Today');").unwrap();
     let data = json!({"name":"Editor","duty":"review release announcements","skills":["writing"],"runner":"codex","projects":[]});
     let proposed = act(
         &mut db,
@@ -274,7 +274,7 @@ fn handoff_uses_same_organization_unique_role_match_and_model_can_only_request_c
 fn read_tools_exclude_foreign_projects_and_roster_renders_the_exact_active_job() {
     let temp = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(temp.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','org'),('p','project','Visible release','org'),('q','project','Private foreign project','elsewhere');INSERT INTO threads(id,space,title) VALUES('thread','bot','Latest review');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','org'),('p','project','Visible release','org'),('q','project','Private foreign project','elsewhere');INSERT INTO threads(id,space_id,title) VALUES('thread','bot','Latest review');").unwrap();
     let read = tool(temp.path(), "thread", "bots", json!({}));
     let projects = read["bots"][0]["projects"].to_string();
     assert!(projects.contains("Visible release"));
@@ -287,7 +287,7 @@ fn read_tools_exclude_foreign_projects_and_roster_renders_the_exact_active_job()
     );
     assert!(denied["error"].as_str().unwrap().contains("not connected"));
     db.execute(
-        "INSERT INTO run_jobs(id,thread,record,started) VALUES('a','thread',?,100)",
+        "INSERT INTO run_jobs(id,thread_id,record,started) VALUES('a','thread',?,100)",
         [json!({"state":"queued","nextAt":0}).to_string()],
     )
     .unwrap();
@@ -305,7 +305,7 @@ fn read_tools_exclude_foreign_projects_and_roster_renders_the_exact_active_job()
         [json!({"state":"succeeded"}).to_string()],
     )
     .unwrap();
-    db.execute("INSERT INTO messages(thread,role,body)VALUES('thread','assistant','Approved first line'||char(10)||'Another line')",[]).unwrap();
+    db.execute("INSERT INTO messages(thread_id,role,body)VALUES('thread','assistant','Approved first line'||char(10)||'Another line')",[]).unwrap();
     assert_eq!(roster(&db).unwrap()[0]["line"], "Approved first line");
 }
 #[test]
@@ -324,7 +324,7 @@ fn dismissed_proposals_respect_scope_and_bot_visibility() {
         ("one", None, "approved"),
     ] {
         db.execute(
-            "INSERT INTO bot_proposals(org,bot,version,definition,state) VALUES(?,?,0,'{}',?)",
+            "INSERT INTO bot_proposals(org,bot_id,version,definition,state) VALUES(?,?,0,'{}',?)",
             params![org, bot, state],
         )
         .unwrap();
@@ -347,12 +347,12 @@ fn dismissed_proposals_respect_scope_and_bot_visibility() {
 fn conversation_creation_uses_the_original_scope_and_waits_for_card_approval() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Release','globex'),('today:work','today','Today','work'); INSERT INTO threads(id,space,title) VALUES('t','p','Chat'),('s','today','Today'),('w','today:work','Today'); INSERT INTO messages(thread,role,body) VALUES('s','user','Make a report bot'),('w','user','Make a report bot');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Release','globex'),('wp','project','Desk','work'); INSERT INTO threads(id,space_id,title) VALUES('t','p','Chat'),('s','today','Today'),('w','wp','Chat'); INSERT INTO messages(thread_id,role,body) VALUES('s','user','Make a report bot'),('w','user','Make a report bot');").unwrap();
     let proposal = |projects: Value, thread: &str| {
         let message: i64 = crate::workspace::model::database(root.path())
             .unwrap()
             .query_row(
-                "SELECT max(id) FROM messages WHERE thread=? AND role='user'",
+                "SELECT max(id) FROM messages WHERE thread_id=? AND role='user'",
                 [thread],
                 |r| r.get(0),
             )
@@ -373,7 +373,7 @@ fn conversation_creation_uses_the_original_scope_and_waits_for_card_approval() {
         Ok(format!("제안이에요.\n{}", shown.borrow()))
     })
     .unwrap();
-    let card:String=db.query_row("SELECT body FROM messages WHERE thread='t' AND role='assistant' ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).unwrap();
+    let card:String=db.query_row("SELECT body FROM messages WHERE thread_id='t' AND role='assistant' ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).unwrap();
     assert!(card.contains("```t2e-bot"));
     assert!(card.contains(shown.borrow().as_str()));
     assert_eq!(
@@ -439,8 +439,8 @@ fn renderer_settings_replace_only_explicit_approval_categories() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('c','bot','Other','two');
-        INSERT INTO threads(id,space,title) VALUES ('chat','b','Plan'),('other','c','Other');
-        INSERT INTO bot_ask(bot,kind) VALUES ('b','merge'),('c','delete-outside');").unwrap();
+        INSERT INTO threads(id,space_id,title) VALUES ('chat','b','Plan'),('other','c','Other');
+        INSERT INTO bot_ask(bot_id,kind) VALUES ('b','merge'),('c','delete-outside');").unwrap();
     let save = |revision: i64, patch: Value| json!({"kind":"rendererSettings","bot":"b","op":"save","revision":revision,"patch":patch});
     let change = save(0, json!({"ask":["publish","send","publish"]}));
     assert!(act(&mut db, "two", change.clone()).is_err());
@@ -477,8 +477,8 @@ fn renderer_settings_reject_invalid_approval_categories_atomically() {
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one');
-        INSERT INTO threads(id,space,title) VALUES ('chat','b','Plan');
-        INSERT INTO bot_ask(bot,kind) VALUES ('b','merge');",
+        INSERT INTO threads(id,space_id,title) VALUES ('chat','b','Plan');
+        INSERT INTO bot_ask(bot_id,kind) VALUES ('b','merge');",
     )
     .unwrap();
     for ask in [
@@ -506,4 +506,83 @@ fn renderer_settings_reject_invalid_approval_categories_atomically() {
     );
     assert_eq!(allowed_actions(&db, "chat").unwrap(), ["merge"]);
     assert_eq!(version(&db, "b").unwrap(), 0);
+}
+
+#[test]
+fn a_missing_bot_suggestion_is_refused_in_the_display_language() {
+    let refusal = |language: &str| {
+        let (profile, db) = crate::test_support::profile_database();
+        crate::profile::ProfileRoot(profile.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        suggestions::handle(&db, "org", "approve", Some(999), None, &[]).unwrap_err()
+    };
+    assert_eq!(
+        refusal("en"),
+        "No bot suggestion that can be handled was found."
+    );
+    assert_eq!(refusal("ko"), "처리 가능한 봇 제안을 찾지 못했어요.");
+}
+
+#[test]
+fn a_lead_bot_is_shown_the_suggestion_button_format_and_the_suggest_mode_asks_for_it() {
+    let (_profile, mut db) = crate::test_support::profile_database();
+    let bot = crate::test_support::bot(&mut db, "one", "Planner");
+    let chat = crate::test_support::conversation(&mut db, &bot, "Plan");
+    let shown = sections(&db, &chat).unwrap();
+    let section = |name: &str| {
+        shown
+            .iter()
+            .find(|(section, _)| *section == name)
+            .map(|(_, text)| text.as_str())
+            .unwrap()
+    };
+    let guidance = section("bot_rules")
+        .lines()
+        .find(|line| line.contains("t2e-next"))
+        .unwrap();
+    let example = guidance
+        .split("```t2e-next ")
+        .nth(1)
+        .and_then(|rest| rest.split(" ```").next())
+        .expect("example block");
+    let block: Value = serde_json::from_str(example).unwrap();
+    let kinds: Vec<_> = block["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["reply", "bot_run"]);
+    let written: Vec<&str> = example
+        .split_once('[')
+        .and_then(|(_, rest)| rest.rsplit_once(']'))
+        .unwrap()
+        .0
+        .split("},{")
+        .collect();
+    let keys_in_the_order_shown = |option: &str| -> Vec<String> {
+        let mut parts: Vec<&str> = option.split("\":").collect();
+        parts.pop();
+        parts
+            .iter()
+            .map(|before| before.rsplit('"').next().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        keys_in_the_order_shown(written[0]),
+        ["label", "type", "prompt"]
+    );
+    assert_eq!(
+        keys_in_the_order_shown(written[1]),
+        ["label", "type", "botId", "projectId", "tier", "prompt"]
+    );
+    assert!(guidance.contains("\"exclusive\":true"), "{guidance}");
+    assert!(
+        guidance.contains("yes/no") || guidance.contains("A/B"),
+        "{guidance}"
+    );
+    let suggest = section("bot_soul").lines().next().unwrap();
+    assert!(suggest.starts_with("Proactivity: suggest."), "{suggest}");
+    assert!(suggest.contains("t2e-next"), "{suggest}");
 }

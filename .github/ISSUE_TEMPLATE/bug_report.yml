@@ -1,0 +1,76 @@
+name: 버그 제보 · Bug report
+description: 동작하지 않거나 잘못 동작하는 부분을 알려 주세요. Report something that does not work or works incorrectly.
+labels: ["bug"]
+body:
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 확인 · Checklist
+      options:
+        - label: 같은 문제가 이미 올라와 있는지 [이슈](https://github.com/NariP/t2e/issues)를 검색했어요. I searched existing issues.
+          required: true
+        - label: 이 글에 API 키, 토큰, 비밀번호, 개인 대화 내용이 들어 있지 않아요. This report contains no API keys, tokens, passwords, or private conversation content.
+          required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 무슨 일이 일어났나요? · What happened?
+      description: 화면에 보인 오류 문구가 있으면 그대로 적어 주세요. 스크린샷도 좋아요. Include the exact error text or a screenshot if you have one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 어떻게 되기를 기대했나요? · What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 순서 · Steps to reproduce
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 앱 버전과 macOS 버전 · App and macOS version
+      placeholder: "예: 0.1.0-beta.8, macOS 15.2 (Apple Silicon)"
+    validations:
+      required: true
+  - type: dropdown
+    id: runner
+    attributes:
+      label: 사용한 AI · Runner
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+        - Gemini
+        - 커스텀 API · Custom API
+        - 로컬 모델 (Ollama, LM Studio) · Local model
+        - 해당 없음 · Not related
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: 어디에서 일어났나요? · Where did it happen?
+      multiple: true
+      options:
+        - 오늘 · Today
+        - 봇 · Bots
+        - 프로젝트 대화 · Project chat
+        - 폰 · Phone
+        - Chrome 연결 · Chrome connection
+        - 설치와 연결 가이드 · Install and setup guide
+        - 설정 · Settings
+        - 그 밖 · Other
+  - type: textarea
+    id: notes
+    attributes:
+      label: 더 알려 줄 것 · Anything else
+      description: 언제부터 그랬는지, 매번 그런지 가끔 그런지 알면 적어 주세요. When it started and how often it happens, if you know.

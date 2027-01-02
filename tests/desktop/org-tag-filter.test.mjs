@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pause, ui } from "./addon-helpers.mjs";
+import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { ask, settledRender } from "./conversation-helpers.mjs";
 
 const orgs = [
   { id: "personal", name: "Personal", color: "#487b69" },
@@ -26,17 +27,6 @@ const organizations = {
   defaults: [],
 };
 
-async function choose(view, h, label, option) {
-  const trigger = await view.find(
-    () => view.doc.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-    `${label} select`,
-  );
-  h.key(trigger, "Enter");
-  const item = await view.find(() => h.byText('[role="option"]', option), `${option} option`);
-  item.click();
-  await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
-  return trigger;
-}
 const tagValue = (view, label) =>
   view.doc.querySelector(`[role="combobox"][aria-label="${label}"]`)?.textContent.trim();
 
@@ -57,7 +47,7 @@ test("each screen keeps its own organization filter and a work panel opened from
     "both accounts in All",
   );
   assert.equal(tagValue(view, "조직 태그"), "전체");
-  await choose(view, h, "조직 태그", "Atelier");
+  await h.choose("조직 태그", "Atelier");
   const onlyStudio = () =>
     view.doc.body.textContent.includes("Studio writer") &&
     !view.doc.body.textContent.includes("Home writer");
@@ -69,25 +59,23 @@ test("each screen keeps its own organization filter and a work panel opened from
   await view.find(onlyStudio, "vault still filtered");
 
   await view.click("오늘");
-  const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
-    "composer",
-  );
-  h.type(composer, "/polish");
-  await view.click("요청 보내기");
-  await view.find(() => h.tabs().includes("윤문"), "polish tab");
-  const panelAccount = () =>
-    h.activeBody()?.querySelector('[role="combobox"][aria-label="윤문에 사용할 계정"]')
-      ?.textContent;
+  await h.today("/key");
+  await view.find(() => h.tabs().includes("키 등록"), "key panel tab");
   await view.find(
-    () => tagValue(view, "계정 태그") === "Personal",
+    () => tagValue(view, "키 계정 태그") === "Personal",
     "panel defaults to first organization",
   );
-  await view.find(() => panelAccount()?.includes("Home writer"), "personal writer in panel");
-  await choose(view, h, "계정 태그", "Atelier");
-  await view.find(() => panelAccount()?.includes("Studio writer"), "atelier writer in panel");
-  await pause(50);
-  assert.ok(!panelAccount().includes("Home writer"));
+  const panelOrganizations = () =>
+    Array.from(h.activeBody()?.querySelectorAll(".vault-org-badge") ?? [], (badge) =>
+      badge.textContent.trim(),
+    );
+  await view.find(() => panelOrganizations().includes("Personal"), "Personal badge in key panel");
+  assert.deepEqual(panelOrganizations(), ["Personal"]);
+  await h.choose("키 계정 태그", "Atelier");
+  await view.find(() => panelOrganizations().includes("Atelier"), "Atelier badge in key panel");
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
+  assert.equal(tagValue(view, "키 계정 태그"), "Atelier");
+  assert.deepEqual(panelOrganizations(), ["Atelier"]);
 });
 
 test("API service usage card shows all visible organizations with badges, multi-select popover filter, and collapsible manual form", async (t) => {
@@ -112,7 +100,6 @@ test("API service usage card shows all visible organizations with badges, multi-
     "usage balances card",
   );
   await view.find(() => card.textContent.includes("API 서비스 사용량"), "card title");
-  assert.ok(!view.doc.querySelector('[role="combobox"][aria-label="잔액을 확인할 조직"]'));
   await view.find(
     () => card.textContent.includes("OpenAI") && card.textContent.includes("Anthropic"),
     "all visible org balances loaded",
@@ -125,7 +112,7 @@ test("API service usage card shows all visible organizations with badges, multi-
   assert.ok(!card.querySelector("form"));
   await view.click("직접 추가하기");
   await view.find(() => card.querySelector("form"), "manual form expanded");
-  await choose(view, h, "조직", "Atelier");
+  await h.choose("조직", "Atelier");
   const typeField = (label, value) => {
     const input = [...card.querySelectorAll("label")]
       .find((el) => el.firstChild?.textContent.trim() === label)
@@ -154,8 +141,9 @@ test("API service usage card shows all visible organizations with badges, multi-
       .find((el) => el.textContent.trim() === name)
       ?.querySelector('button[role="checkbox"]');
     assert.ok(box, `${name} checkbox`);
+    const before = box.getAttribute("aria-checked");
     box.click();
-    await pause(0);
+    await view.find(() => box.getAttribute("aria-checked") !== before, `${name} toggled`);
   };
   await toggleOrg("Atelier");
   await view.find(

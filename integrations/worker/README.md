@@ -16,7 +16,7 @@ systemctl --user enable --now t2e-worker
 
 A systemd user manager configured to run while the user is logged out keeps the worker available between logins. The executable can also run under an existing supervisor using `t2e-worker serve`. The desktop looks for the executable at `~/.local/bin/t2e-worker`. Both the daemon and SSH process use `~/.local/share/t2e-worker` by default. If you change `T2E_WORKER_ROOT`, set the same absolute directory for both processes.
 
-The desktop app calls this server a cloud server. It never runs an AI agent; it only runs registered jobs. To connect it, open **연결 및 설정 → 클라우드 서버**, enter a name and the SSH alias, and choose **클라우드 서버 연결**. After connecting, **루틴** offers **이 Mac** or the cloud server when you save a routine that does not need AI, and when you turn on an always-on add-on. Routines that need AI always run on this Mac. Completed jobs and journal entries appear under the results location on the same screen after you refresh it.
+The desktop app calls this server a cloud server. It never runs an AI agent; it only runs registered jobs. To connect it, open **Connections & Settings → Cloud server**, enter a name and the SSH alias, and choose **Connect cloud server**. After connecting, **Routines** offers **This Mac** or the cloud server when you save a routine that does not need AI, and when you turn on an always-on add-on. Routines that need AI always run on this Mac. Completed jobs and journal entries appear under the results location on the same screen after you refresh it.
 
 The worker accepts typed record, schedule, event and account operations. GitHub account lookup uses the credential supplied on the worker for the chosen organization. To connect it, pipe a token from your server's secret manager into `~/.local/bin/t2e-worker connect-github ORGANIZATION_ID`. Use `~/.local/bin/t2e-worker disconnect-github ORGANIZATION_ID` to remove that credential. Refresh the server's results in the desktop app to read its current capabilities.
 
@@ -42,10 +42,10 @@ A screenless add-on can declare a journal event document in one of its manifest 
 {"type":"journalEvent","topic":"release","prefix":"Released "}
 ```
 
-Install the add-on, then turn it on under **루틴** and choose the cloud server as its location. Enabling it copies the reviewed event declaration and its revision to the selected worker. Send an event on that server by passing the following JSON to `t2e-worker rpc`. Replace the add-on and organization IDs with the installed IDs.
+Install the add-on, then turn it on under **Routines** and choose the cloud server as its location. Enabling it copies the reviewed event declaration and its revision to the selected worker. Send an event on that server by passing the following JSON to `t2e-worker rpc`. Replace the add-on and organization IDs with the installed IDs.
 
 ```json
 {"kind":"addon","organization":"team","request":{"op":"event","addon":"installed-addon-id","id":"release-7","topic":"release","text":"draft 7"}}
 ```
 
-The worker stores one entry per event ID. An identical retry returns the prior receipt. A changed payload under that ID is rejected. Turn the add-on off under **루틴** for that location. Previously recorded entries remain visible.
+The worker stores one entry per event ID. An identical retry returns the prior receipt. A changed payload under that ID is rejected. Turn the add-on off under **Routines** for that location. Previously recorded entries remain visible.

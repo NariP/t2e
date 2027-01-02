@@ -28,7 +28,6 @@ fn inbox(f: &Fixture, request: Value) -> Value {
 
 fn seed(profile: &std::path::Path, org: &str) -> (String, i64) {
     let mut db = database(profile).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     let source = crate::inbox::model::dispatch(
         &mut db,
         serde_json::from_value(
@@ -45,12 +44,14 @@ fn seed(profile: &std::path::Path, org: &str) -> (String, i64) {
         org,
         &source,
         &json!({"messages":[{"ts":format!("{org}-1"),"user":"Guest","text":format!("{org} question?"),"thread_ts":"thread"}]}),
-        chrono::Local::now().date_naive(),
+        crate::test_support::day(),
     )
     .unwrap();
-    let notice = crate::inbox::model::notice_page(&db, org, "", false, true, 0).unwrap()[0]["id"]
-        .as_i64()
-        .unwrap();
+    let notice =
+        crate::inbox::model::notice_page(&db, org, "", false, true, 0, crate::test_support::day())
+            .unwrap()[0]["id"]
+            .as_i64()
+            .unwrap();
     (source, notice)
 }
 
@@ -143,8 +144,15 @@ fn inbox_reply_asks_first_and_sends_once_only_with_its_own_approval() {
     let asked = run(&f, &f.thread, "inbox_reply", args.clone(), &sent).unwrap();
     let approval = &asked["approvalRequired"];
     assert_eq!(approval["operation"], "create");
+    assert!(approval["title"]
+        .as_str()
+        .unwrap()
+        .starts_with("Reply to notification · "));
     assert!(approval["title"].as_str().unwrap().contains("Team chat"));
-    assert!(approval["details"].as_str().unwrap().contains("On it"));
+    assert!(approval["details"]
+        .as_str()
+        .unwrap()
+        .contains("\nMessage: On it"));
     let token = approval["token"].as_str().unwrap().to_owned();
     assert!(sent.borrow().is_empty());
     assert_eq!(reply_state(&f, "personal"), "draft");
@@ -469,7 +477,7 @@ fn today_feed(f: &Fixture) -> String {
         "connectorBindings":[{"organization":"personal","connectorId":feed,"origin":"https://feed.example.invalid","keyId":"feed-key","service":"feed"}]
     })).unwrap();
     f.db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('today-chat','today','Today')",
+        "INSERT INTO threads(id,space_id,title) VALUES('today-chat','today','Today')",
         [],
     )
     .unwrap();
@@ -478,6 +486,8 @@ fn today_feed(f: &Fixture) -> String {
 
 #[test]
 fn notification_sources_candidates_list_only_org_connectors_and_non_secret_accounts() {
+    assert_eq!(super::service(&json!({"service":"notion"})), "notion");
+    assert_eq!(super::service(&json!({"service":"figma"})), "figma");
     let f = fixture();
     let feed = today_feed(&f);
     let other = install_telegram(&f, "company");
@@ -650,7 +660,7 @@ fn notification_sources_register_sync_collector_and_remove_work_within_org_and_b
     assert_eq!(all["errors"], json!([]));
     assert_eq!(
         f.db.query_row(
-            "SELECT count(*) FROM notices WHERE source=?",
+            "SELECT count(*) FROM notices WHERE inbox_source_id=?",
             [&source],
             |r| r.get::<_, i64>(0)
         )

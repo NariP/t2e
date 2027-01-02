@@ -1,0 +1,106 @@
+{
+  "id": "notion",
+  "legacyProvider": "notion",
+  "inboxService": "notion",
+  "names": {
+    "en": "Notion",
+    "ko": "Notion"
+  },
+  "origins": [
+    "https://api.notion.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "ask": [
+    {
+      "key": "target",
+      "pattern": "uuid",
+      "placeholder": "8288c24c-fb91-44bb-a637-c055110f74b5",
+      "label": {
+        "en": "Page or block ID",
+        "ko": "페이지 또는 블록 ID"
+      },
+      "guide": {
+        "en": "Enter the Notion page or block ID for comments.",
+        "ko": "댓글을 가져올 Notion 페이지 또는 블록 ID를 입력해 주세요."
+      }
+    }
+  ],
+  "headers": {
+    "Notion-Version": "2022-06-28"
+  },
+  "does": {
+    "notifications": {
+      "path": "/v1/comments",
+      "method": "GET",
+      "endpoint": "/v1/comments",
+      "titleChars": 150,
+      "query": [
+        [
+          "block_id",
+          "{{target}}"
+        ],
+        [
+          "page_size",
+          "100"
+        ]
+      ],
+      "pagination": {
+        "cursorParam": "start_cursor",
+        "hasMoreAt": "/has_more",
+        "nextCursorAt": "/next_cursor",
+        "maxPages": 100
+      },
+      "each": "/results",
+      "take": {
+        "id": [
+          "/id"
+        ],
+        "sender": [
+          "/created_by/name",
+          "/created_by/id"
+        ],
+        "body": {
+          "join": "/rich_text",
+          "paths": [
+            "/plain_text",
+            "/text/content"
+          ],
+          "limit": 100
+        },
+        "at": [
+          "/created_time"
+        ],
+        "target": [
+          "/discussion_id"
+        ]
+      },
+      "urlTemplate": "https://www.notion.so/{{targetCompact}}"
+    },
+    "reply": {
+      "path": "/v1/comments",
+      "method": "POST",
+      "endpoint": "/v1/comments",
+      "rememberedSendPermission": true,
+      "targetField": "discussion_id",
+      "targetPattern": "uuid",
+      "textField": "rich_text",
+      "blocks": {
+        "pointer": "/text/content",
+        "maxItems": 8,
+        "maxChars": 2000,
+        "item": {
+          "type": "text",
+          "text": {
+            "content": "{{text}}"
+          }
+        }
+      },
+      "body": {
+        "discussion_id": "{{replyTarget}}",
+        "rich_text": "{{text}}"
+      }
+    }
+  }
+}

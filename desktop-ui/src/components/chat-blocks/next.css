@@ -1,5 +1,4 @@
-.work-message > strong.bot-author,
-.remote-message > strong.bot-author {
+.work-message > strong.bot-author {
   display: flex;
   align-items: center;
   gap: 8px;

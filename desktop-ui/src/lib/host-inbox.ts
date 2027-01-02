@@ -1,39 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
+import { z } from "zod";
+import { formatCalendarTime } from "./calendar-agenda";
 import { visibleOrganizations } from "./host-workspace";
-import { type InboxNoticeRow, mapInboxNoticeMeta } from "./inbox-notice-map";
+import { mapInboxNoticeMeta } from "./inbox-notice-map";
 import type { InboxState, Notice, NotificationSource } from "./inbox-store";
+import type { CalendarAgenda, InboxNotice, InboxSourceRow } from "./ipc.generated";
+import { currentText } from "./translation.ts";
 
-type Source = {
-  enabled?: boolean;
-  lastChecked?: string;
-  id: string;
-  name: string;
-  service: string;
-  account?: string;
-  target?: string;
-};
-type Item = InboxNoticeRow & {
-  id: number;
-  source: string;
-  sourceName: string;
-  title: string;
-  body: string;
-  unread: boolean;
-  archived: boolean;
-  timestamp?: number | null;
-  url?: string | null;
-};
-type Agenda = {
-  events: {
-    id: number;
-    title: string;
-    when: string;
-    source: string;
-    org: string;
-    starts: number;
-    read: boolean;
-  }[];
-  unavailable: string[];
+const sourceIdentity = z.object({
+  name: z.string(),
+  service: z.string(),
+  account: z.string().nullish(),
+  target: z.string().nullish(),
+});
+
+type InboxReads = {
+  calendarAgenda: CalendarAgenda;
+  sources: InboxSourceRow[];
+  list: InboxNotice[];
 };
 function parseLastChecked(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -46,18 +30,27 @@ function parseLastChecked(value: unknown): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-const action = <T>(request: Record<string, unknown>) => invoke<T>("inbox_action", { request });
+function action<K extends keyof InboxReads>(request: { kind: K } & Record<string, unknown>) {
+  return invoke<InboxReads[K]>("inbox_action", { request });
+}
 
+function calendarSyncError() {
+  const t = currentText();
+  return t("Check the calendar sync.", "캘린더 동기화를 확인해 주세요.");
+}
 export async function nativeInbox(): Promise<InboxState> {
   const orgs = visibleOrganizations().map((row) => row.id);
   const [agenda, groups] = await Promise.all([
-    action<Agenda>({ kind: "calendarAgenda", organizations: orgs }),
+    action({ kind: "calendarAgenda", organizations: orgs }),
     Promise.all(
       orgs.map(async (org) => {
-        const sources = await action<Source[]>({ kind: "sources", organization: org });
-        const items: Item[] = [];
+        const sources = (await action({ kind: "sources", organization: org })).map((row) => ({
+          ...row,
+          ...sourceIdentity.parse(row),
+        }));
+        const items: InboxNotice[] = [];
         for (let offset = 0; ; offset += 100) {
-          const rows = await action<Item[]>({
+          const rows = await action({
             kind: "list",
             organization: org,
             offset,
@@ -85,7 +78,7 @@ export async function nativeInbox(): Promise<InboxState> {
         targets: row.target ? [row.target] : [],
         enabled: row.enabled ?? true,
         lastChecked: parseLastChecked(row.lastChecked),
-        error: agenda.unavailable.includes(row.name) ? "캘린더 동기화를 확인해 주세요." : null,
+        error: agenda.unavailable.includes(row.name) ? calendarSyncError() : null,
       });
     const byId = new Map(group.sources.map((row) => [row.id, row]));
     for (const row of group.items) {
@@ -116,7 +109,7 @@ export async function nativeInbox(): Promise<InboxState> {
       service: "google-calendar",
       org: e.org,
       title: e.title,
-      body: e.when,
+      body: formatCalendarTime({ startAt: e.starts, endAt: e.ends, allDay: e.allDay }, e.when),
       url: "",
       timestamp: new Date(e.starts * 1000).toISOString(),
       read: e.read,

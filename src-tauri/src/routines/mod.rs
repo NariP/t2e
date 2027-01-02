@@ -2,12 +2,13 @@ mod artifact;
 pub(crate) mod model;
 #[cfg(test)]
 mod tests;
+mod zone;
 use crate::{
     profile::ProfileRoot,
     workspace::{self, model::database},
 };
 use model::{Definition, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -25,6 +26,11 @@ use tauri::{AppHandle, Emitter, State};
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     List,
+    SetTimezone {
+        tz: String,
+        #[serde(default, rename = "correctMigration")]
+        correct_migration: bool,
+    },
     PromoteWeeklyMemories {
         project: String,
     },
@@ -46,17 +52,26 @@ pub enum Action {
         enabled: bool,
     },
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum RoutinesResponse {
+    Routines(Vec<model::RoutineRow>),
+    Candidates(Vec<model::WeeklyMemoryCandidate>),
+    Timezone(zone::ScheduleZoneChanges),
+}
+
 #[tauri::command]
 pub async fn routines_control(
     root: State<'_, ProfileRoot>,
     app: AppHandle,
     organization: String,
     action: Action,
-) -> Result<Value> {
+) -> Result<RoutinesResponse> {
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let changed = !matches!(action, Action::List);
-        let response = control(&root, &organization, action)?;
+        let response = control_data(&root, &organization, action, now())?;
         if changed {
             start(&app, &root);
             let _ = app.emit("t2e:jobs", ());
@@ -67,24 +82,42 @@ pub async fn routines_control(
     .map_err(|e| e.to_string())?
 }
 pub fn control(root: &Path, organization: &str, action: Action) -> Result<Value> {
+    serde_json::to_value(control_data(root, organization, action, now())?).map_err(crate::err)
+}
+
+fn control_data(
+    root: &Path,
+    organization: &str,
+    action: Action,
+    now: i64,
+) -> Result<RoutinesResponse> {
     let mut db = database(root)?;
     match action {
         Action::List => (),
+        Action::SetTimezone {
+            tz,
+            correct_migration,
+        } => {
+            crate::workspace::tools::validate_org(root, organization)?;
+            return zone::change(&mut db, organization, &tz, correct_migration, now)
+                .map(RoutinesResponse::Timezone);
+        }
         Action::PromoteWeeklyMemories { project } => {
-            return model::promote_weekly_memories(&mut db, organization, &project, now())
+            return model::promote(&mut db, organization, &project, now)
+                .map(RoutinesResponse::Candidates)
         }
         Action::CompareToggle {
             id,
             expected,
             enabled,
-        } => model::set_enabled(&mut db, organization, &id, Some(expected), enabled)?,
+        } => model::set_enabled(&mut db, organization, &id, Some(expected), enabled, now)?,
         Action::Remove { id } => model::remove(&mut db, organization, &id)?,
         Action::Save { id, spec, enabled } => {
-            model::save(&mut db, organization, id.as_deref(), *spec, enabled)?;
+            model::save(&mut db, organization, id.as_deref(), *spec, enabled, now)?;
         }
-        Action::Toggle { id, enabled } => model::toggle(&mut db, organization, &id, enabled)?,
+        Action::Toggle { id, enabled } => model::toggle(&mut db, organization, &id, enabled, now)?,
     }
-    model::list(&db, organization)
+    model::list_data(&db, organization).map(RoutinesResponse::Routines)
 }
 fn execute(
     run: impl FnOnce(&crate::workspace::model::Turn, workspace::Options) -> Result<()>,
@@ -92,12 +125,12 @@ fn execute(
     db: &rusqlite::Connection,
     mut task: model::Dispatch,
 ) -> Result<()> {
-    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN threads t ON t.space=s.id WHERE s.id=? AND s.org=? AND s.connected=1 AND t.id=? AND t.archived=0)",rusqlite::params![task.spec.project,task.org,task.turn.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN threads t ON t.space_id=s.id WHERE s.id=? AND (s.org=? OR (s.id='today' AND s.kind='today' AND s.org='')) AND s.connected=1 AND t.id=? AND t.archived=0)",rusqlite::params![task.spec.space_id,task.org,task.turn.id],|r|r.get(0)).map_err(|e|e.to_string())?;
     if !active {
-        return Err("Routine project or conversation is no longer active.".into());
+        return Err(model::INACTIVE_TARGET.into());
     }
     if let Some(reference) = task.spec.artifact_ref.as_ref() {
-        let steps = artifact::resolve(root, &task.org, Some(&task.spec.project), reference)?;
+        let steps = artifact::resolve(root, &task.org, Some(&task.spec.space_id), reference)?;
         let bundle: Value = serde_json::from_str(&steps).map_err(crate::err)?;
         if bundle["kind"] == "workflow" && bundle["steps"][0].get("do").is_some() {
             return workspace::tools::workflows::begin_scheduled(
@@ -165,8 +198,8 @@ fn run_precheck(
     };
     let project_path: Option<String> = db
         .query_row(
-            "SELECT path FROM spaces WHERE id=?1 AND org=?2",
-            rusqlite::params![task.spec.project, task.org],
+            "SELECT path FROM spaces WHERE id=?1 AND (org=?2 OR (id='today' AND kind='today' AND org=''))",
+            rusqlite::params![task.spec.space_id, task.org],
             |r| r.get(0),
         )
         .map_err(|e| ("failed_precheck", e.to_string()))?;
@@ -253,7 +286,7 @@ fn summarize(app: &AppHandle, root: &Path, packet: &str) -> Option<String> {
     let db = database(root).ok()?;
     let runner = db
         .query_row(
-            "SELECT json_extract(definition,'$.runner') FROM bot_config WHERE bot=?",
+            "SELECT json_extract(definition,'$.runner') FROM bot_config WHERE bot_id=?",
             [data["id"].as_str()?],
             |r| r.get::<_, Option<String>>(0),
         )
@@ -271,11 +304,11 @@ fn summarize(app: &AppHandle, root: &Path, packet: &str) -> Option<String> {
         serde_json::from_value(serde_json::json!({"runner":runner,"model":"","effort":null}))
             .ok()?;
     let options = options.with_tier(root, "light");
-    let instruction = if data["language"] == "ko" {
-        crate::today::DAILY_KO
+    let instruction = crate::today::daily_instruction(if data["language"] == "ko" {
+        crate::language::Language::Korean
     } else {
-        crate::today::DAILY_EN
-    };
+        crate::language::Language::English
+    });
     let turn = crate::workspace::model::Turn {
         id: thread,
         request: uuid::Uuid::new_v4().to_string(),
@@ -300,7 +333,7 @@ fn summarize(app: &AppHandle, root: &Path, packet: &str) -> Option<String> {
     output
 }
 fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    crate::clock::moment().timestamp()
 }
 fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     let mut db = database(root)?;
@@ -330,7 +363,6 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     if !crate::today::pending_reports(&db)?.is_empty() {
         summarize_in_background(app, root);
     }
-    let reminders = crate::workspace::model::reminders::tick(&mut db, now())?;
     if db.total_changes() > before {
         let _ = app.emit("t2e:jobs", ());
     }
@@ -366,7 +398,6 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     }
     Ok(model::next(&db, now())?
         .into_iter()
-        .chain(reminders)
         .chain(reports)
         .chain(suggestions)
         .chain(stale)
@@ -404,7 +435,7 @@ pub fn start(app: &AppHandle, root: &Path) {
             .truncate(false)
             .open(root.join("routines.lock"));
         if let Ok(lock) = ownership {
-            if lock.try_lock().is_ok() {
+            if let Ok(_lock) = crate::file_lock::FileLock::try_exclusive(lock) {
                 let mut first = opening(&root);
                 loop {
                     let due = cycle(&app, &root, first);

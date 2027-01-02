@@ -39,14 +39,14 @@ fn p66_resume_preserves_history_options_and_request_identity_across_reopen() {
     assert_eq!(
         count(
             &f.db,
-            "SELECT count(*) FROM threads JOIN tasks ON child=id WHERE archived=0"
+            "SELECT count(*) FROM threads JOIN tasks ON child_thread_id=id WHERE archived=0"
         ),
         1
     );
     assert_eq!(count(&f.db,"SELECT count(*) FROM followups WHERE text='Revise' AND json_extract(options,'$.model')='pinned'"),1);
     let delivery: String =
         f.db.query_row(
-            "SELECT request FROM followups WHERE thread=?",
+            "SELECT request FROM followups WHERE thread_id=?",
             [&child],
             |r| r.get(0),
         )
@@ -69,9 +69,9 @@ fn p66_resume_preserves_history_options_and_request_identity_across_reopen() {
 fn p66_internal_turns_cannot_start_unsolicited_work() {
     let f = fixture();
     direct(&f.db);
-    f.db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) SELECT 'wake','o','b','chat',id,'review','review','t','','running' FROM spaces WHERE kind='project' LIMIT 1;
-    UPDATE thread_run_settings SET request='wake' WHERE thread='chat';
-    INSERT INTO messages(thread,role,body,request) VALUES('chat','user','Please build','wake');").unwrap();
+    f.db.execute_batch("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state) SELECT 'wake','o','b','chat',id,'review','review','t','','running' FROM spaces WHERE kind='project' LIMIT 1;
+    UPDATE thread_run_settings SET request='wake' WHERE thread_id='chat';
+    INSERT INTO messages(thread_id,role,body,request) VALUES('chat','user','Please build','wake');").unwrap();
     let run = |id: &str| {
         call(
             &f.db,
@@ -82,7 +82,7 @@ fn p66_internal_turns_cannot_start_unsolicited_work() {
     };
     for mode in ["suggest", "quiet", "auto"] {
         f.db.execute(
-            "INSERT OR REPLACE INTO bot_renderer_settings(bot,meta) VALUES('b',?)",
+            "INSERT OR REPLACE INTO bot_renderer_settings(bot_id,meta) VALUES('b',?)",
             [json!({"autonomy":mode}).to_string()],
         )
         .unwrap();
@@ -93,7 +93,7 @@ fn p66_internal_turns_cannot_start_unsolicited_work() {
         }
     }
     assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 1);
-    f.db.execute_batch("DELETE FROM bot_renderer_settings; UPDATE thread_run_settings SET request='missing' WHERE thread='chat';").unwrap();
+    f.db.execute_batch("DELETE FROM bot_renderer_settings; UPDATE thread_run_settings SET request='missing' WHERE thread_id='chat';").unwrap();
     refused(&run("stale"));
 }
 
@@ -130,11 +130,11 @@ fn p66_today_routes_exact_user_request_once_to_visible_bot() {
     assert_eq!(send()["sessionId"], "chat");
     refused(&call(&f.db, "today-t", "bot_handoff", json!({"id":"x"})));
     assert_eq!(*drains.borrow(), vec!["chat"]);
-    assert_eq!(count(&f.db,"SELECT count(*) FROM followups WHERE thread='chat' AND text='Make a bot for weekly reports'"),1);
+    assert_eq!(count(&f.db,"SELECT count(*) FROM followups WHERE thread_id='chat' AND text='Make a bot for weekly reports'"),1);
     assert_eq!(
         count(
             &f.db,
-            "SELECT count(*) FROM messages WHERE thread='today-t' AND role='user'"
+            "SELECT count(*) FROM messages WHERE thread_id='today-t' AND role='user'"
         ),
         1
     );
@@ -145,10 +145,10 @@ fn f03_04_project_handoff_routes_in_scope_and_rejects_outside_scope() {
     let f = fixture();
     direct(&f.db);
     f.db.execute_batch(
-        "INSERT INTO messages(thread,role,body,request) VALUES('work','user','Fix the flaky integration test','work-req');
-         INSERT INTO thread_run_settings(thread,request,settings) VALUES('work','work-req','{}');
+        "INSERT INTO messages(thread_id,role,body,request) VALUES('work','user','Fix the flaky integration test','work-req');
+         INSERT INTO thread_run_settings(thread_id,request,settings) VALUES('work','work-req','{}');
          INSERT INTO spaces(id,kind,name,org) VALUES('b-other','bot','Restricted Bot','one');
-         INSERT INTO bot_config(bot,definition,revision) VALUES('b-other','{\"name\":\"Restricted Bot\",\"duty\":\"Other only\",\"skills\":[],\"projects\":[\"missing-proj\"],\"runner\":null}',1);",
+         INSERT INTO bot_config(bot_id,definition,revision) VALUES('b-other','{\"name\":\"Restricted Bot\",\"duty\":\"Other only\",\"skills\":[],\"projects\":[\"missing-proj\"],\"runner\":null}',1);",
     )
     .unwrap();
     let drains = std::cell::RefCell::new(Vec::new());
@@ -164,7 +164,7 @@ fn f03_04_project_handoff_routes_in_scope_and_rejects_outside_scope() {
     assert_eq!(
         count(
             &f.db,
-            "SELECT count(*) FROM followups WHERE thread='chat' AND text LIKE '%project_handoff/v1%'"
+            "SELECT count(*) FROM followups WHERE thread_id='chat' AND text LIKE '%project_handoff/v1%'"
         ),
         1
     );
@@ -185,7 +185,7 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
         delegation::report(&f.db, &id, &key, "done", "done").unwrap();
     }
     f.db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','latest reply')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','latest reply')",
         [&id],
     )
     .unwrap();
@@ -213,11 +213,11 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
             "flow_propose",
             "only what is needed to answer the user's question",
             "brief.question",
-            "더 볼까요?",
+            "short follow-up suggestions",
             "status \"partial\"",
-            "먼저 답",
+            "early answer message",
             "directly records",
-            "추정",
+            "it is an inference",
         ] {
             assert!(context.contains(rule), "{rule}");
         }
@@ -270,7 +270,7 @@ fn bot_tasks_leave_the_role_section_and_change_only_a_few_lines() {
     assert!(lines[10].contains("2 more") && !tasks.contains("task-00"));
     assert!(lines.iter().all(|line| line.chars().count() < 200));
     f.db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','progress')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','progress')",
         [&ids[3].0],
     )
     .unwrap();
@@ -283,6 +283,192 @@ fn bot_tasks_leave_the_role_section_and_change_only_a_few_lines() {
 }
 
 #[test]
+fn work_that_ended_unfinished_stays_in_bot_tasks_until_it_is_finished_or_stopped() {
+    let f = fixture();
+    direct(&f.db);
+    let section = || -> String {
+        crate::today::bots::sections(&f.db, "chat")
+            .unwrap()
+            .into_iter()
+            .find(|(section, _)| *section == "bot_tasks")
+            .map(|(_, text)| text)
+            .unwrap_or_default()
+    };
+    let ended = |name: &str, key: &str, outcome: &str| -> String {
+        let id = delegation::create(&f.db, "chat", &f.project, name, key).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        f.db.execute(
+            "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,?,?)",
+            params![id, key, outcome],
+        )
+        .unwrap();
+        delegation::report(&f.db, &id, key, "done", "done").unwrap();
+        id
+    };
+    let unfinished = ended(
+        "cut-13",
+        "u",
+        r#"{"status":"incomplete","remaining":["Fix the spoon","Rebuild the clip"]}"#,
+    );
+    let unchecked = ended(
+        "narrow",
+        "c",
+        r#"{"status":"completed","caveats":["390px was not checked"]}"#,
+    );
+    let silent = ended("copy", "s", r#"{"status":"unverified"}"#);
+    for i in 0..12 {
+        ended(
+            &format!("later-{i:02}"),
+            &format!("l{i}"),
+            r#"{"status":"completed","caveats":[]}"#,
+        );
+    }
+    delegation::create(&f.db, "chat", &f.project, "running", "r").unwrap();
+    let text = section();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].contains("(ready, task:#"), "{text}");
+    assert!(
+        lines[1].contains(&format!("(unreported, task:#{silent})")),
+        "{text}"
+    );
+    assert!(
+        lines[2].contains(&format!(
+            "(unchecked, 1 left: 390px was not checked, task:#{unchecked})"
+        )),
+        "{text}"
+    );
+    assert!(
+        lines[3].contains(&format!(
+            "(unfinished, 2 left: Fix the spoon, task:#{unfinished})"
+        )),
+        "{text}"
+    );
+    assert!(lines[4].contains("later-11"), "{text}");
+    let open = crate::today::bots::memory::open_threads(&f.db, "b").unwrap();
+    let kinds: Vec<(&str, &str, u64)> = open
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] != "task")
+        .map(|item| {
+            (
+                item["kind"].as_str().unwrap(),
+                item["detail"].as_str().unwrap(),
+                item["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("unreported", "", 0),
+            ("unchecked", "390px was not checked", 1),
+            ("unfinished", "Fix the spoon", 2)
+        ]
+    );
+
+    let report = call(&f.db, "chat", "bot_settle", json!({"sessionId":unfinished}));
+    assert!(
+        report["error"].as_str().unwrap().contains("note"),
+        "{report}"
+    );
+    let stopped = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":unfinished,"note":"Cut 13 is dropped from this episode"}),
+    );
+    assert_eq!(stopped["settled"], true, "{stopped}");
+    assert!(!section().contains("unfinished"));
+    let again = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":unfinished,"note":"again"}),
+    );
+    assert!(again["error"].is_string(), "{again}");
+
+    f.db.execute(
+        "INSERT OR REPLACE INTO run_outcomes(thread_id,request,body) VALUES(?,'c2','{\"status\":\"completed\"}')",
+        [&unchecked],
+    )
+    .unwrap();
+    assert!(!section().contains("unchecked"));
+
+    let tx = f.db.unchecked_transaction().unwrap();
+    delegation::set_state(&tx, delegation::TaskChange::Reopen { child: &unfinished }).unwrap();
+    tx.commit().unwrap();
+    delegation::report(&f.db, &unfinished, "u", "done", "done").unwrap();
+    assert!(
+        section().contains("unfinished"),
+        "continuing a stopped task opens it again"
+    );
+}
+
+#[test]
+fn only_a_reply_to_the_users_own_message_can_stop_leftover_work() {
+    let f = fixture();
+    let child = delegation::create(&f.db, "chat", &f.project, "cut-13", "u").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.db.execute(
+        "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,'u','{\"status\":\"incomplete\",\"remaining\":[\"Fix the spoon\"]}')",
+        [&child],
+    )
+    .unwrap();
+    delegation::report(&f.db, &child, "u", "done", "done").unwrap();
+    let refused = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":child,"note":"Dropped"}),
+    );
+    assert!(
+        refused["error"].as_str().unwrap().contains("Ask the user"),
+        "{refused}"
+    );
+    assert_eq!(
+        f.db.query_row(
+            "SELECT count(*) FROM tasks WHERE settled_at IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    direct(&f.db);
+    let other = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":"not-a-task","note":"Dropped"}),
+    );
+    assert!(
+        other["error"].as_str().unwrap().contains("this bot"),
+        "{other}"
+    );
+    let stopped = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":child,"note":"Dropped"}),
+    );
+    assert_eq!(stopped["settled"], true, "{stopped}");
+    assert_eq!(
+        f.db.query_row(
+            "SELECT settled_by_bot||':'||settled_note FROM tasks WHERE child_thread_id=?",
+            [&child],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "1:Dropped"
+    );
+}
+
+#[test]
 fn p66_responsibility_accepts_six_thousand_characters_and_rejects_one_more() {
     let mut f = fixture();
     let save = |n, rev| json!({"kind":"rendererSettings","bot":"b","op":"save","revision":rev,"patch":{"responsibility":"가".repeat(n)}});
@@ -291,7 +477,7 @@ fn p66_responsibility_accepts_six_thousand_characters_and_rejects_one_more() {
     assert_eq!(
         count(
             &f.db,
-            "SELECT length(json_extract(definition,'$.duty')) FROM bot_config WHERE bot='b'"
+            "SELECT length(json_extract(definition,'$.duty')) FROM bot_config WHERE bot_id='b'"
         ),
         6000
     );
@@ -311,13 +497,21 @@ fn p66_existing_database_keeps_the_original_task_and_serializes_pending_revision
     )
     .unwrap();
     let home = tempfile::tempdir().unwrap();
-    f.db.execute(
-        "VACUUM INTO ?",
-        [home.path().join("workspace.sqlite3").to_str().unwrap()],
-    )
-    .unwrap();
-    let old = Connection::open(home.path().join("workspace.sqlite3")).unwrap();
-    old.execute_batch("DROP TABLE IF EXISTS task_continuations")
+    let old = crate::test_support::legacy_copy(
+        home.path(),
+        &f.db,
+        &[
+            "spaces",
+            "threads",
+            "tasks",
+            "bot_config",
+            "bot_renderer_settings",
+            "thread_run_settings",
+            "permissions",
+            "messages",
+        ],
+    );
+    old.execute_batch("DROP TABLE IF EXISTS task_continuations;")
         .unwrap();
     drop(old);
     let mut db = database(home.path()).unwrap();
@@ -359,7 +553,7 @@ fn p66_existing_database_keeps_the_original_task_and_serializes_pending_revision
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM bot_receipts WHERE parent='chat' AND body='revised'"
+            "SELECT count(*) FROM bot_receipts WHERE parent_thread_id='chat' AND body='revised'"
         ),
         2
     );
@@ -368,7 +562,7 @@ fn p66_existing_database_keeps_the_original_task_and_serializes_pending_revision
 #[test]
 fn p66_handoff_checks_scoped_today_pause_privacy_and_user_origin() {
     let f = fixture();
-    f.db.execute_batch("UPDATE spaces SET org='one' WHERE id='today';INSERT INTO bot_renderer_settings(bot,paused) VALUES('b',1)").unwrap();
+    f.db.execute_batch("UPDATE spaces SET org='one' WHERE id='today';INSERT INTO bot_renderer_settings(bot_id,paused) VALUES('b',1)").unwrap();
     let send = |id| call(&f.db, "today-t", "bot_handoff", json!({"id":id}));
     refused(&send("b"));
     direct(&f.db);
@@ -484,7 +678,7 @@ fn p66_revision_failure_before_delivery_releases_the_slot_and_retry_still_report
     assert_eq!(
         count(
             &f.db,
-            "SELECT count(*) FROM bot_receipts WHERE parent='chat' AND body='retry finished'"
+            "SELECT count(*) FROM bot_receipts WHERE parent_thread_id='chat' AND body='retry finished'"
         ),
         1
     );
@@ -519,7 +713,7 @@ fn p66_user_handoff_and_restart_retain_authority_but_automatic_followups_do_not(
                 )
                 .unwrap();
                 db.execute(
-                    "UPDATE thread_run_settings SET request='restarted' WHERE thread='chat'",
+                    "UPDATE thread_run_settings SET request='restarted' WHERE thread_id='chat'",
                     [],
                 )
                 .unwrap();
@@ -566,6 +760,10 @@ fn p66_unstarted_task_accepts_a_revision_without_creating_a_second_task() {
 #[test]
 fn a_finished_task_report_carries_its_evidence_label_into_the_parent_chat() {
     let f = fixture();
+    let profile = std::path::Path::new(f.db.path().unwrap()).parent().unwrap();
+    crate::profile::ProfileRoot(profile.to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let ask = |key: &str, outcome: Value| -> String {
         let child = delegation::create(&f.db, "chat", &f.project, "Who opened the branch", key)
             .unwrap()["id"]
@@ -573,13 +771,13 @@ fn a_finished_task_report_carries_its_evidence_label_into_the_parent_chat() {
             .unwrap()
             .to_owned();
         f.db.execute(
-            "INSERT INTO run_outcomes(thread,request,body) VALUES(?,?,?)",
+            "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,?,?)",
             params![child, key, outcome.to_string()],
         )
         .unwrap();
         delegation::report(&f.db, &child, key, "account-b opened it", "done").unwrap();
         f.db.query_row(
-            "SELECT body FROM bot_receipts WHERE child=?",
+            "SELECT body FROM bot_receipts WHERE child_thread_id=?",
             [&child],
             |r| r.get(0),
         )

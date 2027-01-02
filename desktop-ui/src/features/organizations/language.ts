@@ -1,13 +1,14 @@
-import { createContext, useContext } from "react";
+import { displayLanguage, watchDisplayLanguage } from "@/lib/error-text";
+import { type Text, currentText } from "@/lib/translation";
+import { useSyncExternalStore } from "react";
 
 export type Language = "en" | "ko";
-export const OrganizationLanguage = createContext<Language | null>(null);
-const english = (en: string, _ko: string) => en;
-const korean = (_en: string, ko: string) => ko;
+export type { Text, Values } from "@/lib/translation";
 
-export function useText() {
-  const selected =
-    useContext(OrganizationLanguage) ??
-    (typeof document === "undefined" ? "en" : document.documentElement.lang);
-  return selected === "ko" ? korean : english;
+export function useDisplayLanguage(): Language {
+  return useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
+}
+
+export function useText(): Text {
+  return useSyncExternalStore(watchDisplayLanguage, currentText, currentText);
 }

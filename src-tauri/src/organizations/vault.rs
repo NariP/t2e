@@ -130,11 +130,10 @@ pub(crate) fn write_secrets_with(
             return Err("Enter a secret value.".into());
         }
     }
-    let mut db = Connection::open(root.join("vault.sqlite")).map_err(sql)?;
+    let mut db = crate::sqlite::vault(root.join("vault.sqlite"))?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql)?;
-    tx.execute_batch(SCHEMA).map_err(sql)?;
     accessible(&tx)?;
     let key = master(&tx, root, provider, true)?;
     for &(id, secret) in entries {
@@ -159,11 +158,7 @@ pub(super) fn read_matching(
     expected: Option<&[u8; 32]>,
 ) -> Result<Zeroizing<Vec<u8>>, String> {
     use sha2::{Digest, Sha256};
-    let mut conn = Connection::open_with_flags(
-        root.join("vault.sqlite"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .map_err(sql)?;
+    let mut conn = crate::sqlite::read_vault(root.join("vault.sqlite"))?;
     let db = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
         .map_err(sql)?;
@@ -180,7 +175,6 @@ pub(super) fn read_matching(
     decrypt(&key, id.as_bytes(), &value)
 }
 
-const SCHEMA:&str="CREATE TABLE IF NOT EXISTS vault_key(id INTEGER PRIMARY KEY CHECK(id=1),wrapped_key BLOB NOT NULL);CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,ciphertext BLOB NOT NULL);CREATE TABLE IF NOT EXISTS vault_state(id INTEGER PRIMARY KEY CHECK(id=1),locked INTEGER NOT NULL);";
 fn locked(db: &Connection) -> Result<bool, String> {
     let exists: bool = db
         .query_row(
@@ -213,8 +207,7 @@ pub fn status(root: &Path) -> Result<serde_json::Value, String> {
     {
         return Ok(serde_json::json!({"initialized":false,"locked":false,"count":0}));
     }
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(sql)?;
+    let db = crate::sqlite::read_vault(path)?;
     let initialized: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM vault_key WHERE id=1)",
@@ -242,11 +235,10 @@ pub fn control(
     if action != "initialize" && !path.is_file() {
         return Err("Initialize the local vault first.".into());
     }
-    let mut db = Connection::open(path).map_err(sql)?;
+    let mut db = crate::sqlite::vault(path)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql)?;
-    tx.execute_batch(SCHEMA).map_err(sql)?;
     if action == "initialize" {
         accessible(&tx)?;
         master(&tx, root, provider, true)?;
@@ -254,18 +246,28 @@ pub fn control(
         if action == "unlock" {
             master(&tx, root, provider, false)?;
         }
-        tx.execute("INSERT INTO vault_state VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET locked=excluded.locked",[action=="lock"]).map_err(sql)?;
+        tx.execute("INSERT INTO vault_state(id,locked) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET locked=excluded.locked",[action=="lock"]).map_err(sql)?;
     }
     tx.commit().map_err(sql)?;
     status(root)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultStatus {
+    initialized: bool,
+    locked: bool,
+    count: i64,
+}
+
 #[tauri::command]
 pub async fn vault_control(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     action: String,
-) -> Result<serde_json::Value, String> {
+) -> Result<VaultStatus, String> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || control(&root, &Keychain, &action))
+    let value = tauri::async_runtime::spawn_blocking(move || control(&root, &Keychain, &action))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }

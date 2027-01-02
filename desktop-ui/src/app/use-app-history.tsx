@@ -1,5 +1,6 @@
 import type { WorkSeed } from "@/components/project-workspace";
 import { Button } from "@/components/ui/button";
+import { useText } from "@/features/organizations/language";
 import { sessionIndex, useWorkspacePart } from "@/lib/bots";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { type Destination, emptyHistory, neighbor, visit } from "@/lib/navigation-history";
@@ -37,6 +38,7 @@ export function useAppHistory(
   { page, org, botId, tab, sessionId }: Destination,
   restore: (entry: Destination) => void,
 ) {
+  const t = useText();
   const [history, setHistory] = useState(emptyHistory);
   const hide = useHide();
   const record = useCallback(
@@ -73,8 +75,8 @@ export function useAppHistory(
         variant="ghost"
         size="icon"
         disabled={back < 0}
-        aria-label="뒤로 가기"
-        title="뒤로 가기 (⌘[)"
+        aria-label={t("Go back", "뒤로 가기")}
+        title={t("Go back (⌘[)", "뒤로 가기 (⌘[)")}
         onClick={() => move(back)}
       >
         <ArrowLeft />
@@ -83,8 +85,8 @@ export function useAppHistory(
         variant="ghost"
         size="icon"
         disabled={forward < 0}
-        aria-label="앞으로 가기"
-        title="앞으로 가기 (⌘])"
+        aria-label={t("Go forward", "앞으로 가기")}
+        title={t("Go forward (⌘])", "앞으로 가기 (⌘])")}
         onClick={() => move(forward)}
       >
         <ArrowRight />

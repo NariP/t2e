@@ -6,6 +6,7 @@ import {
   errorMessage,
   errorText,
   ignoreOptional,
+  isExternalSessionUnlinked,
   isMissingCommand,
   maskSecrets,
   ok,
@@ -196,4 +197,21 @@ test("missing tab group permission points to the Chrome extension popup", () => 
     "탭을 열지 못했어요. Chrome 확장 팝업에서 '대화 탭 그룹 허용'을 먼저 켜 주세요.",
   );
   assert.equal(errorMessage(message, openFailed, "en"), message);
+});
+
+test("external sync recognizes the link code and the old in-flight failure in either language", () => {
+  const legacy = "외부 대화와 이어지는 지점을 찾지 못했어요. 기존 기록은 유지했어요.";
+  const english = "The source file no longer contains the linked conversation.";
+  assert.equal(isExternalSessionUnlinked(undefined), false);
+  assert.equal(isExternalSessionUnlinked("Choose a linked conversation."), false);
+  for (const error of [
+    "t2e:external:unlinked",
+    new Error("t2e:external:unlinked"),
+    legacy,
+    english,
+  ]) {
+    assert.ok(isExternalSessionUnlinked(error));
+    assert.equal(errorMessage(error, failed, "ko"), legacy);
+    assert.equal(errorMessage(error, failed, "en"), english);
+  }
 });

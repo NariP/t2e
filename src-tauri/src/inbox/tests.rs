@@ -1,4 +1,5 @@
 use super::model::*;
+use crate::test_support::day;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use tempfile::tempdir;
@@ -6,11 +7,10 @@ use tempfile::tempdir;
 fn profile() -> (tempfile::TempDir, Connection) {
     let dir = tempdir().unwrap();
     let db = crate::workspace::model::database(dir.path()).unwrap();
-    setup(&db).unwrap();
     (dir, db)
 }
 fn action(db: &mut Connection, input: Value) -> Value {
-    dispatch(db, serde_json::from_value(input).unwrap()).unwrap()
+    dispatch_on(db, serde_json::from_value(input).unwrap(), day()).unwrap()
 }
 fn source(db: &mut Connection, org: &str) -> String {
     let v = action(
@@ -26,7 +26,7 @@ fn notices(db: &mut Connection, org: &str) -> Vec<Value> {
     action(db,json!({"kind":"list","organization":org,"search":"","unread":false,"includeHidden":true,"offset":0})).as_array().unwrap().clone()
 }
 fn ingest(db: &mut Connection, org: &str, id: &str, data: &Value) -> Result<usize> {
-    super::model::ingest_on(db, org, id, data, chrono::Local::now().date_naive())
+    super::model::ingest_on(db, org, id, data, day())
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn calendar_snapshot_replaces_only_its_membership_for_the_requested_local_day() 
         json!({"kind":"saveSource","organization":org,"name":"My calendars","service":"calendar","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"today","replyAction":null,"account":null,"target":"","place":""}),
     );
     let id = source["id"].as_str().unwrap();
-    let day = chrono::Local::now().date_naive();
+    let day = day();
     let event = |calendar: &str| json!({"calendarId":calendar,"eventId":"meeting","summary":calendar,"start":{"date":day.to_string()}});
     let both = json!({"events":[event("Team"),event("Personal")]});
     super::model::ingest_on(&mut db, org, id, &both, day).unwrap();
@@ -82,15 +82,19 @@ fn calendar_snapshot_replaces_only_its_membership_for_the_requested_local_day() 
 #[test]
 fn calendar_agenda_deduplicates_across_visible_sources_and_keeps_the_original_event_time() {
     let (_dir, mut db) = profile();
-    let day = chrono::Local::now().date_naive();
+    let day = day();
     let make = |db: &mut Connection, org: &str| {
         action(db,json!({"kind":"saveSource","organization":org,"name":org,"service":"calendar","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"today","replyAction":null,"account":null,"target":"","place":""}))["id"].as_str().unwrap().to_string()
     };
     let a = make(&mut db, "personal");
     let b = make(&mut db, "work");
     let read = |db: &Connection, orgs: &[&str]| {
-        super::calendar::agenda(db, &orgs.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-            .unwrap()
+        super::calendar::agenda(
+            db,
+            &orgs.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            day,
+        )
+        .unwrap()
     };
     assert_eq!(read(&db, &["personal"])["unavailable"], json!(["personal"]));
     let event = |id: &str, time: &str| json!({"calendarId":"common","eventId":id,"summary":id,"start":{"dateTime":time}});
@@ -359,20 +363,22 @@ fn headless_collector_reads_only_enabled_sources_throttles_parallel_ticks_and_re
     run(1180, &mut calls, true);
     run(1250, &mut calls, false);
     assert_eq!(calls, 2);
-    assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 1);
+    assert_eq!(super::collector::status(&db, org).unwrap().failed, 1);
     run(1360, &mut calls, false);
     assert_eq!(calls, 3);
-    super::collector::set_enabled(&root, org, false, |on| {
+    let disabled = super::collector::set_enabled(&root, org, false, |on| {
         installs.push(on);
         Ok(())
     })
     .unwrap();
+    assert_eq!(
+        serde_json::to_value(disabled).unwrap(),
+        json!({"enabled":false,"lastAttempt":1360,"failed":0})
+    );
     assert_eq!(installs, [true, false]);
     run(1800, &mut calls, false);
     assert_eq!(calls, 3);
-    assert!(!super::collector::status(&db, org).unwrap()["enabled"]
-        .as_bool()
-        .unwrap());
+    assert!(!super::collector::status(&db, org).unwrap().enabled);
 }
 
 #[test]
@@ -385,8 +391,8 @@ fn failed_install_cannot_enable_collection_or_change_another_organization() {
             .is_err()
     );
     assert_eq!(
-        super::collector::status(&db, "personal").unwrap()["enabled"],
-        false
+        serde_json::to_value(super::collector::status(&db, "personal").unwrap()).unwrap(),
+        json!({"enabled":false,"lastAttempt":null,"failed":0})
     );
     assert!(super::collector::set_enabled(&root, "other", true, |_| panic!("no source")).is_err());
 }
@@ -435,6 +441,7 @@ fn feedback_expires_and_the_same_positive_signal_never_counts_twice_per_notice()
 
 #[test]
 fn telegram_groups_unread_server_errors_per_day_and_separates_accounts_and_peers() {
+    crate::language::pretend_system_language(crate::language::Language::Korean);
     let (_dir, mut db) = profile();
     let org = "personal";
     let src = action(
@@ -467,6 +474,9 @@ fn telegram_groups_unread_server_errors_per_day_and_separates_accounts_and_peers
         .iter()
         .any(|r| r["sender"] == "Kim" && r["bucket"] == "reply"));
     assert!(rows.iter().all(|r| r["canReply"] == false));
+    crate::language::pretend_system_language(crate::language::Language::English);
+    ingest(&mut db, org, id, &page).unwrap();
+    assert!(notices(&mut db,org).iter().any(|row|row["body"]=="Environment: prod\nException: Timeout\nCause: delayed\nLocation: queue\nSame error 2 times"));
 }
 
 #[test]
@@ -499,7 +509,7 @@ fn watch_delivers_new_matching_notices_once_to_the_selected_bot_without_executin
     assert_eq!(first, action(&mut db, hand));
     let (space, draft): (String, String) = db
         .query_row(
-            "SELECT space,draft FROM threads WHERE id=?",
+            "SELECT space_id AS space,draft FROM threads WHERE id=?",
             [first["thread"].as_str().unwrap()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -527,7 +537,7 @@ fn desktop_notice_actions_keep_organization_edited_todo_and_pause() {
         &mut db,
         json!({"kind":"saveSource","organization":org,"name":"Team","service":"slack","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"collect","replyAction":null,"account":null,"target":"","place":""}),
     );
-    db.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important)VALUES(?,'source-id','Ann','original','original body','room','',0,0)",[source["id"].as_str().unwrap()]).unwrap();
+    db.execute("INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important)VALUES(?,'source-id','Ann','original','original body','room','',0,0)",[source["id"].as_str().unwrap()]).unwrap();
     let id = db.last_insert_rowid();
     let get = json!({"kind":"todoLookup","organization":org,"id":id});
     assert_eq!(action(&mut db, get.clone()), Value::Null);
@@ -905,7 +915,7 @@ fn collector_polls_shared_inputs_once_but_keeps_distinct_targets_and_backoff() {
     assert_eq!(calls.len(), 3);
     assert_eq!(summary, json!({"attempted":3,"failed":3}));
     for org in ["a", "b"] {
-        assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 2);
+        assert_eq!(super::collector::status(&db, org).unwrap().failed, 2);
     }
     assert_eq!(
         super::collector::tick(&root, 1001, |_, _, _| panic!()).unwrap()["attempted"],
@@ -916,7 +926,7 @@ fn collector_polls_shared_inputs_once_but_keeps_distinct_targets_and_backoff() {
         3
     );
     for org in ["a", "b"] {
-        assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 0);
+        assert_eq!(super::collector::status(&db, org).unwrap().failed, 0);
     }
 }
 
@@ -926,7 +936,7 @@ fn inbox_todo_keeps_original_metadata_without_completing_or_duplicating_the_todo
     let src = source(&mut db, "a");
     ingest(&mut db, "a", &src, &sample(1)).unwrap();
     let id = notices(&mut db, "a")[0]["id"].as_i64().unwrap();
-    db.execute_batch("UPDATE notices SET at=123456; INSERT INTO threads(id,space,title) VALUES('chat','today','Chat');").unwrap();
+    db.execute_batch("UPDATE notices SET at=123456; INSERT INTO threads(id,space_id,title) VALUES('chat','today','Chat');").unwrap();
     let options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let ctx = crate::workspace::tools::Context {
@@ -1022,7 +1032,7 @@ fn slack_notices_prefer_resolved_then_message_then_bot_names_before_ids() {
     ]});
     ingest(&mut db, "work", &id, &data).unwrap();
     let mut stmt = db
-        .prepare("SELECT sender FROM notices WHERE source=? ORDER BY external")
+        .prepare("SELECT sender FROM notices WHERE inbox_source_id=? ORDER BY external")
         .unwrap();
     let senders = stmt
         .query_map([id], |r| r.get::<_, String>(0))
@@ -1081,4 +1091,197 @@ fn a_read_slack_notice_stays_read_when_only_the_mention_spelling_changes() {
     )
     .unwrap();
     assert_eq!(notices(&mut db, "work")[0]["unread"], true);
+}
+
+#[test]
+fn s5_calendar_time_uses_instants_and_keeps_all_day_dates() {
+    let zone = crate::clock::parse("America/New_York").unwrap();
+    let timed = super::calendar::fields(
+        &json!({"calendarId":"c","eventId":"e",
+        "start":{"dateTime":"2026-03-08T09:00:00-04:00"},
+        "end":{"dateTime":"2026-03-08T10:00:00-04:00"}}),
+        zone,
+    )
+    .unwrap();
+    assert_eq!(timed.ends.unwrap() - timed.starts, 3600);
+    assert_eq!(timed.all_day, None);
+    let all_day = super::calendar::fields(
+        &json!({"calendarId":"c","eventId":"e",
+        "start":{"date":"2026-03-08"}}),
+        zone,
+    )
+    .unwrap();
+    assert_eq!(all_day.all_day.as_deref(), Some("2026-03-08"));
+    assert_eq!(all_day.ends, None);
+}
+
+#[test]
+fn declared_inbox_modes_and_labels_match_screen_contract() {
+    let data: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/declarations/inbox-profiles.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(std::ptr::eq(
+        profiles::get("unknown"),
+        profiles::get("generic")
+    ));
+    for (id, mode, labels) in [
+        (
+            "slack",
+            "talk",
+            vec![
+                ("reply_urgent", 95, true),
+                ("reply", 65, true),
+                ("fyi_important", 75, false),
+                ("fyi", 40, false),
+                ("noise", 5, false),
+            ],
+        ),
+        (
+            "gmail",
+            "mail",
+            vec![
+                ("important", 85, false),
+                ("service_impact", 85, false),
+                ("recruiting", 47, false),
+                ("normal", 47, false),
+                ("promotion", 5, false),
+                ("spam", 5, false),
+            ],
+        ),
+        (
+            "notion",
+            "comment",
+            vec![
+                ("engineering", 47, false),
+                ("design", 47, false),
+                ("marketing", 47, false),
+                ("operations", 47, false),
+                ("people", 47, false),
+                ("other", 47, false),
+            ],
+        ),
+        ("figma", "comment", vec![("other", 47, false)]),
+        ("calendar", "schedule", vec![]),
+        ("telegram", "talk", vec![]),
+        ("generic", "alert", vec![]),
+    ] {
+        let entry = &data[id];
+        assert_eq!(entry["mode"], mode);
+        assert_eq!(entry["analyze"], !labels.is_empty());
+        let table = &entry["classification"]["labels"];
+        assert_eq!(table.as_array().map_or(0, Vec::len), labels.len());
+        for (label, score, reply) in labels {
+            let row = table
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|l| l["id"] == label)
+                .unwrap();
+            assert_eq!(row["score"], score);
+            assert_eq!(row["reply"], reply);
+            assert_eq!(row["skipSummary"], matches!(label, "promotion" | "spam"));
+        }
+    }
+}
+
+#[test]
+fn routing_profile_keys_and_score_boundaries() {
+    let (_dir, mut db) = profile();
+    for (service, first, second, shares) in [
+        ("generic", "a", "a", false),
+        ("telegram", "a", "a", false),
+        ("gmail", "a", "b", true),
+        ("slack", "a", "b", false),
+        ("slack", "a", "a", true),
+        ("figma", "a", "b", false),
+        (
+            "notion",
+            "97ab1d5c-5ca9-40d5-822b-217768365e3b",
+            "97ab1d5c-5ca9-40d5-822b-217768365e3b",
+            true,
+        ),
+    ] {
+        let a = shared_source(&mut db, "a", service, "account", first);
+        let b = shared_source(&mut db, "b", service, "account", second);
+        let matched:bool=db.query_row(&format!("{INPUTS} SELECT EXISTS(SELECT 1 FROM inputs a JOIN inputs b ON a.shared_key=b.shared_key WHERE a.id=?1 AND b.id=?2)"),params![a,b],|r|r.get(0)).unwrap();
+        assert_eq!(matched, shares, "{service}");
+    }
+    let calendar = action(
+        &mut db,
+        json!({"kind":"saveSource","organization":"a","name":"Agenda","service":"calendar","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"today","account":"account","target":"","place":""}),
+    );
+    let id = calendar["id"].as_str().unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+    ingest_on(&mut db,"a",id,&json!({"events":[{"calendarId":"a","eventId":"meeting","summary":"Event","start":{"date":day.to_string()}}]}),day).unwrap();
+    let row:(bool,bool)=db.query_row(&format!("{INPUTS} SELECT shared_key IS NULL, EXISTS(SELECT 1 FROM inbox_calendar_snapshot WHERE day=?2) FROM inputs WHERE id=?1"),params![id,day.to_string()],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(row, (true, true));
+    let snapshot: bool = db
+        .query_row(
+            &format!("{CLASSIFIED} SELECT snapshot FROM classified WHERE source=?5"),
+            params!["a", "", true, day.to_string(), id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(snapshot);
+    assert_eq!(
+        action(&mut db, json!({"kind":"summary","organization":"a"})),
+        json!([])
+    );
+    for (i, (service, target, score, bucket)) in [
+        ("slack", "", 60, "normal"),
+        ("slack", "", 61, "important"),
+        ("slack", "room", 60, "important"),
+        ("slack", "room", 59, "normal"),
+        ("gmail", "", 85, "service_impact"),
+        ("generic", "", 60, "important"),
+        ("telegram", "", 59, "normal"),
+        ("figma", "file", 60, "important"),
+        (
+            "notion",
+            "97ab1d5c-5ca9-40d5-822b-217768365e3b",
+            59,
+            "normal",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let org = format!("org{i}");
+        let id = shared_source(&mut db, &org, service, "account", target);
+        db.execute("INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?,'one','','Title','','','',0,0)",[id]).unwrap();
+        db.execute(
+            "INSERT INTO inbox_analysis(notice_id,fingerprint,result) VALUES(?,?,?)",
+            params![
+                db.last_insert_rowid(),
+                "item",
+                json!({"score":score,"label":"service_impact","reply":false}).to_string()
+            ],
+        )
+        .unwrap();
+        assert_eq!(notices(&mut db, &org)[0]["bucket"], bucket);
+    }
+}
+
+#[test]
+fn only_registered_sources_use_default_traits_and_do_not_share_by_default() {
+    let (_dir, mut db) = profile();
+    let save = |service: &str| json!({"kind":"saveSource","organization":"org","name":"Example","service":service,"connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"read","target":"","place":""});
+    assert!(dispatch(
+        &mut db,
+        serde_json::from_value(save("missing-service")).unwrap()
+    )
+    .is_err());
+    let id = action(&mut db, save("open-meteo"))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        super::model::source(&db, "org", &id).unwrap().service,
+        "open-meteo"
+    );
 }

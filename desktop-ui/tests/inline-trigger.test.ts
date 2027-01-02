@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import test from "node:test";
+import { computedStyles } from "../../tests/support/ui.mjs";
+import { findTrigger, rankByName, replaceTrigger } from "../src/lib/inline-trigger.ts";
+
+const at = (text: string) => findTrigger(text.replace("|", ""), text.indexOf("|"), "/@");
+
+test("a trigger opens on the word right before the caret, wherever the caret is", () => {
+  assert.deepEqual(at("/co|"), { char: "/", query: "co", start: 0, end: 3, leading: true });
+  assert.deepEqual(at("fix it then /co| later"), {
+    char: "/",
+    query: "co",
+    start: 12,
+    end: 15,
+    leading: false,
+  });
+  assert.equal(at("ask @re| about this")?.query, "re");
+  assert.equal(at("line one\n@|")?.char, "@");
+  assert.equal(at("  /he|")?.leading, true);
+});
+
+test("paths, addresses and finished words do not open a list", () => {
+  assert.equal(at("see src/lib|"), null);
+  assert.equal(at("open https://example.test|"), null);
+  assert.equal(at("mail a@b|"), null);
+  assert.equal(at("/done |"), null);
+  assert.equal(at("@{Review Lead}|"), null);
+  assert.equal(at("plain|"), null);
+});
+
+test("picking replaces only the trigger word and leaves the rest of the draft", () => {
+  const text = "fix it then /co later";
+  const trigger = findTrigger(text, 15, "/");
+  assert.ok(trigger);
+  assert.deepEqual(replaceTrigger(text, trigger, "/code-review"), {
+    text: "fix it then /code-review later",
+    caret: 25,
+  });
+  assert.deepEqual(replaceTrigger(text, trigger, ""), { text: "fix it then later", caret: 12 });
+  const end = findTrigger("ask @re", 7, "@");
+  assert.ok(end);
+  assert.deepEqual(replaceTrigger("ask @re", end, "@Reviewer"), {
+    text: "ask @Reviewer ",
+    caret: 14,
+  });
+});
+
+test("names that start with the query come first, then names that contain it, then the rest", () => {
+  const items = ["journal", "create", "code-review", "mcp", "decode"].map((name) => ({ name }));
+  assert.deepEqual(
+    rankByName(items, "co", (item) => item.name).map((item) => item.name),
+    ["code-review", "decode", "journal", "create", "mcp"],
+  );
+  assert.deepEqual(
+    rankByName(items, "", (item) => item.name),
+    items,
+  );
+});
+
+test("a list row is one compact line, taller only for touch", async (t) => {
+  const style = await computedStyles(
+    t,
+    `<div class="slash-menu"><button id="row" class="inline-option" role="option"></button></div>
+    <div class="slash-menu" data-touch><button id="touch" class="inline-option" role="option"></button></div>`,
+    resolve(import.meta.dirname, "../src/components/inline-menu.css"),
+  );
+  assert.equal(style("#row").height, "32px");
+  assert.equal(style("#row").minHeight, "0px");
+  assert.equal(style("#touch").height, "44px");
+});

@@ -16,7 +16,7 @@ fn at(day: u32, hour: u32) -> i64 {
 }
 fn seed(db: &Connection, thread: &str, day: u32, hour: u32, words: &str) {
     db.execute(
-        "INSERT INTO messages(thread,role,body)VALUES(?,'user',?)",
+        "INSERT INTO messages(thread_id,role,body)VALUES(?,'user',?)",
         params![thread, words],
     )
     .unwrap();
@@ -26,7 +26,7 @@ fn seed(db: &Connection, thread: &str, day: u32, hour: u32, words: &str) {
 fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_organization() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org'),('q','project','Q','org'),('today:org','today','Today','org'),('today:other','today','Today','other');INSERT INTO threads(id,space,title) VALUES('t','p','T'),('u','q','U'),('v','p','V'),('today-a','today:org','A'),('today-b','today:other','B');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org'),('q','project','Q','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('u','q','U'),('v','p','V'),('today-a','today','A'),('today-b','today','B');").unwrap();
     for (i, day) in [1, 2, 3].into_iter().enumerate() {
         for (request, hour, thread) in [
             ("prepare daily finance summary", 9, "t"),
@@ -93,11 +93,10 @@ fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_
 fn global_today_can_select_an_org_while_scoped_threads_keep_their_own_identity() {
     let temp = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(temp.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','corp'),('today:corp','today','Today','corp');INSERT INTO threads(id,space,title) VALUES('global','today','Today'),('work','p','Project'),('corp-today','today:corp','Today')").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','corp');INSERT INTO threads(id,space_id,title) VALUES('global','today','Today'),('work','p','Project')").unwrap();
     assert!(validate_context(&db, "personal", "global", None).is_ok());
     assert!(validate_context(&db, "personal", "global", Some("p")).is_err());
     assert!(validate_context(&db, "personal", "work", Some("p")).is_err());
-    assert!(validate_context(&db, "personal", "corp-today", None).is_err());
     assert!(validate_context(&db, "corp", "work", Some("p")).is_ok());
 }
 
@@ -106,8 +105,7 @@ fn a_selected_routine_opens_a_prefilled_editor_without_saving_plain_text() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(
-        "INSERT INTO spaces(id,kind,name,org) VALUES('today:o','today','Today','o');
-    INSERT INTO threads(id,space,title) VALUES('day','today:o','A');
+        "INSERT INTO threads(id,space_id,title) VALUES('day','today','A');
     INSERT INTO today_proposals(id,org,title,state) VALUES(9,'o','Daily report','pending');
     INSERT INTO proposal_data VALUES(9,'o','routine','fp','[]','[]');",
     )
@@ -127,18 +125,18 @@ fn a_selected_routine_opens_a_prefilled_editor_without_saving_plain_text() {
 #[test]
 fn approved_skills_scripts_and_bot_proposals_use_real_stores_only_once() {
     let home = tempfile::tempdir().unwrap();
-    let db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today'); DROP TABLE proposal_details; DROP TABLE runner_returns;").unwrap();
-    let upgraded = tempfile::tempdir().unwrap();
-    let snapshot = upgraded.path().join("workspace.sqlite3");
-    db.execute("VACUUM INTO ?", [snapshot.to_str().unwrap()])
-        .unwrap();
+    let db = crate::test_support::legacy_database(home.path());
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
+        INSERT INTO threads(id,space,title) VALUES('day','today','Today');
+        DROP TABLE proposal_details; DROP TABLE runner_returns;",
+    )
+    .unwrap();
     drop(db);
-    let home = upgraded;
     let mut db = crate::workspace::model::database(home.path()).unwrap();
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM threads WHERE id='day' AND space='today' AND archived=0",
+            "SELECT count(*) FROM threads WHERE id='day' AND space_id='today' AND archived=0",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -203,8 +201,19 @@ fn approved_skills_scripts_and_bot_proposals_use_real_stores_only_once() {
         if kind == "script" {
             assert!(!home.path().join("studio/scripts/repeat-2").exists());
         }
-        let result = decide(&mut db, &org, "day", id, "save", "claude", &[]).unwrap();
+        let action = super::super::Action::DecideSuggestion {
+            thread: "day".into(),
+            id,
+            decision: "save".into(),
+            runner: "claude".into(),
+        };
+        let parse = super::super::wire::parser(&action);
+        let result = super::super::dispatch(&mut db, &org, action).unwrap();
         assert_eq!(result["state"], "saved");
+        assert_eq!(
+            serde_json::to_value(parse(result.clone()).unwrap()).unwrap(),
+            result
+        );
         decide(&mut db, &org, "day", id, "save", "claude", &[]).unwrap();
         match kind {
             "skill" => assert!(std::fs::read_to_string(
@@ -271,7 +280,7 @@ fn global_briefing_ends_in_five_visible_text_choices_without_cards() {
     )
     .unwrap();
     let mut db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today');")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('day','today','Today');")
         .unwrap();
     for id in 1..=8 {
         let org = if id == 8 { "private" } else { "personal" };
@@ -326,7 +335,7 @@ fn global_briefing_ends_in_five_visible_text_choices_without_cards() {
 fn negative_judgments_do_not_create_and_hidden_requests_are_never_rejudged() {
     let home = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T'),('day','today','D');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('day','today','D');").unwrap();
     for day in 1..=3 {
         seed(&db, "t", day, 9, "collect report totals");
     }
@@ -356,7 +365,7 @@ fn light_tier_judges_today_evidence_and_names_the_proposal() {
         .write("onboarding", &json!({"runner":"claude"}))
         .unwrap();
     profile.write("preferences",&json!({"tierRunners":{"light":"codex"},"tiers":{"light":{"codex":{"model":"test-fast","effort":"low"}}}})).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today');")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('day','today','Today');")
         .unwrap();
     for day in 1..=3 {
         seed(
@@ -374,6 +383,10 @@ fn light_tier_judges_today_evidence_and_names_the_proposal() {
         assert!(ctx.agent.is_none());
         assert!(!ctx.prompt.contains("contact@example.invalid"));
         assert_eq!(ctx.prompt.matches("compile report totals").count(),3);
+        let (instructions, data) = ctx.prompt.rsplit_once("\n\n").unwrap();
+        assert!(instructions.is_ascii(), "{instructions}");
+        assert!(instructions.contains("the language named by language"));
+        assert_eq!(serde_json::from_str::<Value>(data).unwrap()["language"], "en");
         Ok(json!({"same":true,"reason":"같은 집계","title":"월별 합계","summary":"자료를 모아 합산합니다.","procedure":"목록의 총액을 집계하세요."}).to_string())
     })).unwrap();
     let proposals = pending(&db, "personal", &[]).unwrap();
@@ -384,7 +397,7 @@ fn light_tier_judges_today_evidence_and_names_the_proposal() {
 fn p78_a10_previous_automatic_entries_are_excluded_from_candidates() {
     let root = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T')").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T')").unwrap();
     for day in 1..=3 {
         let request = uuid::Uuid::new_v4().to_string();
         db.execute(
@@ -392,7 +405,7 @@ fn p78_a10_previous_automatic_entries_are_excluded_from_candidates() {
             [&request],
         )
         .unwrap();
-        db.execute("INSERT INTO messages(thread,role,body,request)VALUES('t','user','Continue the prior request',?)",[&request]).unwrap();
+        db.execute("INSERT INTO messages(thread_id,role,body,request)VALUES('t','user','Continue the prior request',?)",[&request]).unwrap();
         db.execute(
             "INSERT INTO proposal_activity VALUES(?,?)",
             params![db.last_insert_rowid(), at(day, 9)],
@@ -413,7 +426,7 @@ fn long_prompt(opening: &str, day: u32) -> String {
 fn long_prompts_that_open_with_the_same_intent_are_grouped_and_unrelated_ones_are_not() {
     let home = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T');").unwrap();
     let openings = [
         "주간 광고 성과 리포트를 정리해서 표로 만들어줘",
         "주간 광고 성과 리포트 정리해서 표로 만들어줘 부탁해",
@@ -458,7 +471,7 @@ fn judgments(db: &Connection) -> Vec<(String, Value)> {
 fn judge_errors_refusals_and_invalid_replies_are_logged_as_json_records() {
     let home = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T');").unwrap();
     for day in 1..=3 {
         seed(&db, "t", day, 8, "collect report totals");
         seed(&db, "t", day, 12, "translate product manual pages");
@@ -520,4 +533,159 @@ fn the_judgment_log_keeps_only_the_latest_two_hundred_records() {
         )
         .unwrap());
     assert!(!oldest.is_empty());
+}
+
+#[test]
+fn s5_proposals_remain_claimed_after_a_westward_date_change() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');
+        INSERT INTO threads(id,space_id,title) VALUES('t','p','Project');
+        INSERT INTO proposal_scan(org,day) VALUES('org','2026-12-09');",
+    )
+    .unwrap();
+    for day in 4..=6 {
+        seed(&db, "t", day, 9, "review duplicate database invoices");
+    }
+    tick_with(&mut db, at(8, 8), |_| {
+        panic!("a previous date must not use another call")
+    })
+    .unwrap();
+    let last = db
+        .query_row("SELECT day FROM proposal_scan WHERE org='org'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap();
+    assert_eq!(last, "2026-12-09");
+}
+
+#[test]
+fn intent_strips_particles_only_after_a_long_enough_stem() {
+    assert_eq!(
+        intent(&[
+            "프로젝트에서".into(),
+            "프로젝트를".into(),
+            "집에".into(),
+            "status".into()
+        ]),
+        BTreeSet::from([
+            "프로젝트".to_string(),
+            "집에".to_string(),
+            "status".to_string()
+        ])
+    );
+}
+
+#[test]
+fn improvements_reserve_discovery_and_a_full_org_does_not_block_another() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','P','a'),('q','project','Q','b');
+    INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('u','q','U');").unwrap();
+    for day in 1..=3 {
+        for thread in ["t", "u"] {
+            seed(&db, thread, day, 9, "review duplicate database invoices");
+        }
+    }
+    for id in 1..=3 {
+        let item = Improvement {
+            org: "a",
+            day: "2026-12-04",
+            id,
+            space: "p",
+            title: "Improve",
+            procedure: "Check",
+            message: id + 100,
+        };
+        assert_eq!(surface_improvement(&db, &item).unwrap(), id <= 2);
+    }
+    scan_day(&mut db, at(4, 8)).unwrap();
+    assert_eq!(pending(&db, "a", &[]).unwrap().len(), 3);
+    assert_eq!(pending(&db, "b", &[]).unwrap().len(), 1);
+    db.execute("DELETE FROM proposal_scan WHERE org='a'", [])
+        .unwrap();
+    scan_day(&mut db, at(4, 9)).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM proposal_scan WHERE org='a'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn full_daily_scan_in_one_org_leaves_the_next_org_available() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','P','a'),('q','project','Q','b');
+    INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('u','q','U');").unwrap();
+    for day in 1..=3 {
+        seed(&db, "u", day, 9, "review duplicate database invoices");
+        for request in [
+            "prepare daily finance summary",
+            "review duplicate database invoices",
+            "polish landing page introduction",
+        ] {
+            seed(&db, "t", day, 9, request);
+        }
+    }
+    scan_day(&mut db, at(4, 8)).unwrap();
+    assert_eq!(pending(&db, "a", &[]).unwrap().len(), 3);
+    assert_eq!(pending(&db, "b", &[]).unwrap().len(), 1);
+}
+
+#[test]
+fn overview_filters_before_paging_and_dismiss_requires_visible_pending_state() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    for id in 1..=9 {
+        let org = if id == 9 { "private" } else { "personal" };
+        let spaces = if id == 8 {
+            json!(["hidden"])
+        } else {
+            json!([])
+        };
+        db.execute(
+            "INSERT INTO today_proposals VALUES(?,?,?,'pending')",
+            params![id, org, format!("Report {id}")],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO proposal_data VALUES(?,?,'routine',?,?,'[]')",
+            params![id, org, id.to_string(), spaces.to_string()],
+        )
+        .unwrap();
+    }
+    let orgs = ["private".to_owned()];
+    let bots = ["hidden".to_owned()];
+    let items = pending_overview(&db, None, &orgs, &bots).unwrap();
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![7, 6, 5, 4, 3, 2, 1]
+    );
+    assert_eq!(
+        brief_items(&db, None, &orgs, &bots, false).unwrap().len(),
+        5
+    );
+    let action = super::super::Action::DismissSuggestion { id: 7 };
+    let org = super::super::proposal_org(&db, "all".into(), &action).unwrap();
+    assert_eq!(org, "personal");
+    assert!(dismiss(&mut db, "private", 7, &[]).is_err());
+    assert!(dismiss(&mut db, &org, 8, &bots).is_err());
+    assert_eq!(
+        super::super::dispatch(&mut db, &org, action).unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        db.query_row("SELECT state FROM today_proposals WHERE id=7", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "dismissed"
+    );
+    assert!(dismiss(&mut db, &org, 7, &[]).is_err());
 }

@@ -10,7 +10,12 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     }
     match word(args, "action").as_str() {
         "" | "list" => {
-            let sessions = crate::external_logs::list(ctx.root, &scope.space)?;
+            let mut sessions = crate::external_logs::list(ctx.root, &scope.space)?;
+            for session in &mut sessions {
+                if let Some(Value::String(error)) = session.get_mut("error") {
+                    *error = crate::external_logs::tool_error(std::mem::take(error));
+                }
+            }
             Ok(json!({
                 "projectId": scope.space,
                 "sessions": sessions,
@@ -128,13 +133,23 @@ fn import(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
             "imported": true,
         }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let (name, space) = (&scope.name, &scope.space);
     approval::ask(
         ctx,
         approval::Ask {
             tool: "external",
             call: &call_key,
-            title: format!("외부 대화 가져오기 · {}", scope.name),
-            details: format!("프로젝트: {}\n파일: {canonical_str}", scope.space),
+            title: language.fill(
+                "Import external chat · {name}",
+                "외부 대화 가져오기 · {name}",
+                &[("name", &name)],
+            ),
+            details: language.fill(
+                "Project: {space}\nFile: {canonical_str}",
+                "프로젝트: {space}\n파일: {canonical_str}",
+                &[("space", &space), ("canonical_str", &canonical_str)],
+            ),
             operation: "create",
         },
         None,
@@ -145,7 +160,7 @@ fn ensure_project_external_thread(ctx: &Context, scope: &Scope, thread: &str) ->
     let belongs: bool = ctx
         .db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM external_logs WHERE thread=? AND project=?)",
+            "SELECT EXISTS(SELECT 1 FROM external_logs WHERE thread_id=? AND project_id=?)",
             params![thread, scope.space],
             |r| r.get(0),
         )
@@ -167,7 +182,8 @@ fn sync(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         .filter(|s| !s.is_empty())
         .ok_or("Specify sessionId (or thread) to sync.")?;
     ensure_project_external_thread(ctx, scope, thread)?;
-    let result = crate::external_logs::sync_one(ctx.root, thread)?;
+    let result = crate::external_logs::sync_one(ctx.root, thread)
+        .map_err(crate::external_logs::tool_error)?;
     Ok(json!({
         "projectId": scope.space,
         "thread": thread,

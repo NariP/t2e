@@ -114,8 +114,8 @@ fn user_messages_are_observed_once_in_their_own_project() {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','project','One','one'),('b','project','Two','two');
-        INSERT INTO threads(id,space,title) VALUES('t','a','test'),('x','b','foreign');
-        INSERT INTO messages(thread,role,body) VALUES('t','user','Run checks'),('t','user','Run  checks'),
+        INSERT INTO threads(id,space_id,title) VALUES('t','a','test'),('x','b','foreign');
+        INSERT INTO messages(thread_id,role,body) VALUES('t','user','Run checks'),('t','user','Run  checks'),
             ('t','assistant','Run checks'),('x','user','Run checks'),('t','user','Run checks');").unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
     let run = |thread: &str, args: Value, read_only: bool| {
@@ -155,8 +155,8 @@ fn corrections_create_scoped_proposals_and_regressions_recommend_rollback() {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','One','one');
-        INSERT INTO threads(id,space,title) VALUES('t','b','test');
-        INSERT INTO messages(thread,role,body) VALUES('t','user','Keep responses brief'),('t','user','Check the results');").unwrap();
+        INSERT INTO threads(id,space_id,title) VALUES('t','b','test');
+        INSERT INTO messages(thread_id,role,body) VALUES('t','user','Keep responses brief'),('t','user','Check the results');").unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
     let run = |args: Value| {
         super::super::call(
@@ -198,7 +198,8 @@ fn corrections_create_scoped_proposals_and_regressions_recommend_rollback() {
 }
 
 #[test]
-fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files() {
+fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files_in_the_display_language() {
+    use crate::language::{pretend_system_language, Language};
     let profile = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let mut db = database(profile.path()).unwrap();
@@ -259,10 +260,22 @@ fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files() {
         .as_str()
         .unwrap()
         .contains("without asking"));
-    let preview = read("share-preview", json!({}));
-    let block = preview["offer"]["show"].as_str().unwrap();
-    let options_shown: Value = serde_json::from_str(block.lines().nth(1).unwrap()).unwrap();
-    let labels: Vec<_> = options_shown["options"]
+    let add = |name: &str, token: Value| {
+        call(
+            json!({"action":"add","from":"claude","scope":"project","folder":format!(".claude/skills:{name}"),"confirmToken":token}),
+            false,
+        )
+    };
+    let offered_in = |language: Language| {
+        pretend_system_language(language);
+        let preview = read("share-preview", json!({}));
+        let block = preview["offer"]["show"].as_str().unwrap();
+        let shown: Value = serde_json::from_str(block.lines().nth(1).unwrap()).unwrap();
+        let asked = add("share-preview", Value::Null);
+        (shown["options"].clone(), asked["approvalRequired"].clone())
+    };
+    let (options_shown, approval) = offered_in(Language::Korean);
+    let labels: Vec<_> = options_shown
         .as_array()
         .unwrap()
         .iter()
@@ -272,21 +285,40 @@ fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files() {
         labels,
         [("reply", "이번만 쓰기"), ("reply", "Gemini에 추가")]
     );
-    assert!(read("share-preview", json!({"use":"once"}))["offer"].is_null());
-
-    let add = |name: &str, token: Value| {
-        call(
-            json!({"action":"add","from":"claude","scope":"project","folder":format!(".claude/skills:{name}"),"confirmToken":token}),
-            false,
-        )
-    };
-    let asked = add("share-preview", Value::Null);
-    let approval = &asked["approvalRequired"];
+    assert_eq!(
+        options_shown[0]["prompt"],
+        "share-preview 스킬을 이번만 써서 이어서 해 줘."
+    );
+    assert_eq!(approval["title"], "스킬 추가 · share-preview");
     let details = approval["details"].as_str().unwrap();
     assert!(
-        details.contains("scripts/preview.py") && details.contains("Gemini"),
-        "{asked}"
+        details.starts_with(
+            "share-preview 스킬을 Claude에서 Gemini로 복사해요. 원본은 그대로 둬요.\n파일 2개 · "
+        ),
+        "{details}"
     );
+    let (options_shown, approval) = offered_in(Language::English);
+    assert_eq!(options_shown[0]["label"], "Use once");
+    assert_eq!(
+        options_shown[0]["prompt"],
+        "Use the share-preview skill just this once and continue."
+    );
+    assert_eq!(options_shown[1]["label"], "Add to Gemini");
+    assert_eq!(
+        options_shown[1]["prompt"],
+        "Add the share-preview skill to Gemini and continue."
+    );
+    assert_eq!(approval["title"], "Add skill · share-preview");
+    let details = approval["details"].as_str().unwrap();
+    assert!(
+        details.starts_with("Copies the share-preview skill from Claude to Gemini. The original stays as it is.\n2 files · "),
+        "{details}"
+    );
+    assert!(
+        details.contains("scripts/preview.py") && details.contains("Gemini"),
+        "{approval}"
+    );
+    assert!(read("share-preview", json!({"use":"once"}))["offer"].is_null());
     let target = folder.path().join(".gemini/skills/share-preview");
     assert!(!target.exists());
     let token = approval["token"].clone();

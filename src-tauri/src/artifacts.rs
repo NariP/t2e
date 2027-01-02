@@ -1,8 +1,11 @@
+pub use store::peer;
 pub mod google;
 pub mod mcp;
 pub mod oci;
+pub mod services;
 mod store;
 pub mod telegram;
+pub(super) use telegram as phone_transport;
 pub mod templates;
 pub use store::execution::{
     public_host, send_http, unconfirmed, HttpAction, NEEDS_CONFIRMATION, UNCONFIRMED,
@@ -10,7 +13,8 @@ pub use store::execution::{
 pub use store::git::{at_commit, at_commit_at, InstallPreview};
 pub use store::weather;
 pub(crate) use store::workflow_definition;
-pub use store::{engine, manifest, market, script};
+pub(crate) use store::Context as ArtifactContext;
+pub use store::{engine, manifest, market, restore_addon_names, script};
 
 pub(crate) fn require_installed(
     root: &std::path::Path,
@@ -18,25 +22,61 @@ pub(crate) fn require_installed(
     name: &str,
 ) -> Result<(), String> {
     let installed = handle(root, serde_json::json!({"op":"list","context":null}))?;
+    let before_per_language_names = without_per_language_names(bundle);
     if installed.as_array().is_some_and(|items| {
-        items
-            .iter()
-            .any(|item| item["origin"].is_string() && item["bundle"] == *bundle)
+        items.iter().any(|item| {
+            item["origin"].is_string()
+                && (item["bundle"] == *bundle || item["bundle"] == before_per_language_names)
+        })
     }) {
         Ok(())
     } else {
         Err(format!("Install the {name} add-on first."))
     }
 }
+
+fn without_per_language_names(bundle: &serde_json::Value) -> serde_json::Value {
+    let mut bundle = bundle.clone();
+    let Some(manifest) = bundle
+        .get_mut("manifest")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return bundle;
+    };
+    manifest.remove("names");
+    for list in ["panels", "headers"] {
+        let entries = manifest
+            .get_mut(list)
+            .and_then(serde_json::Value::as_array_mut);
+        for entry in entries.into_iter().flatten() {
+            if let Some(entry) = entry.as_object_mut() {
+                entry.remove("titles");
+            }
+        }
+    }
+    bundle
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum ArtifactLibraryReply {
+    Items(Vec<store::Item>),
+    Peers(Vec<peer::PeerSummary>),
+    Item(store::Item),
+    Preview(manifest::Bundle),
+    ExportPath(String),
+}
+
 #[tauri::command]
 pub async fn artifact_library(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     request: serde_json::Value,
-) -> Result<serde_json::Value, String> {
+) -> Result<ArtifactLibraryReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || handle(&path, request))
+    let value = tauri::async_runtime::spawn_blocking(move || handle(&path, request))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 
 pub fn replace_retired(
@@ -44,6 +84,10 @@ pub fn replace_retired(
     templates: &std::path::Path,
 ) -> Result<usize, String> {
     store::replace_retired(root, templates)
+}
+
+pub fn remove_withdrawn(root: &std::path::Path) -> Result<usize, String> {
+    store::remove_withdrawn(root)
 }
 
 pub fn declare_credential_headers(root: &std::path::Path) -> Result<usize, String> {
@@ -135,7 +179,7 @@ pub fn run_local_action(
             return store::execution::send_authenticated(action, Some(&encoded), &[&secret]);
         }
         if action.method == "MTPROTO" {
-            let (_, bytes) = credential.ok_or("Connect a Telegram account first.")?;
+            let (_, bytes) = credential.ok_or("Connect the messaging account first.")?;
             return telegram::collect(&bytes, action);
         }
         if action.oracle_cli {
@@ -191,19 +235,12 @@ pub fn fetch_result(
     }
     let action = HttpAction {
         own_server: true,
-        oracle_cli: false,
-        public_no_credentials: false,
-        url,
         organization: source.organization.clone(),
         connector_id: source.connector.clone(),
         account: source.account.clone(),
         requires_auth,
-        method: "GET",
-        etag: None,
-        body: None,
         auth,
-        response: Default::default(),
-        headers: vec![],
+        ..HttpAction::public_endpoint(url)
     };
     let credential = crate::organizations::connector::connector_secret(
         root,
@@ -244,4 +281,25 @@ pub async fn run_artifact_action(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+impl HttpAction {
+    pub(super) fn public_endpoint(url: url::Url) -> Self {
+        Self {
+            own_server: false,
+            oracle_cli: false,
+            public_no_credentials: false,
+            url,
+            organization: String::new(),
+            connector_id: String::new(),
+            account: None,
+            requires_auth: false,
+            method: "GET",
+            etag: None,
+            body: None,
+            auth: manifest::Auth::Bearer,
+            response: Default::default(),
+            headers: vec![],
+        }
+    }
 }

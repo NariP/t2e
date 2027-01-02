@@ -8,9 +8,9 @@ pub mod renderer_report;
 #[cfg(test)]
 mod tests;
 use crate::onboarding::RunnerId;
-use chrono::{Days, Local, TimeZone};
+use chrono::Days;
 use logs::scan;
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
 use uuid::Uuid;
@@ -18,37 +18,6 @@ type Result<T> = std::result::Result<T, String>;
 use crate::err;
 fn open(root: &Path) -> Result<Connection> {
     crate::workspace::model::database(root)
-}
-pub(crate) fn setup(connection: &mut Connection) -> Result<()> {
-    let db = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event));CREATE INDEX IF NOT EXISTS usage_period ON usage_events(at);CREATE INDEX IF NOT EXISTS usage_session ON usage_events(provider,session,source);CREATE TABLE IF NOT EXISTS usage_limits(provider TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,profile_id,bucket));DROP TABLE IF EXISTS usage_files;CREATE TABLE IF NOT EXISTS usage_cursors(digest TEXT PRIMARY KEY,stamp TEXT NOT NULL,cursor TEXT NOT NULL);").map_err(err)?;
-    let has_profile: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('usage_limits') WHERE name='profile_id')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if !has_profile {
-        db.execute_batch(
-            "ALTER TABLE usage_limits RENAME TO usage_limits_legacy;
-             CREATE TABLE usage_limits(provider TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,profile_id,bucket));
-             INSERT INTO usage_limits(provider,profile_id,bucket,used,reset,seen) SELECT provider,'',bucket,used,reset,seen FROM usage_limits_legacy;
-             DROP TABLE usage_limits_legacy;",
-        )
-        .map_err(err)?;
-    }
-    db.execute_batch(insights::SCHEMA).map_err(err)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_log_meta(
-        provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,
-        profile TEXT NOT NULL,hour INTEGER NOT NULL,long_context INTEGER NOT NULL,
-        PRIMARY KEY(provider,source,event),
-        FOREIGN KEY(provider,source,event) REFERENCES usage_events(provider,source,event) ON DELETE CASCADE
-    );").map_err(err)?;
-    db.commit().map_err(err)?;
-    Ok(())
 }
 #[derive(Default, Clone, Copy)]
 struct Tokens {
@@ -108,7 +77,7 @@ pub(super) fn backfill_null_usd(db: &mut Connection) -> Result<()> {
         .prepare(
             "SELECT e.provider, e.source, e.event, e.model, d.input_tokens, d.output_tokens,
                 d.cache_read_tokens, d.cache_write_tokens
-         FROM usage_events e JOIN usage_details d USING(provider,source,event)
+         FROM usage_events e JOIN usage_details d ON d.event_id=e.id
          WHERE e.usd IS NULL AND d.input_tokens >= 0 AND d.output_tokens >= 0
            AND d.cache_read_tokens >= 0 AND d.cache_write_tokens >= 0",
         )
@@ -188,7 +157,7 @@ fn record(db: &Connection, e: Entry) -> Result<()> {
         .or_else(|| e.tokens.price(model));
     let changed = db
         .execute(
-            "INSERT INTO usage_events VALUES(?,?,?,?,?,?,?,?)
+            "INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES(?,?,?,?,?,?,?,?)
              ON CONFLICT(provider,source,event) DO UPDATE SET tokens=excluded.tokens,usd=excluded.usd
              WHERE excluded.tokens>usage_events.tokens",
             params![
@@ -204,10 +173,10 @@ fn record(db: &Connection, e: Entry) -> Result<()> {
         )
         .map_err(err)?;
     db.execute(
-        "INSERT INTO usage_details(provider,source,event,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens)
-         SELECT provider,source,event,?4,?5,?6,?7,?8,?9 FROM usage_events
+        "INSERT INTO usage_details(event_id,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens)
+         SELECT id,?4,?5,?6,?7,?8,?9 FROM usage_events
          WHERE provider=?1 AND source=?2 AND event=?3 AND tokens=?10
-         ON CONFLICT(provider,source,event) DO UPDATE SET
+         ON CONFLICT(event_id) DO UPDATE SET
             input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,
             cache_read_tokens=excluded.cache_read_tokens,cache_write_tokens=excluded.cache_write_tokens
          WHERE ?11",
@@ -252,7 +221,10 @@ pub(crate) fn record_app(
     raw: &str,
     at: i64,
 ) -> Result<()> {
-    let tx = crate::workspace::model::completion_transaction(db, "실행 사용량을")?;
+    let tx = crate::workspace::model::completion_transaction(
+        db,
+        crate::workspace::model::Saving::RunUsage,
+    )?;
     runner.adapter().record_receipt(&tx, model, raw, at)?;
     tx.commit().map_err(err)
 }
@@ -362,28 +334,21 @@ pub(crate) fn codex_receipt(
 }
 pub(crate) fn capture(root: &Path, runner: RunnerId, model: &str, raw: &str) -> Result<()> {
     let db = open(root)?;
-    record_app(&db, runner, model, raw, chrono::Utc::now().timestamp())
+    record_app(&db, runner, model, raw, crate::clock::moment().timestamp())
 }
-fn period(now: i64) -> Result<i64> {
-    let d = Local
-        .timestamp_opt(now, 0)
-        .single()
+fn period(now: i64, zone: chrono_tz::Tz) -> Result<i64> {
+    let day = crate::clock::day_of(now, zone)
         .ok_or("Invalid clock")?
-        .date_naive()
         .checked_sub_days(Days::new(6))
         .ok_or("Invalid date")?;
-    Local
-        .from_local_datetime(&d.and_time(chrono::NaiveTime::MIN))
-        .earliest()
-        .map(|d| d.timestamp())
-        .ok_or("Invalid local date".into())
+    crate::clock::stamp(day, chrono::NaiveTime::MIN, zone)
 }
 fn report(db: &Connection, now: i64) -> Result<Value> {
     report_for(db, now, true)
 }
 
 fn report_for(db: &Connection, now: i64, include_direct: bool) -> Result<Value> {
-    let since = period(now)?;
+    let since = period(now, crate::clock::zone_for(db))?;
     let mut q = db.prepare(
         "SELECT provider,model,source,SUM(tokens),CASE WHEN COUNT(usd)=COUNT(*) THEN SUM(usd) END
          FROM usage_events e WHERE at BETWEEN ?1 AND ?2 AND (source='app' OR

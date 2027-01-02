@@ -32,6 +32,9 @@ fn fixture() -> Fixture {
             &json!({"organizations":[{"id":"personal","name":"Personal"},{"id":"company","name":"Company"}]}),
         )
         .unwrap();
+    ProfileRoot(profile.path().to_path_buf())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     Fixture {
         space: personal,
         marketing,
@@ -86,7 +89,7 @@ fn sharing_waits_for_the_card_and_lets_the_target_project_edit_the_same_original
         &f,
         &f.mine,
         "artifact_share",
-        json!({"artifactId":id,"targets":[{"org":"company","project":f.marketing}]}),
+        json!({"artifactId":id,"targets":[{"org":"company","projectId":f.marketing}]}),
     );
     let ticket = made["ticket"].as_str().unwrap().to_owned();
     assert_eq!(
@@ -175,4 +178,98 @@ fn only_the_owning_organization_can_share_and_a_changed_original_needs_a_new_car
         review(f.profile.path(), &ticket).unwrap()["state"],
         "pending"
     );
+}
+
+#[test]
+fn the_share_card_and_its_outcome_follow_the_display_language() {
+    let f = fixture();
+    let id = workflow(&f);
+    let speak = |language: &str| {
+        ProfileRoot(f.profile.path().to_path_buf())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+    };
+    let share = |targets: Value| {
+        let made = call(
+            &f,
+            &f.mine,
+            "artifact_share",
+            json!({"artifactId":id,"targets":targets}),
+        );
+        made["ticket"].as_str().unwrap().to_owned()
+    };
+    let shown = |ticket: &str| {
+        let card = review(f.profile.path(), ticket).unwrap();
+        json!([
+            card["title"],
+            card["summary"],
+            card["confirmLabel"],
+            card["rows"]
+        ])
+    };
+    speak("en");
+    let english = share(json!([{"org":"company","projectId":f.marketing}]));
+    let name = |id: &str| -> String {
+        f.db.query_row("SELECT name FROM spaces WHERE id=?", [id], |r| r.get(0))
+            .unwrap()
+    };
+    let marketing = name(&f.marketing);
+    assert_eq!(
+        shown(&english),
+        json!([
+            "Share ‘Weekly report’",
+            "Those you share with use and edit the same original. No copy is made.",
+            "Share",
+            [
+                {"label":"Item","value":"Weekly report"},
+                {"label":"Type","value":"Workflow"},
+                {"label":"Share with","value":format!("Company · {marketing}")},
+            ],
+        ])
+    );
+    assert_eq!(
+        commit(f.profile.path(), &english).unwrap()["message"],
+        "Shared ‘Weekly report’ with 1 more place."
+    );
+    speak("ko");
+    let korean = share(json!([{"org":"company"}]));
+    assert_eq!(
+        shown(&korean),
+        json!([
+            "‘Weekly report’ 공유",
+            "공유 대상은 같은 원본을 그대로 쓰고 고칠 수 있어요. 복사본은 만들지 않아요.",
+            "공유",
+            [
+                {"label":"항목","value":"Weekly report"},
+                {"label":"종류","value":"워크플로"},
+                {"label":"공유 대상","value":"Company 전체"},
+            ],
+        ])
+    );
+    assert_eq!(
+        commit(f.profile.path(), &korean).unwrap()["message"],
+        "‘Weekly report’을(를) 1곳에 더 공유했어요."
+    );
+}
+
+#[test]
+fn core_pack_lookup_card() {
+    let f = fixture();
+    let id = workflow(&f);
+    crate::language::enable_pack(
+        f.profile.path(),
+        json!({
+            "Share ‘{name}’":"{name} · ShareJP",
+            "Workflow":"FlowJP"
+        }),
+    );
+    let made = call(
+        &f,
+        &f.mine,
+        "artifact_share",
+        json!({"artifactId":id,"targets":[{"org":"company"}]}),
+    );
+    let card = review(f.profile.path(), made["ticket"].as_str().unwrap()).unwrap();
+    assert_eq!(card["title"], "Weekly report · ShareJP");
+    assert_eq!(card["rows"][1]["value"], "FlowJP");
 }

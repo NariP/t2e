@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { openCaptureSource } from "@/lib/capture-records";
 import { modelLabel } from "@/lib/model-tiers";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import { ChatNext } from "./next";
 import type { Option } from "./next-actions";
 import "../bots.css";
 import { withKeys } from "@/lib/keys";
+import { reviewDecision } from "./review-decision";
 
 export const reviewSchema = z.object({
   verdict: z.enum(["pass", "fix", "unclear"]),
@@ -25,24 +27,28 @@ export const reviewSchema = z.object({
 });
 type Review = z.infer<typeof reviewSchema>;
 
-function reviewChip(review: Review) {
-  if (review.verdict === "unclear") return { tone: "warn", label: "점검 미확인" };
-  if (review.verdict === "pass") return { tone: "ok", label: "통과" };
-  if (review.state === "decide") return { tone: "err", label: "결정 필요" };
-  return { tone: "warn", label: `고칠 것 ${review.issues.length}` };
+function reviewChip(t: Text, review: Review) {
+  if (review.verdict === "unclear")
+    return { tone: "warn", label: t("Review unconfirmed", "점검 미확인") };
+  if (review.verdict === "pass") return { tone: "ok", label: t("Passed", "통과") };
+  if (review.state === "decide") return { tone: "err", label: t("Decision needed", "결정 필요") };
+  return {
+    tone: "warn",
+    label: t("To fix {count}", "고칠 것 {count}", { count: review.issues.length }),
+  };
 }
-function reviewChoices(review: Review): Option[] {
+function reviewChoices(t: Text, review: Review): Option[] {
   const stop: Option = {
     type: "reply",
-    label: "여기서 멈추기",
-    prompt: `이 설계는 여기서 멈춰 줘. 구현은 맡기지 마. (설계 작업 ${review.design})`,
+    label: t("Stop here", "여기서 멈추기"),
+    prompt: reviewDecision(review.design, "stop"),
   };
   if (review.verdict === "unclear" && review.state === "unclear") {
     return [
       {
         type: "reply",
-        label: "점검 없이 진행",
-        prompt: `이번 설계는 점검 없이 진행해 줘. 완성된 설계에 따라 구현을 맡겨 줘. (설계 작업 ${review.design})`,
+        label: t("Continue without review", "점검 없이 진행"),
+        prompt: reviewDecision(review.design, "without_review"),
       },
       stop,
     ];
@@ -51,13 +57,13 @@ function reviewChoices(review: Review): Option[] {
   return [
     {
       type: "reply",
-      label: "남은 것도 반영해서 진행",
-      prompt: `설계 점검에서 남은 것도 반영해서 구현을 맡겨 줘. (설계 작업 ${review.design})`,
+      label: t("Continue with the rest applied", "남은 것도 반영해서 진행"),
+      prompt: reviewDecision(review.design, "apply_rest"),
     },
     {
       type: "reply",
-      label: "이번엔 빼고 진행",
-      prompt: `설계 점검에서 남은 것은 이번엔 빼고 설계대로 구현을 맡겨 줘. (설계 작업 ${review.design})`,
+      label: t("Continue without them this time", "이번엔 빼고 진행"),
+      prompt: reviewDecision(review.design, "omit_rest"),
     },
     stop,
   ];
@@ -69,15 +75,22 @@ export function ChatReview({
   messageId,
   canExecute,
 }: { review: Review; sessionId: string; messageId: string; canExecute: boolean }) {
-  const choices = reviewChoices(review);
-  const chip = reviewChip(review);
+  const t = useText();
+  const choices = reviewChoices(t, review);
+  const chip = reviewChip(t, review);
   const title = review.title.replace(/^.*? · /, "");
   return (
-    <section className="chat-block review-card" aria-label="설계 점검 결과">
+    <section
+      className="chat-block review-card"
+      aria-label={t("Design review result", "설계 점검 결과")}
+    >
       <header>
         <span className={`review-chip is-${chip.tone}`}>{chip.label}</span>
-        {review.model && <span className="bot-task-model">{modelLabel(review.model)}</span>}
-        <small>설계 점검 · {review.round}차</small>
+        {review.model && <span className="bot-task-model">{modelLabel(review.model, t)}</span>}
+        <small>
+          {t("Design review", "설계 점검")} ·{" "}
+          {t("Round {round}", "{round}차", { round: review.round })}
+        </small>
       </header>
       {title && <h4>{title}</h4>}
       {review.summary && <p className="review-summary">{review.summary}</p>}
@@ -107,7 +120,7 @@ export function ChatReview({
           variant="ghost"
           onClick={() => openCaptureSource({ sessionId: review.review, messageId: "" })}
         >
-          점검 대화 열기
+          {t("Open review chat", "점검 대화 열기")}
         </Button>
         <Button
           type="button"
@@ -115,7 +128,7 @@ export function ChatReview({
           variant="ghost"
           onClick={() => openCaptureSource({ sessionId: review.design, messageId: "" })}
         >
-          설계 대화 열기
+          {t("Open design chat", "설계 대화 열기")}
         </Button>
       </div>
     </section>

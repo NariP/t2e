@@ -20,7 +20,7 @@ pub(super) fn approve(
             result["prompt"] = json!(data["evidence"][0]["text"].as_str().unwrap_or(&title));
         }
         Some("bot") => {
-            let mut q=db.prepare("SELECT s.id FROM spaces s JOIN proposal_data d ON d.id=? WHERE s.org=? AND s.kind='project' AND s.connected=1 AND s.id IN(SELECT value FROM json_each(d.spaces))").map_err(err)?;
+            let mut q=db.prepare("SELECT s.id FROM spaces s JOIN proposal_data d ON d.proposal_id=? WHERE s.org=? AND s.kind='project' AND s.connected=1 AND s.id IN(SELECT value FROM json_each(d.spaces))").map_err(err)?;
             let projects = q
                 .query_map(params![id, org], |r| r.get(0))
                 .map_err(err)?
@@ -53,11 +53,7 @@ pub(super) fn approve(
             let body = proposal["show"]
                 .as_str()
                 .ok_or("Bot proposal unavailable.")?;
-            db.execute(
-                "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-                params![thread, body],
-            )
-            .map_err(err)?;
+            crate::workspace::messages::append_assistant(db, thread, body).map_err(err)?;
             result["bot"] = proposal["id"].clone();
         }
         Some("skill") => {
@@ -73,6 +69,19 @@ pub(super) fn approve(
             )
             .map_err(err)?;
             crate::external_logs::skills::handle(&profile, None, runner.into(), change)?;
+            let fingerprint: String = db
+                .query_row(
+                    "SELECT fingerprint FROM proposal_data WHERE proposal_id=? AND org=?",
+                    params![id, org],
+                    |row| row.get(0),
+                )
+                .map_err(err)?;
+            if let Some(improvement) = fingerprint
+                .strip_prefix("improvement:")
+                .and_then(|key| key.parse::<i64>().ok())
+            {
+                crate::skill_improvement::mark_applied(db, org, improvement, runner, &name)?;
+            }
         }
         Some("script") => {
             let context = json!({"organization":org});

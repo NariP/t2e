@@ -5,34 +5,6 @@ use url::{Host, Url};
 
 pub(crate) type Result<T> = std::result::Result<T, String>;
 
-pub(crate) const CUSTOM_PROVIDERS_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS custom_providers(
-    id TEXT PRIMARY KEY,
-    label TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    base_url TEXT NOT NULL,
-    default_model TEXT NOT NULL,
-    supports_tools INTEGER NOT NULL,
-    supports_vision INTEGER NOT NULL,
-    supports_code_mode INTEGER NOT NULL,
-    is_local INTEGER NOT NULL,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS custom_provider_profiles(
-    id TEXT PRIMARY KEY,
-    provider_id TEXT NOT NULL REFERENCES custom_providers(id) ON DELETE CASCADE,
-    label TEXT NOT NULL,
-    vault_key_alias TEXT NOT NULL DEFAULT '',
-    org_id TEXT,
-    is_active INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS custom_provider_profiles_active_idx
-    ON custom_provider_profiles(provider_id) WHERE is_active = 1;
-";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ProviderKind {
@@ -212,10 +184,6 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
         Host::Ipv4(v4) => v4.is_loopback(),
         Host::Ipv6(v6) => v6.is_loopback(),
     }
-}
-
-pub(crate) fn ensure_schema(db: &Connection) -> Result<()> {
-    db.execute_batch(CUSTOM_PROVIDERS_SCHEMA).map_err(err)
 }
 
 pub(crate) fn validate_endpoint_url(kind: ProviderKind, raw_url: &str) -> Result<String> {
@@ -438,7 +406,7 @@ pub(crate) fn add_profile(
         .map_err(err)?;
     let is_active = existing_count == 0;
     tx.execute(
-        "INSERT INTO custom_provider_profiles(id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at)
+        "INSERT INTO custom_provider_profiles(id, provider_id, label, vault_key_alias, org, is_active, created_at, updated_at)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             id,
@@ -454,7 +422,7 @@ pub(crate) fn add_profile(
     .map_err(err)?;
     let profile = tx
         .query_row(
-            "SELECT id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at
+            "SELECT id, provider_id, label, vault_key_alias, org AS org_id, is_active, created_at, updated_at
              FROM custom_provider_profiles WHERE id = ?1 AND provider_id = ?2",
             params![id, provider_id],
             row_to_profile,
@@ -471,7 +439,7 @@ pub(crate) fn list_profiles(
     let provider_id = valid_id(provider_id)?;
     let mut stmt = db
         .prepare(
-            "SELECT id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at
+            "SELECT id, provider_id, label, vault_key_alias, org AS org_id, is_active, created_at, updated_at
              FROM custom_provider_profiles WHERE provider_id = ?1 ORDER BY created_at ASC, id ASC",
         )
         .map_err(err)?;
@@ -584,7 +552,7 @@ pub(crate) fn resolve_profile_for_run(
         Some(pinned) => {
             let pid = valid_id(pinned)?;
             db.query_row(
-                "SELECT id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at
+                "SELECT id, provider_id, label, vault_key_alias, org AS org_id, is_active, created_at, updated_at
                  FROM custom_provider_profiles WHERE provider_id = ?1 AND id = ?2",
                 params![provider_id, pid],
                 row_to_profile,
@@ -595,7 +563,7 @@ pub(crate) fn resolve_profile_for_run(
         }
         None => db
             .query_row(
-                "SELECT id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at
+                "SELECT id, provider_id, label, vault_key_alias, org AS org_id, is_active, created_at, updated_at
                  FROM custom_provider_profiles WHERE provider_id = ?1 AND is_active = 1 LIMIT 1",
                 [&provider_id],
                 row_to_profile,
@@ -643,17 +611,6 @@ pub(crate) fn check_capabilities(
 pub(crate) mod tests {
     use super::*;
 
-    fn test_db() -> Connection {
-        let mut db = Connection::open_in_memory().unwrap();
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .unwrap();
-        tx.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        tx.commit().unwrap();
-        ensure_schema(&db).unwrap();
-        db
-    }
-
     #[test]
     fn endpoint_validation_allows_https_and_loopback_http_but_blocks_remote_http_and_private_ssrf()
     {
@@ -696,7 +653,7 @@ pub(crate) mod tests {
 
     #[test]
     fn register_custom_provider_and_profiles_stores_vault_alias_without_raw_secrets() {
-        let mut db = test_db();
+        let (_profile, mut db) = crate::test_support::profile_database();
         let openai = register_provider(
             &mut db,
             NewCustomProvider {
@@ -809,7 +766,7 @@ pub(crate) mod tests {
 
     #[test]
     fn switching_default_profile_does_not_mutate_pinned_running_sessions() {
-        let mut db = test_db();
+        let (_profile, mut db) = crate::test_support::profile_database();
         register_provider(
             &mut db,
             NewCustomProvider {
@@ -871,7 +828,7 @@ pub(crate) mod tests {
 
     #[test]
     fn profile_resolution_enforces_organization_isolation() {
-        let mut db = test_db();
+        let (_profile, mut db) = crate::test_support::profile_database();
         register_provider(
             &mut db,
             NewCustomProvider {
@@ -952,7 +909,7 @@ pub(crate) mod tests {
 
     #[test]
     fn deleting_active_profile_promotes_next_profile_atomically() {
-        let mut db = test_db();
+        let (_profile, mut db) = crate::test_support::profile_database();
         register_provider(
             &mut db,
             NewCustomProvider {

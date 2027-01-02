@@ -4,7 +4,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use std::path::Path;
 
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS peer_reviews(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,selection TEXT NOT NULL,snapshot TEXT NOT NULL,stage TEXT NOT NULL,first_reply TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS peer_reviews_by_thread ON peer_reviews(thread); CREATE TABLE IF NOT EXISTS peer_review_order(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL CHECK(first_reviewer IN ('claude','codex'))); CREATE TABLE IF NOT EXISTS peer_review_pair(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL,second_reviewer TEXT NOT NULL);";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -64,13 +63,9 @@ fn record(
     role: &str,
     answer: &str,
 ) -> Result<(), String> {
-    let tx = super::model::completion_transaction(db, "검토 답변과 진행 상태를")?;
+    let tx = super::model::completion_transaction(db, super::model::Saving::Review)?;
     tx.execute("UPDATE peer_reviews SET stage=?1,first_reply=CASE WHEN ?1='peer' THEN ?2 ELSE first_reply END WHERE request=?3",params![next,answer,key]).map_err(error)?;
-    tx.execute(
-        "INSERT INTO messages(thread,role,body)VALUES(?,?,?)",
-        params![thread, role, answer],
-    )
-    .map_err(error)?;
+    super::messages::append(&tx, thread, role, answer).map_err(error)?;
     tx.commit().map_err(error)
 }
 
@@ -91,11 +86,10 @@ pub fn run(
     if r.request.is_empty() || r.request.len() > 128 {
         return Err("Invalid review request.".into());
     }
-    let lock = thread_lock(root, &r.thread)?;
-    lock.try_lock()
+    let _lock = crate::file_lock::FileLock::try_exclusive(thread_lock(root, &r.thread)?)
         .map_err(|_| "The conversation is running. Wait before starting the review.".to_owned())?;
     let mut db = database(root)?;
-    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.archived=0 AND s.connected=1 AND s.kind='project')",[&r.thread],|v|v.get(0)).map_err(error)?;
+    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.archived=0 AND s.connected=1 AND s.kind='project')",[&r.thread],|v|v.get(0)).map_err(error)?;
     if !active {
         return Err("Choose an active project conversation.".into());
     }
@@ -104,7 +98,7 @@ pub fn run(
     let selected = serde_json::to_string(&r.paths).map_err(error)?;
     let prior: Option<(String, String, String, String, String)> = db
         .query_row(
-            "SELECT thread,selection,stage,snapshot,first_reply FROM peer_reviews WHERE request=?",
+            "SELECT thread_id AS thread,selection,stage,snapshot,first_reply FROM peer_reviews WHERE request=?",
             [&r.request],
             |v| Ok((v.get(0)?, v.get(1)?, v.get(2)?, v.get(3)?, v.get(4)?)),
         )
@@ -137,44 +131,25 @@ pub fn run(
             (Some(first), _) => first,
             (None, Some(second)) => match parse_pref("firstReviewer") {
                 Some(pref) if pref != second => pref,
-                _ => {
-                    if second == RunnerId::Claude {
-                        RunnerId::Codex
-                    } else {
-                        RunnerId::Claude
-                    }
-                }
+                _ => second.definition().first_reviewer,
             },
-            (None, None) => parse_pref("firstReviewer").unwrap_or(RunnerId::Claude),
+            (None, None) => parse_pref("firstReviewer").unwrap_or(RunnerId::ALL[0]),
         };
         let peer_id = match r.second {
             Some(second) if second != initial_id => second,
             Some(_) => return Err("First and second reviewer must be different.".into()),
             None => match parse_pref("secondReviewer") {
                 Some(pref) if pref != initial_id => pref,
-                _ => {
-                    if initial_id == RunnerId::Codex {
-                        RunnerId::Claude
-                    } else {
-                        RunnerId::Codex
-                    }
-                }
+                _ => initial_id.definition().reviewer,
             },
         };
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
-        tx.execute("INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES(?,?,?,?,'first')",params![r.request,r.thread,selected,changes]).map_err(error)?;
-        if matches!(initial_id, RunnerId::Claude | RunnerId::Codex) {
-            tx.execute(
-                "INSERT INTO peer_review_order VALUES(?,?)",
-                params![r.request, initial_id.name()],
-            )
-            .map_err(error)?;
-        }
         tx.execute(
-            "INSERT INTO peer_review_pair VALUES(?,?,?)",
-            params![r.request, initial_id.name(), peer_id.name()],
+            "INSERT INTO peer_reviews(request,thread_id,selection,snapshot,stage,first_reviewer,second_reviewer)
+             VALUES(?,?,?,?,'first',?,?)",
+            params![r.request, r.thread, selected, changes, initial_id.name(), peer_id.name()],
         )
         .map_err(error)?;
         tx.commit().map_err(error)?;
@@ -183,37 +158,18 @@ pub fn run(
     if stage == "complete" {
         return Ok(());
     }
-    let stored_pair: Option<(String, String)> = db
+    let (first_name, second_name): (String, String) = db
         .query_row(
-            "SELECT first_reviewer, second_reviewer FROM peer_review_pair WHERE request=?",
+            "SELECT first_reviewer,second_reviewer FROM peer_reviews WHERE request=?",
             [&r.request],
-            |v| Ok((v.get(0)?, v.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()
         .map_err(error)?;
-    let (initial, peer) = if let Some((first_name, second_name)) = stored_pair {
-        (
-            first_name
-                .parse::<RunnerId>()
-                .map_err(|_| "Invalid review options.".to_owned())?,
-            second_name
-                .parse::<RunnerId>()
-                .map_err(|_| "Invalid review options.".to_owned())?,
-        )
-    } else {
-        let first_codex: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM peer_review_order WHERE request=? AND first_reviewer='codex')",
-                [&r.request],
-                |v| v.get(0),
-            )
-            .map_err(error)?;
-        if first_codex {
-            (RunnerId::Codex, RunnerId::Claude)
-        } else {
-            (RunnerId::Claude, RunnerId::Codex)
-        }
+    let parse = |name: &str| {
+        name.parse::<RunnerId>()
+            .map_err(|_| "Invalid review options.".to_owned())
     };
+    let (initial, peer) = (parse(&first_name)?, parse(&second_name)?);
     for (pending, engine, next) in [("first", initial, "peer"), ("peer", peer, "complete")] {
         let name = engine.adapter().label();
         if stage != pending {

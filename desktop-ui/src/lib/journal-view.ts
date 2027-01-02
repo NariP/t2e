@@ -1,4 +1,5 @@
 import { localDateKey as dateKey } from "./format.ts";
+import { textError } from "./translation.ts";
 export type JournalPeriod = "day" | "week" | "month";
 export type TodoStatus = "todo" | "in-progress" | "waiting" | "done";
 export type JournalEntry = {
@@ -18,6 +19,7 @@ export type JournalEntry = {
   captureState?: "pending" | "ready";
   source?: { sessionId: string; messageId: string; text?: string };
   receipts?: { sessionId: string; messageId: string }[];
+  state?: TodoStatus;
   status?: TodoStatus;
   sourceUrl?: string;
   updatedAt?: string;
@@ -32,7 +34,7 @@ export function periodRange(date: string, period: JournalPeriod) {
     !Number.isFinite(value.getTime()) ||
     dateKey(value) !== date
   )
-    throw new Error("날짜를 확인해 주세요.");
+    throw textError((t) => t("Check the date.", "날짜를 확인해 주세요."));
   const start = new Date(value);
   let end = new Date(value);
   if (period === "week") {
@@ -48,7 +50,8 @@ export function periodRange(date: string, period: JournalPeriod) {
 }
 export function todoStatus(entry: JournalEntry): TodoStatus {
   if (entry.done) return "done";
-  if (entry.status === "in-progress" || entry.status === "waiting") return entry.status;
+  const state = entry.state ?? entry.status;
+  if (state === "in-progress" || state === "waiting") return state;
   return "todo";
 }
 export function inPeriod(entry: JournalEntry, range: { start: string; end: string }) {
@@ -82,7 +85,8 @@ export function setTodoStatus(
   const completion = todoCompletion(entry, status, now, evidence?.trim());
   return {
     ...entry,
-    status,
+    status: undefined,
+    state: status,
     done: status === "done",
     updatedAt: now,
     completedAt: status === "done" ? now : undefined,

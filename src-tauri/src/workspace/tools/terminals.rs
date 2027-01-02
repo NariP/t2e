@@ -4,10 +4,11 @@ use super::{panels, Context, Result, Scope};
 use crate::organizations::terminal_keys::{self, Selection};
 use crate::renderer::terminals::Terminals;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 const READ_BYTES: usize = 16 * 1024;
 
+type Now<'a> = dyn Fn() -> Instant + 'a;
 type Open<'a> = dyn Fn(&Terminals, &Path, &str, &[Selection]) -> Result<String> + 'a;
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
@@ -17,6 +18,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         args,
         Terminals::shared(),
         &|terminals, root, project, keys| terminals.open_project_shell(root, project, keys),
+        &Instant::now,
     )
 }
 
@@ -27,24 +29,19 @@ fn text(args: &Value, key: &str) -> Result<String> {
         .ok_or_else(|| format!("Add {key}."))
 }
 
-fn page(read: &Value) -> Value {
-    let bytes: Vec<u8> = read["bytes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok()))
-        .collect();
+fn page(read: &crate::renderer::terminals::TerminalRead) -> Value {
+    let bytes = &read.bytes;
     let mut cut = bytes.len().min(READ_BYTES);
     while cut < bytes.len() && cut > 0 && bytes[cut] & 0xC0 == 0x80 {
         cut -= 1;
     }
-    let next = read["next"].as_u64().unwrap_or(0) - (bytes.len() - cut) as u64;
+    let next = read.next - (bytes.len() - cut) as u64;
     json!({
         "text": String::from_utf8_lossy(&bytes[..cut]),
         "next": next,
         "more": cut < bytes.len(),
-        "running": read["running"],
-        "reset": read["reset"],
+        "running": read.running,
+        "reset": read.reset,
     })
 }
 
@@ -82,6 +79,7 @@ fn run(
     terminals: &Terminals,
     id: &str,
     args: &Value,
+    now: &Now,
 ) -> Result<Value> {
     let input = text(args, "text")?;
     let command = input.trim_end();
@@ -89,7 +87,7 @@ fn run(
         return Err("Add the command to run as text.".into());
     }
     let wait = std::time::Duration::from_secs(wait_seconds(args));
-    let mut next = terminals.read(id, u64::MAX)?["next"].as_u64().unwrap_or(0);
+    let mut next = terminals.read(id, u64::MAX)?.next;
     let token = uuid::Uuid::new_v4();
     let queued = match build_lock::heavy(command) {
         Some(heavy) => {
@@ -103,33 +101,27 @@ fn run(
         }
     };
     let marker = format!("\x1e{token} ").into_bytes();
-    let deadline = std::time::Instant::now() + wait;
+    let deadline = now() + wait;
     let mut output = Vec::new();
     loop {
         let page = terminals.read(id, next)?;
-        if page["reset"] == true {
+        if page.reset {
             output.clear();
         }
-        output.extend(
-            page["bytes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok())),
-        );
-        next = page["next"].as_u64().unwrap_or(next);
+        output.extend_from_slice(&page.bytes);
+        next = page.next;
         if let Some((end, code)) = finished(&output, &marker) {
             return Ok(
                 json!({"done":true,"timedOut":false,"exitCode":code,"tail":tail(&output[..end]),"next":next}),
             );
         }
-        if page["running"] != true {
+        if !page.running {
             return Ok(
                 json!({"done":false,"running":false,"timedOut":false,"exitCode":null,"tail":tail(&output),"next":next,
                 "note":"The shell ended before the command finished."}),
             );
         }
-        if std::time::Instant::now() >= deadline {
+        if now() >= deadline {
             let mut result = json!({"done":false,"running":true,"timedOut":true,"exitCode":null,"tail":tail(&output),"next":next,"note":STILL_RUNNING});
             if queued["queued"] == true {
                 result["queued"] = json!(true);
@@ -150,6 +142,7 @@ pub(super) fn call_with(
     args: &Value,
     terminals: &Terminals,
     open: &Open,
+    now: &Now,
 ) -> Result<Value> {
     if !scope.project {
         return Err("Terminals belong to a project conversation.".into());
@@ -197,7 +190,7 @@ pub(super) fn call_with(
                     terminals.write(&id, &input)?;
                     Ok(json!({"written": true}))
                 }
-                "run" => run(ctx, project, terminals, &id, args),
+                "run" => run(ctx, project, terminals, &id, args, now),
                 "close" => {
                     terminals.close(&id)?;
                     Ok(json!({"closed": true}))

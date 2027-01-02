@@ -1,0 +1,107 @@
+[
+  {
+    "file": "artifacts/google.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM secrets WHERE id=?1)",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "browser/chrome_import/mod.rs",
+    "sql": "SELECT CAST(value AS INTEGER) FROM meta WHERE key='version'",
+    "database": "Chrome Cookies"
+  },
+  {
+    "file": "browser/chrome_import/mod.rs",
+    "sql": "SELECT host_key,name,value,encrypted_value,path,expires_utc,has_expires,is_secure,is_httponly,samesite,top_frame_site_key FROM cookies",
+    "database": "Chrome Cookies"
+  },
+  {
+    "file": "browser/chrome_import/mod.rs",
+    "sql": "SELECT host_key,name,value,encrypted_value,path,expires_utc,has_expires,is_secure,is_httponly,samesite,'' FROM cookies",
+    "database": "Chrome Cookies"
+  },
+  {
+    "file": "browser/forms/mod.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM secrets WHERE id=?1)",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "INSERT INTO browser_logins(id,org,origin,label) VALUES(?,?,?,?)",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "SELECT id,label FROM browser_logins WHERE org=? AND origin=? ORDER BY label",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM secrets WHERE id=?)",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "SELECT 1 FROM browser_logins WHERE id=? AND org=? AND origin=?",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "DELETE FROM browser_logins WHERE org=? AND origin=? AND id=?",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "DELETE FROM secrets WHERE id=?",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "jobs/worker.rs",
+    "sql": "SELECT MIN(MAX(due,lease)) FROM work WHERE due IS NOT NULL",
+    "database": "worker/worker.sqlite3"
+  },
+  {
+    "file": "organizations/vault_transfer.rs",
+    "sql": "SELECT ciphertext FROM secrets WHERE id=? AND length(ciphertext)<=1048576",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT wrapped_key FROM vault_key WHERE id=1",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "INSERT INTO vault_key(id,wrapped_key) VALUES(1,?1)",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "INSERT INTO secrets(id,ciphertext) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT ciphertext FROM secrets WHERE id=?1",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM vault_state WHERE id=1 AND locked=1)",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM vault_key WHERE id=1)",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT COUNT(*) FROM secrets",
+    "database": "vault.sqlite"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "INSERT INTO vault_state(id,locked) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET locked=excluded.locked",
+    "database": "vault.sqlite"
+  }
+]

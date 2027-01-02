@@ -12,14 +12,14 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
     let Some((before, mut run)) = load(db, id)? else {
         return Ok(None);
     };
-    if run.status != Status::Running {
+    if run.state != Status::Running {
         return Ok(None);
     }
     if let Some(parent) = run.parent {
         match load(db, parent)? {
-            Some((_, parent)) if parent.status != Status::Stopped => (),
+            Some((_, parent)) if parent.state != Status::Stopped => (),
             _ => {
-                run.status = Status::Stopped;
+                run.state = Status::Stopped;
                 return Ok(save(db, &before, &run)?.then_some(run));
             }
         }
@@ -35,7 +35,7 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
             }
         }
     }
-    let Some(action) = run.advance()? else {
+    let Some(action) = run.advance(crate::language::Language::for_database(db))? else {
         return Ok(save(db, &before, &run)?.then_some(run));
     };
     let rows = run.current_items().ok_or("Missing workflow step items")?;

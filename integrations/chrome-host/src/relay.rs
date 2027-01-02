@@ -148,7 +148,7 @@ fn serve(session: &Session, stream: TcpStream, path: &str) -> Result<()> {
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(message)?;
-    let connection = current(&session.key).ok_or("확장 연결이 끊겼어요.")?;
+    let connection = current(&session.key).ok_or("Extension connection closed.")?;
     let mut socket = tungstenite::accept_hdr(stream, |request: &Request, response| {
         admit(path, request, response)
     })

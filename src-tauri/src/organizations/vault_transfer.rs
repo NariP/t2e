@@ -1,6 +1,6 @@
 use super::vault::{self, WrappingKey};
 use crate::profile::ProfileRoot;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::OptionalExtension;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -63,8 +63,7 @@ impl Transfer {
         if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
             return Err("Choose a T2E profile with its local vault.".into());
         }
-        let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| "Cannot open this T2E vault.")?;
+        let db = crate::sqlite::read_vault(file).map_err(|_| "Cannot open this T2E vault.")?;
         let dir = records(&source)?;
         let accounts = dir["accounts"]
             .as_array()
@@ -168,10 +167,25 @@ fn pending() -> &'static Mutex<Option<Transfer>> {
     static T: OnceLock<Mutex<Option<Transfer>>> = OnceLock::new();
     T.get_or_init(Mutex::default)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct VaultTransferReview {
+    ticket: String,
+    entries: Vec<PublicAccount>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+struct PublicAccount {
+    id: String,
+    name: String,
+    service: String,
+    kind: String,
+}
+
 #[tauri::command]
 pub async fn choose_vault_transfer(
     root: tauri::State<'_, ProfileRoot>,
-) -> Result<Option<Value>, String> {
+) -> Result<Option<VaultTransferReview>, String> {
     let root = root.0.clone();
     let folder = rfd::AsyncFileDialog::new()
         .set_title("Choose a local T2E profile to transfer accounts from")
@@ -181,7 +195,19 @@ pub async fn choose_vault_transfer(
         let t = folder
             .map(|f| Transfer::review(&root, f.path()))
             .transpose()?;
-        let view = t.as_ref().map(Transfer::summary);
+        let view = t.as_ref().map(|transfer| VaultTransferReview {
+            ticket: transfer.ticket.clone(),
+            entries: transfer
+                .entries
+                .iter()
+                .map(|account| PublicAccount {
+                    id: account.id.clone(),
+                    name: account.name.clone(),
+                    service: account.service.clone(),
+                    kind: account.kind.clone(),
+                })
+                .collect(),
+        });
         *pending().lock().map_err(|_| "Transfer unavailable")? = t;
         Ok(view)
     })

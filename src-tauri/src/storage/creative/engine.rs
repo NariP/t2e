@@ -1,9 +1,10 @@
 use super::{
-    download, err, media_host, prepare,
+    download, err, media_host,
     queue::{self, Request},
+    transition::{set_state, Change},
     Download, ProfileRoot, Result,
 };
-use crate::{artifacts::ResultSource, storage::media};
+use crate::{artifacts::ResultSource, storage::media, workspace::transitions::immediate};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -15,7 +16,7 @@ fn seed(id: &str) -> u64 {
 fn server(root: &ProfileRoot, r: &Request, location: &str) -> Option<ResultSource> {
     let item = crate::artifacts::handle(
         &root.0,
-        json!({"op":"get","id":r.connector,"context":{"organization":r.organization}}),
+        json!({"op":"get","id":r.connector,"context":{"organization":r.org}}),
     )
     .ok()?;
     let manifest = &item["bundle"]["manifest"];
@@ -24,23 +25,23 @@ fn server(root: &ProfileRoot, r: &Request, location: &str) -> Option<ResultSourc
     let same = url::Url::parse(location).ok()?.origin() == home.origin();
     (engine.own_server && same).then(|| ResultSource {
         connector: r.connector.to_string(),
-        organization: r.organization.clone(),
+        organization: r.org.clone(),
         account: r.account().map(str::to_owned),
     })
 }
 fn input(db: &Connection, id: &str, r: &Request) -> Result<Value> {
     let mut refs = vec![];
     for item in &r.references {
-        let size: usize = db
-            .query_row(
-                "SELECT size FROM media_objects WHERE digest=?",
-                [&item.digest],
-                |r| r.get::<_, u32>(0),
-            )
-            .map_err(err)? as usize;
+        let size = media::linked_size(db, &r.thread_id, &item.digest, &item.name)?
+            .ok_or("This reference is no longer in the conversation")? as usize;
         let mut bytes = Vec::with_capacity(size);
         for ix in 0..size.div_ceil(media::CHUNK) {
-            bytes.extend(media::read_chunk(db, &r.thread, &item.digest, ix as i64)?)
+            bytes.extend(media::read_chunk(
+                db,
+                &r.thread_id,
+                &item.digest,
+                ix as i64,
+            )?)
         }
         refs.push(json!({"mime":queue::mime(&item.name).ok_or("Unknown media type")?,"data":STANDARD.encode(bytes)}));
     }
@@ -49,11 +50,17 @@ fn input(db: &Connection, id: &str, r: &Request) -> Result<Value> {
     )
 }
 fn update(db: &Connection, id: &str, state: &str, why: &str, due: i64) -> Result<()> {
-    db.execute(
-        "UPDATE creative_jobs SET state=?,error=?,due=? WHERE id=?",
-        params![state, why, due, id],
-    )
-    .map_err(err)?;
+    immediate(db, |tx| {
+        set_state(
+            tx,
+            id,
+            Change::Set {
+                state,
+                error: why,
+                due,
+            },
+        )
+    })?;
     Ok(())
 }
 fn save(
@@ -85,27 +92,25 @@ fn save(
         staged.push((name, file));
     }
     let shown = keep(root, db, r, &mut staged)?;
+    let mut objects = media::ObjectWrites::open(db)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
     for (name, file) in staged {
-        let m = media::store_in(&tx, &r.thread, &name, file)?;
+        let m = media::store_in(&tx, &mut objects, &r.thread_id, &name, file)?;
         tx.execute(
-            "INSERT INTO creative_outputs(job,thread,digest,name) VALUES(?,?,?,?)",
-            params![id, r.thread, m.digest, name],
+            "INSERT INTO creative_outputs(job,thread_id,digest,name) VALUES(?,?,?,?)",
+            params![id, r.thread_id, m.digest, name],
         )
         .map_err(err)?;
     }
-    tx.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-        params![r.thread, format!("{}\n\n{shown}", r.model)],
+    crate::workspace::messages::append_assistant(
+        &tx,
+        &r.thread_id,
+        &format!("{}\n\n{shown}", r.model),
     )
     .map_err(err)?;
-    tx.execute(
-        "UPDATE creative_jobs SET state='done',error='',outputs='[]' WHERE id=?",
-        [id],
-    )
-    .map_err(err)?;
+    set_state(&tx, id, Change::Done)?;
     tx.commit().map_err(err)
 }
 fn keep(
@@ -115,7 +120,7 @@ fn keep(
     staged: &mut [(String, File)],
 ) -> Result<String> {
     use std::io::Seek;
-    let folder = crate::storage::made_media::output_folder(&root.0, db, &r.thread)?;
+    let folder = crate::storage::made_media::output_folder(&root.0, db, &r.thread_id)?;
     std::fs::create_dir_all(&folder).map_err(err)?;
     let mut shown = vec![];
     for (name, file) in staged {
@@ -142,7 +147,6 @@ pub(super) fn tick(
     fetch: &mut impl FnMut(&Download) -> Result<File>,
 ) -> Result<usize> {
     let mut db = media_host::db(&root.0)?;
-    prepare(&db)?;
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -150,11 +154,11 @@ pub(super) fn tick(
         .write(true)
         .open(root.0.join("creative-queue.lock"))
         .map_err(err)?;
-    match lock.try_lock() {
-        Ok(()) => {}
+    let _lock = match crate::file_lock::FileLock::try_exclusive(lock) {
+        Ok(held) => held,
         Err(std::fs::TryLockError::WouldBlock) => return Ok(0),
         Err(e) => return Err(err(e)),
-    }
+    };
     let mut changed = 0;
     for id in queue::due(&db, now)? {
         let (state, raw, remote, outputs, attempts): (String, String, String, String, u32) = db
@@ -227,11 +231,24 @@ pub(super) fn tick(
         } else {
             json!({"task":remote})
         };
-        if submitting && db.execute("UPDATE creative_jobs SET state='submitting',error='',due=? WHERE id=? AND state='queued'",params![now,id]).map_err(err)? != 1 {continue;}
-        let call = json!({"id":r.connector,"revision":r.revision,"action":if submitting{r.action()}else{"status"},"account":r.account(),"requestId":request,"context":{"organization":r.organization},"confirmed":true,"mode":"ask","body":body});
+        if submitting && immediate(&db, |tx| set_state(tx, &id, Change::Submit { due: now }))? != 1
+        {
+            continue;
+        }
+        let call = json!({"id":r.connector,"revision":r.revision,"action":if submitting{r.action()}else{"status"},"account":r.account(),"requestId":request,"context":{"organization":r.org},"confirmed":true,"mode":"ask","body":body});
         match send(call) {
             Ok(v) if v["state"] == "done" && v["urls"].is_array() => {
-                db.execute("UPDATE creative_jobs SET state='saving',outputs=?,attempts=0,error='',due=? WHERE id=?",params![v["urls"].to_string(),now,id]).map_err(err)?;
+                let outputs = v["urls"].to_string();
+                immediate(&db, |tx| {
+                    set_state(
+                        tx,
+                        &id,
+                        Change::Save {
+                            outputs: &outputs,
+                            due: now,
+                        },
+                    )
+                })?;
             }
             Ok(v)
                 if submitting
@@ -239,11 +256,18 @@ pub(super) fn tick(
                         .as_str()
                         .is_some_and(|s| !s.is_empty() && s.len() <= 120) =>
             {
-                db.execute(
-                    "UPDATE creative_jobs SET state='polling',remote=?,error='',due=? WHERE id=?",
-                    params![v["task"].as_str(), now + 10, id],
-                )
-                .map_err(err)?;
+                if let Some(remote) = v["task"].as_str() {
+                    immediate(&db, |tx| {
+                        set_state(
+                            tx,
+                            &id,
+                            Change::Poll {
+                                remote,
+                                due: now + 10,
+                            },
+                        )
+                    })?;
+                }
             }
             Ok(v) if !submitting && v["state"] == "processing" => {
                 db.execute(
@@ -285,15 +309,56 @@ fn retry(
     now: i64,
     error: &str,
 ) -> Result<()> {
-    db.execute(
-        "UPDATE creative_jobs SET state=?,due=?,attempts=attempts+1,error=? WHERE id=?",
-        params![
-            if attempts >= 8 { "blocked" } else { state },
-            now + (15i64 << attempts.min(7)),
-            error,
-            id
-        ],
-    )
-    .map_err(err)?;
+    let state = if attempts >= 8 { "blocked" } else { state };
+    let due = now + (15i64 << attempts.min(7));
+    immediate(db, |tx| {
+        set_state(tx, id, Change::Retry { state, error, due })
+    })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::creative::queue::Reference;
+
+    #[test]
+    fn s7_creative_reads_reference_bytes_from_the_second_database() {
+        let (_profile, mut db) = crate::test_support::profile_database();
+        db.execute(
+            "INSERT INTO threads(id,space_id,title) VALUES('attachment','today','Fixture')",
+            [],
+        )
+        .unwrap();
+        let attachment = media::store(
+            &mut db,
+            "attachment",
+            "fixture.png",
+            std::io::Cursor::new(b"fixture"),
+        )
+        .unwrap();
+        let request = Request {
+            org: "personal".into(),
+            thread_id: "attachment".into(),
+            connector: Uuid::nil(),
+            revision: 1,
+            account: String::new(),
+            kind: "image".into(),
+            model: "auto".into(),
+            prompt: "Synthetic image".into(),
+            ratio: "1:1".into(),
+            duration: 6,
+            resolution: "720p".into(),
+            schedule: 0,
+            references: vec![Reference {
+                digest: attachment.digest,
+                name: attachment.name,
+            }],
+        };
+        let rendered = input(&db, "fixture", &request).unwrap();
+        assert_eq!(
+            rendered["references"][0],
+            json!({"mime":"image/png","data":"Zml4dHVyZQ=="})
+        );
+    }
 }

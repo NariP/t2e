@@ -5,10 +5,10 @@ import test from "node:test";
 import {
   ask,
   conversationApp,
-  dom,
   folder,
-  pause,
+  openProject,
   problems,
+  refreshed,
   until,
 } from "./conversation-helpers.mjs";
 
@@ -28,11 +28,8 @@ test("F01-11 external conversation log attaches from the Resume panel, syncs app
     request: { kind: "connectProject", org: "personal", path: repo },
   });
 
-  const view = await app.restart();
-  const ui = dom(view);
+  const { view, ui } = await openProject(app, "external-repo");
   const panel = () => view.doc.getElementById("workbench-panel");
-  await ui.openProjects();
-  await ui.click("external-repo");
   await ui.send("/resume");
   const claudeBtn = await until(
     () =>
@@ -88,10 +85,9 @@ test("F01-11 external conversation log attaches from the Resume panel, syncs app
       message: { content: "Written after stop sync" },
     })}\n`,
   );
-  await pause(100);
   assert.equal(await app.backend.invoke("fixture_external_tick", {}), false);
   view.emit("external-log-changed");
-  await pause(100);
+  await refreshed(app, view);
   assert.ok(
     !view.doc.querySelector(".desk-pane.focused")?.textContent.includes("Written after stop sync"),
   );

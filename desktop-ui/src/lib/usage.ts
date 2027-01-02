@@ -1,3 +1,5 @@
+import type { Text } from "@/features/organizations/language";
+import { currentText } from "@/lib/translation";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { formatNumber } from "./format.ts";
 
@@ -92,9 +94,11 @@ export const dollars = (n: number) =>
     currencyDisplay: "narrowSymbol",
     maximumFractionDigits: 2,
   });
-export function estimateLabel(cost: number | null, partial = false) {
-  if (cost === null) return "단가 미등록";
-  return partial ? `${dollars(cost)} · 가격 확인 모델만` : dollars(cost);
+export function estimateLabel(t: Text, cost: number | null, partial = false) {
+  if (cost === null) return t("No price set", "단가 미등록");
+  return partial
+    ? t("{cost} · priced models only", "{cost} · 가격 확인 모델만", { cost: dollars(cost) })
+    : dollars(cost);
 }
 export function summary(rows: UsageRow[]) {
   return rows.reduce(
@@ -133,6 +137,14 @@ export async function readUsage(): Promise<UsageReport> {
   const res = await fetch("/api/usage", {
     headers: { "X-Local-Client": "t2e" },
   });
-  if (!res.ok) throw new Error("로컬 사용량을 불러올 수 없습니다. 맥 앱에서 다시 시도해 주세요.");
+  if (!res.ok) {
+    const t = currentText();
+    throw new Error(
+      t(
+        "Local usage can't be loaded. Try again in the Mac app.",
+        "로컬 사용량을 불러올 수 없습니다. 맥 앱에서 다시 시도해 주세요.",
+      ),
+    );
+  }
   return res.json();
 }

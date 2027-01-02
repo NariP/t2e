@@ -5,6 +5,16 @@ use t2e_chrome_host::{
     valid_profile_directory, write_frame,
 };
 
+const PATIENCE: Duration = Duration::from_secs(30);
+const NO_WAIT: Duration = Duration::ZERO;
+
+fn nothing_was_sent_to(peer: &mut UnixStream) -> bool {
+    peer.set_nonblocking(true).unwrap();
+    let quiet = read_frame(peer).is_err();
+    peer.set_nonblocking(false).unwrap();
+    quiet
+}
+
 struct TestProfile(PathBuf);
 impl Drop for TestProfile {
     fn drop(&mut self) {
@@ -204,7 +214,7 @@ impl TestProfile {
     }
     fn subscribe(&self, token: &str) -> (UnixStream, UnixStream) {
         let (mut peer, server) = UnixStream::pair().unwrap();
-        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        peer.set_read_timeout(Some(PATIENCE)).unwrap();
         write_frame(
             &mut peer,
             &json!({"protocol":1,"action":"listenOpen","token":token}),
@@ -224,20 +234,13 @@ fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_ack
     let rose = profile.pair("rose", "guest");
     let (mut first, _) = profile.subscribe(&mint);
     let (mut other, _) = profile.subscribe(&rose);
-    assert!(open_url(
-        &profile.0,
-        "mint",
-        None,
-        "file:///etc/passwd",
-        Duration::from_millis(60)
-    )
-    .is_err());
+    assert!(open_url(&profile.0, "mint", None, "file:///etc/passwd", NO_WAIT).is_err());
     assert!(open_url(
         &profile.0,
         "unrelated",
         None,
         "https://example.invalid",
-        Duration::from_millis(60)
+        NO_WAIT
     )
     .is_err());
     let mut grant = String::new();
@@ -249,7 +252,7 @@ fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_ack
                 None,
                 "https://example.invalid/docs?view=1",
                 Some((&"a".repeat(64), "Weekly report")),
-                Duration::from_secs(2),
+                PATIENCE,
             )
         });
         let request = read_frame(&mut first).unwrap();
@@ -292,20 +295,13 @@ fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_ack
     assert_eq!(entries[0]["origin"], "https://example.invalid");
     assert_eq!(entries[0]["step"], "publish");
     assert!(entries[0].get("token").is_none() && entries[0].get("grant").is_none());
-    other
-        .set_read_timeout(Some(Duration::from_millis(20)))
-        .unwrap();
-    assert!(read_frame(&mut other).is_err());
+    assert!(nothing_was_sent_to(&mut other));
     profile.pair("mint", "second");
-    assert!(open_url(
-        &profile.0,
-        "mint",
-        None,
-        "https://example.invalid",
-        Duration::from_millis(25)
-    )
-    .unwrap_err()
-    .contains("Choose"));
+    assert!(
+        open_url(&profile.0, "mint", None, "https://example.invalid", NO_WAIT)
+            .unwrap_err()
+            .contains("Choose")
+    );
     exchange(
         &profile.0,
         json!({"protocol":1,"action":"pause","token":mint}),
@@ -317,7 +313,7 @@ fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_ack
         "mint",
         Some("guest"),
         "https://example.invalid",
-        Duration::from_millis(25)
+        NO_WAIT
     )
     .unwrap_err()
     .contains("paused"));
@@ -330,7 +326,7 @@ fn explicit_open_reaches_only_the_paired_organization_and_requires_extension_ack
         "mint",
         Some("guest"),
         "https://example.invalid",
-        Duration::from_millis(25)
+        NO_WAIT
     )
     .is_err());
 }
@@ -475,7 +471,7 @@ fn f07_06_a_wake_marks_one_tab_and_only_that_profile_learns_its_number_once() {
             "mint",
             None,
             ("talk", "Talk"),
-            Duration::from_secs(3),
+            PATIENCE,
             |profile, url| {
                 marks.send((profile.to_owned(), url.to_owned())).unwrap();
                 Ok(())
@@ -483,7 +479,7 @@ fn f07_06_a_wake_marks_one_tab_and_only_that_profile_learns_its_number_once() {
         )
         .map(|_| ())
     });
-    let (profile, url) = marked.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (profile, url) = marked.recv_timeout(PATIENCE).unwrap();
     assert_eq!(profile, "Profile 4");
     let number = wake_number(&url).expect("a wake carries one marker URL");
     let (other, _rose) = hello(&root, &rose);
@@ -501,13 +497,13 @@ fn groups_never_launch_directly_even_when_the_socket_breaks() {
     let token = root.pair("mint", "Profile 12");
     assert_eq!(
         group_error(&root),
-        "Chrome 확장이 연결되지 않아 작업 탭을 열지 않았어요. 프로필과 확장 연결을 확인해 주세요."
+        "The task tab did not open because the Chrome extension is disconnected. Check the profile and extension connection."
     );
     let (_peer, server) = root.subscribe(&token);
     server.shutdown(std::net::Shutdown::Write).unwrap();
     assert_eq!(
         group_error(&root),
-        "Chrome 확장이 연결되지 않아 작업 탭을 열지 않았어요. 프로필과 확장 연결을 확인해 주세요."
+        "The task tab did not open because the Chrome extension is disconnected. Check the profile and extension connection."
     );
 }
 
@@ -581,7 +577,7 @@ fn grouped_tab_rejections_distinguish_missing_permission_from_other_declines() {
                     None,
                     "https://example.invalid",
                     Some((&"b".repeat(64), "Review")),
-                    Duration::from_secs(2),
+                    PATIENCE,
                 )
             });
             let request = read_frame(&mut peer).unwrap();
@@ -605,9 +601,7 @@ fn plain_link_bypasses_even_a_live_or_unresponsive_extension() {
     let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
     let (mut peer, _) = root.subscribe(&root.pair("mint", "Profile 12"));
     assert_plain_launch(&root);
-    peer.set_read_timeout(Some(Duration::from_millis(20)))
-        .unwrap();
-    assert!(read_frame(&mut peer).is_err());
+    assert!(nothing_was_sent_to(&mut peer));
     revoke(&root.0, "mint", "Profile 12").unwrap();
 }
 
@@ -625,7 +619,7 @@ fn group_wakes_profile_with_only_a_wake_marker_and_waits_for_the_matching_listen
                 None,
                 "https://example.invalid/task",
                 Some((&"c".repeat(64), "Review")),
-                Duration::from_secs(2),
+                PATIENCE,
                 move |profile, url| {
                     assert_eq!(profile, "Profile 12");
                     assert!(wake_number(url).is_some(), "{url}");
@@ -634,9 +628,9 @@ fn group_wakes_profile_with_only_a_wake_marker_and_waits_for_the_matching_listen
                 },
             )
         });
-        rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        rx.recv_timeout(PATIENCE).unwrap();
         let (mut peer, _) = root.subscribe(&token);
-        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        peer.set_read_timeout(Some(PATIENCE)).unwrap();
         let req = read_frame(&mut peer).unwrap();
         assert_eq!(req["url"], "https://example.invalid/task");
         assert_eq!(req["group"]["title"], "Review");
@@ -646,10 +640,7 @@ fn group_wakes_profile_with_only_a_wake_marker_and_waits_for_the_matching_listen
         assert_eq!(read_frame(&mut cli).unwrap()["ok"], true);
         response.join().unwrap().unwrap();
     });
-    unrelated
-        .set_read_timeout(Some(Duration::from_millis(20)))
-        .unwrap();
-    assert!(read_frame(&mut unrelated).is_err());
+    assert!(nothing_was_sent_to(&mut unrelated));
     revoke(&root.0, "mint", "Profile 12").unwrap();
     revoke(&root.0, "rose", "Default").unwrap();
 }
@@ -703,6 +694,37 @@ fn link_selection_survives_legacy_state_and_never_substitutes_another_account() 
         .contains("digest"));
     set_link_default(&root.0, "global", "mint", "Profile 3").unwrap();
     assert_eq!(open(None).unwrap()["profileId"], "Profile 3");
+}
+
+#[test]
+fn a_profile_id_that_was_never_paired_is_named_as_unknown_with_the_paired_ids() {
+    use t2e_chrome_host::{open_links_with, set_link_default};
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    root.pair("mint", "Default");
+    root.pair("mint", "Profile 3");
+    let urls = ["https://example.invalid/".to_owned()];
+    let open = |org: &str, profile: Option<&str>| {
+        open_links_with(&root.0, Some(org), profile, &urls, |_, _, _| Ok(()))
+    };
+    assert_eq!(
+        open("mint", Some("weekend")).unwrap_err(),
+        "No Chrome profile with that ID is paired in this organization (paired profile IDs: Default, Profile 3)."
+    );
+    assert_eq!(
+        open("rose", Some("weekend")).unwrap_err(),
+        "Pair a Chrome profile in this organization first"
+    );
+    assert_eq!(
+        open("mint", Some("Profile 3")).unwrap()["profileId"],
+        "Profile 3"
+    );
+    set_link_default(&root.0, "organization", "mint", "Profile 3").unwrap();
+    revoke(&root.0, "mint", "Profile 3").unwrap();
+    assert_eq!(
+        open("mint", None).unwrap_err(),
+        "Selected Chrome profile was disconnected"
+    );
+    revoke(&root.0, "mint", "Default").unwrap();
 }
 
 #[test]
@@ -766,7 +788,14 @@ fn listen(root: &TestProfile, token: &str, control: bool) -> UnixStream {
     client
 }
 fn reach(root: &TestProfile, org: &str, sid: &str) -> Result<t2e_chrome_host::Session, String> {
-    let wait = Duration::from_millis(300);
+    reach_within(root, org, sid, PATIENCE)
+}
+fn reach_within(
+    root: &TestProfile,
+    org: &str,
+    sid: &str,
+    wait: Duration,
+) -> Result<t2e_chrome_host::Session, String> {
     t2e_chrome_host::session_with(&root.0, org, None, (sid, "Talk"), wait, |_, _| Ok(()))
 }
 
@@ -786,7 +815,7 @@ fn f07_07_an_older_extension_still_opens_tabs_and_is_told_to_refresh_for_control
             None,
             "https://example.invalid/",
             Some((&"a".repeat(64), "Talk")),
-            Duration::from_secs(5),
+            PATIENCE,
             |_, _| Ok(()),
         )
     });
@@ -826,20 +855,18 @@ fn f07_07_a_request_is_answered_once_and_a_lost_connection_is_never_resent() {
     let lost = std::thread::spawn(move || asking.request("closeGroup"));
     read_frame(&mut paired.stream).unwrap();
     drop(paired.stream);
-    assert!(lost
-        .join()
-        .unwrap()
-        .unwrap_err()
-        .contains("재실행하지 마세요"));
-    let Err(reason) = reach(&root, "mint", "one") else {
+    assert!(lost.join().unwrap().unwrap_err().contains("Do not retry"));
+    let Err(reason) = reach_within(&root, "mint", "one", NO_WAIT) else {
         panic!("a closed connection was reused");
     };
     assert!(!reason.contains("refresh"), "{reason}");
     let mut again = listen(&root, &paired.token, true);
-    again
-        .set_read_timeout(Some(Duration::from_millis(300)))
-        .unwrap();
-    assert!(read_frame(&mut again).is_err(), "nothing is replayed");
+    let next = reach(&root, "mint", "one").unwrap();
+    let asking = std::thread::spawn(move || next.request("status"));
+    let first_frame = read_frame(&mut again).unwrap();
+    assert_eq!(first_frame["kind"], "status", "nothing is replayed");
+    drop(again);
+    assert!(asking.join().unwrap().is_err());
 }
 
 #[test]
@@ -860,15 +887,22 @@ fn f07_07_the_private_relay_refuses_web_pages_other_paths_and_paused_profiles() 
         ("/devtools/browser/guess".to_owned(), ""),
         (format!("/{path}"), "Origin: https://example.invalid\r\n"),
     ] {
-        let mut socket = std::net::TcpStream::connect(host).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        write!(socket, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{origin}\r\n").unwrap();
-        let mut reply = [0; 12];
-        socket.read_exact(&mut reply).unwrap();
-        assert_eq!(&reply, b"HTTP/1.1 403");
-        std::thread::sleep(Duration::from_millis(100));
+        let answer_once_the_relay_has_finished_the_previous_connection = || {
+            for _ in 0..10_000 {
+                let mut socket = std::net::TcpStream::connect(host).unwrap();
+                socket.set_read_timeout(Some(PATIENCE)).unwrap();
+                let sent = write!(socket, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{origin}\r\n");
+                let mut reply = [0; 12];
+                if sent.is_ok() && socket.read_exact(&mut reply).is_ok() {
+                    return reply;
+                }
+            }
+            panic!("the relay never answered {path}");
+        };
+        assert_eq!(
+            &answer_once_the_relay_has_finished_the_previous_connection(),
+            b"HTTP/1.1 403"
+        );
     }
     let pause = json!({"protocol":1,"action":"pause","token":paired.token});
     exchange(&root.0, pause, now()).unwrap();

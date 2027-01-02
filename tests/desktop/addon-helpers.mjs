@@ -1,7 +1,8 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
-export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+import { git } from "../support/git.mjs";
+import { act } from "./conversation-helpers.mjs";
+import { nextTask } from "./dom-fixture.mjs";
 
 export async function writePackage(folder, manifest, files) {
   await mkdir(folder, { recursive: true });
@@ -45,11 +46,7 @@ export function ui(view) {
     el.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, button: 0 }));
   const key = (el, name) =>
     el.dispatchEvent(new w.KeyboardEvent("keydown", { bubbles: true, key: name }));
-  const type = (el, value) => {
-    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set;
-    setter.call(el, value);
-    el.dispatchEvent(new w.Event("input", { bubbles: true }));
-  };
+  const { type } = view;
   const byText = (selector, text, root = view.doc) =>
     [...root.querySelectorAll(selector)].find((el) => el.textContent.trim() === text);
   const panel = () => view.doc.getElementById("workbench-panel");
@@ -70,24 +67,91 @@ export function ui(view) {
     key(await view.button("화면 도구 더 보기"), "Enter");
     const entry = await view.find(() => byText('[role="menuitem"]', item), `${item} menu item`);
     entry.click();
-    await pause(0);
+    await nextTask();
   }
-  return { mouse, key, type, byText, panel, tabs, activeBody, openSettingsTab, headerMenu };
+  async function today(text) {
+    const box = await view.find(
+      () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
+      "Today composer",
+    );
+    type(box, text);
+    await view.click("요청 보내기");
+  }
+  async function choose(label, option, root = view.doc) {
+    const select = () => root.querySelector(`[role="combobox"][aria-label="${label}"]`);
+    const trigger = await view.find(
+      () => root.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
+      `${label} select`,
+    );
+    key(trigger, "Enter");
+    (await view.find(() => byText('[role="option"]', option), `${option} option`)).click();
+    await view.find(() => select()?.textContent.includes(option), `${option} chosen`);
+  }
+  return {
+    mouse,
+    key,
+    type,
+    byText,
+    panel,
+    tabs,
+    activeBody,
+    openSettingsTab,
+    headerMenu,
+    choose,
+    today,
+  };
 }
 
-export async function installFromFolder(app, view, h) {
-  const manager = await h.openSettingsTab("애드온");
-  await view.click("폴더 열기");
+export async function connectCloudServer(view) {
+  const settings = await ui(view).openSettingsTab("클라우드 서버");
+  await view.field("클라우드 서버 이름", "Fixture Linux");
+  await view.field("SSH 호스트 별칭", "fixture-worker");
+  await view.click("클라우드 서버 연결");
+  await view.find(
+    () =>
+      [...settings.querySelectorAll('[aria-label="연결된 클라우드 서버"] li')].some((li) =>
+        li.textContent.includes("Fixture Linux"),
+      ),
+    "connected cloud server",
+  );
+}
+
+export function privateRepository(root) {
+  const folder = join(root, "fixture-private-repository");
+  const run = (...args) => git(folder, ...args).trim();
+  async function publish(message, change) {
+    if (!(await readdir(folder).catch(() => null))) {
+      await mkdir(folder, { recursive: true });
+      run("init", "-q");
+    }
+    await change(folder);
+    run("add", "-A");
+    run("commit", "-q", "-m", message);
+    const commit = run("rev-parse", "HEAD");
+    await writeFile(join(root, "fixture-private-revision"), commit);
+    await writeFile(join(root, "fixture-private-permission"), "granted");
+    return commit;
+  }
+  return { folder, git: run, publish };
+}
+
+export async function previewDetails(view, root = view.doc) {
   const preview = await view.find(
-    () => manager.querySelector('[aria-label="설치 전 확인"]'),
+    () => root.querySelector('[aria-label="설치 전 확인"]'),
     "install preview",
   );
-  const details = Object.fromEntries(
+  return Object.fromEntries(
     [...preview.querySelectorAll("dl > div")].map((row) => [
       row.querySelector("dt").textContent,
       row.querySelector("dd").textContent,
     ]),
   );
+}
+
+export async function installFromFolder(app, view, h) {
+  const manager = await h.openSettingsTab("애드온");
+  await view.click("폴더 열기");
+  const details = await previewDetails(view, manager);
   await view.click("설치");
   await view.find(() => !manager.querySelector('[aria-label="설치 전 확인"]'), "installed");
   return details;
@@ -100,11 +164,10 @@ export async function installDirect(app, pkg, origin = "local:/synthetic/sample-
 }
 
 export async function seedConversation(app, { title, text, answer, org = "personal", path }) {
-  const act = (request) => app.backend.invoke("workspace_mutate", { request });
   if (path) await mkdir(path, { recursive: true });
-  const { id: project } = await act({ kind: "connectProject", org, path: path ?? app.root });
-  const { id } = await act({ kind: "newThread", space: project, title });
-  await act({ kind: "localExchange", id, text, answer });
+  const { id: project } = await act(app, { kind: "connectProject", org, path: path ?? app.root });
+  const { id } = await act(app, { kind: "newThread", space: project, title });
+  await act(app, { kind: "localExchange", id, text, answer });
   return { project, id };
 }
 

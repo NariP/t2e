@@ -1,4 +1,5 @@
 import { optionalRead } from "./error-text.ts";
+import type { PendingDecision } from "./ipc.generated";
 
 export type DecisionOption = { label: string; description?: string };
 export type DecisionQuestionItem = {
@@ -7,11 +8,7 @@ export type DecisionQuestionItem = {
   header?: string;
   options?: DecisionOption[];
 };
-export type DecisionRow = {
-  id: string;
-  prompt: string;
-  kind: string;
-  choices: string[];
+export type DecisionRow = Pick<PendingDecision, "id" | "prompt" | "kind" | "choices"> & {
   questions?: unknown[];
 };
 

@@ -1,18 +1,23 @@
 pub(crate) mod codemode_batch;
 mod core;
-pub(crate) use core::interruption;
+pub(crate) use core::{desktop_run, feature_waits, interruption, waiting_for_feature};
 mod policy;
 mod resume;
 pub(crate) mod swarm_board;
 pub mod worker;
 use crate::{profile::ProfileRoot, workspace::model::database};
 use core::*;
-pub(crate) fn prepare_overview(db: &rusqlite::Connection) -> Result<()> {
-    init(db)
+pub(crate) fn start(db: &rusqlite::Connection) -> Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO run_policy(id,stall) VALUES(1,30)",
+        [],
+    )
+    .map_err(crate::err)?;
+    resume::start(db)
 }
 pub use core::{
-    acknowledge_interrupted_work, awaiting_user, close_left_running, format_interrupted_notice,
-    interrupted_work_for_thread, wake_waiting_runs, with_options, with_slot, InterruptedWork,
+    awaiting_user, close_left_parked, close_left_running, waiting_generation, wake_waiting_runs,
+    with_options, with_slot,
 };
 pub(crate) use core::{
     cancel_waits, close_left_queued, decision_denied, forget_queued, left_queued, WaitFor,
@@ -70,7 +75,7 @@ pub enum Action {
     },
 }
 fn choices(db: &rusqlite::Connection, org: &str) -> Result<Value> {
-    let mut st=db.prepare("SELECT t.id,t.title,s.name,s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.archived=0 AND s.connected=1 AND s.org=? ORDER BY t.title,t.id LIMIT 250").map_err(|e|e.to_string())?;
+    let mut st=db.prepare("SELECT t.id,t.title,s.name,s.id FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.archived=0 AND s.connected=1 AND s.org=? ORDER BY t.title,t.id LIMIT 250").map_err(|e|e.to_string())?;
     let rows=st.query_map([org],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"space":r.get::<_,String>(2)?,"spaceId":r.get::<_,String>(3)?}))).map_err(|e|e.to_string())?;
     Ok(Value::Array(
         rows.collect::<rusqlite::Result<_>>()
@@ -92,26 +97,143 @@ fn current_stall(db: &rusqlite::Connection) -> Result<i64> {
     db.query_row("SELECT stall FROM run_policy WHERE id=1", [], |r| r.get(0))
         .map_err(|e| e.to_string())
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunJob {
+    queued_at: Option<i64>,
+    id: String,
+    thread: String,
+    title: String,
+    org: String,
+    space_id: String,
+    kind: String,
+    lane: Option<String>,
+    runner: Option<String>,
+    state: String,
+    started: i64,
+    stalled: bool,
+    result: Value,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunJobs {
+    jobs: Vec<RunJob>,
+    stall_minutes: i64,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JobConversation {
+    id: String,
+    title: String,
+    space: String,
+    space_id: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Capabilities {
+    journal: bool,
+    browser: bool,
+    github: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerLocation {
+    id: String,
+    name: String,
+    capabilities: Capabilities,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteWorkerLocation {
+    id: String,
+    name: String,
+    capabilities: Value,
+    connector_id: Option<String>,
+    account_id: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum Location {
+    Local(WorkerLocation),
+    Remote(RemoteWorkerLocation),
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct HostAlias {
+    alias: String,
+    label: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerHosts {
+    hosts: Vec<HostAlias>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerConnected {
+    id: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerDisconnected {
+    disconnected: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum JobReply {
+    Status(RunJobs),
+    Conversations(Vec<JobConversation>),
+    Locations(Vec<Location>),
+    Hosts(WorkerHosts),
+    Connected(WorkerConnected),
+    Disconnected(WorkerDisconnected),
+    WorkerResult(Value),
+}
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(crate::err)
+}
+
 #[tauri::command]
 pub async fn jobs_control(
     profile: State<'_, ProfileRoot>,
     app: AppHandle,
     action: Action,
-) -> Result<Value> {
+) -> Result<JobReply> {
     let root = profile.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut db = database(&root)?;
         match action {
-            Action::Status => return list(&db),
+            Action::Status => return decode(list(&db)?).map(JobReply::Status),
             Action::Worker { request } => {
+                let encode: fn(Value) -> Result<JobReply> = match &request {
+                    worker::Action::Locations { .. } => |v| decode(v).map(JobReply::Locations),
+                    worker::Action::DiscoverHosts { .. } => |v| decode(v).map(JobReply::Hosts),
+                    worker::Action::Connect { .. } => |v| decode(v).map(JobReply::Connected),
+                    worker::Action::Disconnect { .. } => |v| decode(v).map(JobReply::Disconnected),
+                    _ => |v| Ok(JobReply::WorkerResult(v)),
+                };
                 let value = worker::run(&root, request)?;
                 start_wakes(&app, &root);
-                return Ok(value);
+                return encode(value);
             }
             Action::Stall { minutes } => {
                 stall_policy(&db, Some(minutes))?;
             }
-            Action::Conversations { organization } => return choices(&db, &organization),
+            Action::Conversations { organization } => {
+                return decode(choices(&db, &organization)?).map(JobReply::Conversations)
+            }
             Action::Cancel { id } => cancel(&mut db, &id)?,
             Action::Watch {
                 thread,
@@ -128,7 +250,7 @@ pub async fn jobs_control(
         start_wakes(&app, &root);
         let value = list(&db)?;
         let _ = app.emit("t2e:jobs", ());
-        Ok(value)
+        decode(value).map(JobReply::Status)
     })
     .await
     .map_err(|e| e.to_string())?

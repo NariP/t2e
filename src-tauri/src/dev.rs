@@ -100,6 +100,11 @@ pub fn permits(command: &str) -> bool {
             | "read_app_data"
             | "save_app_data"
             | "mutate_app_record"
+            | "choose_language"
+            | "cancel_language_pack"
+            | "delete_language_pack"
+            | "language_pack_status"
+            | "read_language_pack"
             | "read_profile_section"
             | "write_profile_section"
             | "workspace_query"
@@ -111,6 +116,17 @@ pub fn permits(command: &str) -> bool {
             | "storage_notice"
             | "system_status"
             | "change_events_active"
+            | "command_bar_state"
+            | "command_bar_dismiss"
+            | "command_bar_clear"
+            | "command_bar_pick"
+            | "command_bar_prefetch"
+            | "command_bar_fit"
+            | "command_bar_drag"
+            | "command_bar_input"
+            | "command_bar_draft"
+            | "command_bar_reset"
+            | "command_bar_set"
             | "sleep_settings"
             | "release_status"
             | "media_begin"
@@ -164,6 +180,11 @@ mod tests {
         for action in [
             "workspace_query",
             "workspace_mutate",
+            "choose_language",
+            "cancel_language_pack",
+            "delete_language_pack",
+            "language_pack_status",
+            "read_language_pack",
             "read_profile_section",
             "write_profile_section",
             "media_chunk",

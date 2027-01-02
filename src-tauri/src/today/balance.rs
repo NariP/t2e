@@ -1,4 +1,4 @@
-use super::{database, err, install, Result};
+use super::{database, err, Result};
 use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use uuid::Uuid;
 #[cfg(test)]
 #[path = "balance_tests.rs"]
 mod tests;
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
@@ -36,10 +37,6 @@ pub enum Action {
     Disconnect {
         service: String,
     },
-}
-fn schema(db: &Connection) -> Result<()> {
-    install(db)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS balance_sources(org TEXT NOT NULL,service TEXT NOT NULL,config TEXT NOT NULL,PRIMARY KEY(org,service),FOREIGN KEY(org,service) REFERENCES today_balances(org,service) ON DELETE CASCADE);").map_err(err)
 }
 fn number(input: &str) -> Result<&str> {
     let value = input.trim();
@@ -74,7 +71,6 @@ fn list(db: &Connection, org: &str) -> Result<Value> {
     Ok(Value::Array(out))
 }
 fn edit(db: &mut Connection, org: &str, action: Action) -> Result<Value> {
-    schema(db)?;
     match action {
         Action::Record {
             service,
@@ -91,7 +87,7 @@ fn edit(db: &mut Connection, org: &str, action: Action) -> Result<Value> {
             {
                 return Err("Choose a service and currency or unit.".into());
             }
-            db.execute("INSERT INTO today_balances VALUES(?,?,?,?) ON CONFLICT(org,service) DO UPDATE SET value=excluded.value,unit=excluded.unit",params![org,service,number(&value)?,unit]).map_err(err)?;
+            db.execute("INSERT INTO today_balances(org,service,value,unit) VALUES(?,?,?,?) ON CONFLICT(org,service) DO UPDATE SET value=excluded.value,unit=excluded.unit",params![org,service,number(&value)?,unit]).map_err(err)?;
         }
         Action::Disconnect { service } => {
             db.execute(
@@ -129,7 +125,7 @@ fn verify(root: &ProfileRoot, org: &str, b: &Binding) -> Result<()> {
 }
 fn bind(root: &ProfileRoot, db: &Connection, org: &str, service: &str, b: &Binding) -> Result<()> {
     verify(root, org, b)?;
-    db.execute("INSERT INTO balance_sources VALUES(?,?,?) ON CONFLICT(org,service) DO UPDATE SET config=excluded.config",params![org,service,serde_json::to_string(b).map_err(err)?]).map_err(|_|"Save the service balance before connecting its source.")?;
+    db.execute("INSERT INTO balance_sources(org,service,config) VALUES(?,?,?) ON CONFLICT(org,service) DO UPDATE SET config=excluded.config",params![org,service,serde_json::to_string(b).map_err(err)?]).map_err(|_|"Save the service balance before connecting its source.")?;
     Ok(())
 }
 fn refresh(
@@ -177,7 +173,6 @@ pub fn run(
         return Err("Choose an organization.".into());
     }
     let mut db = database(&root.0)?;
-    schema(&db)?;
     match action {
         Action::Connect { service, binding } => {
             bind(root, &db, org, &service, &binding)?;
@@ -187,16 +182,27 @@ pub fn run(
         other => edit(&mut db, org, other),
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceBalance {
+    service: String,
+    value: String,
+    unit: String,
+    binding: Option<Binding>,
+}
+
 #[tauri::command(async)]
 pub fn usage_balances(
     root: State<ProfileRoot>,
     organization: String,
     action: Action,
-) -> Result<Value> {
-    run(&root, &organization, action, |call| {
+) -> Result<Vec<ServiceBalance>> {
+    let reply = run(&root, &organization, action, |call| {
         if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
             return Err("Online balances are disabled in isolated profiles.".into());
         }
         crate::artifacts::run_local_action(&root, call)
-    })
+    })?;
+    serde_json::from_value(reply).map_err(err)
 }

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import test from "node:test";
 import { helpers, screen } from "./bot-helpers.mjs";
 import {
+  answersHandled,
   ask,
+  buttonIn,
   conversationApp,
   dom,
+  openProject,
   organizations,
   problems,
   projectWith,
@@ -25,8 +28,6 @@ async function standIn(t) {
   cleanup(t, () => new Promise((resolve) => server.close(resolve)));
   return { seen, url: `https://127.0.0.1:${server.address().port}` };
 }
-const plan = (app, tools) =>
-  writeFile(join(app.root, "fixture-runner-tools.json"), JSON.stringify(tools));
 async function sends(app) {
   const folder = join(app.root, "connector-runs");
   const names = await readdir(folder).catch(() => []);
@@ -45,8 +46,6 @@ const card = (view, index, has = '[aria-label="동작"]') =>
     },
     `connector card ${index + 1}`,
   );
-const button = (root, name) =>
-  [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
 const actions = (root) =>
   [...root.querySelectorAll('[aria-label="동작"] li')].map((li) =>
     [...li.children].map((el) => el.textContent.trim()),
@@ -60,15 +59,8 @@ const approval = (view, text, root = view.doc) =>
     () => [...root.querySelectorAll(".approval-card")].find((el) => el.textContent.includes(text)),
     `${text} approval`,
   );
-async function openProject(app) {
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
-  return { view, ui };
-}
 
-test("AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, 등록 saves one connector in the reviewed scope and a new conversation reads through it", async (t) => {
+test("AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, Register saves one connector in the reviewed scope, a new conversation reads through it, and an unknown draft id says it cannot be found", async (t) => {
   const api = await standIn(t);
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
@@ -82,7 +74,12 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
     baseUrl: api.url,
     actions: [{ id: "list", title: "상품 목록", operation: "read", path: "/products" }],
   };
-  await plan(app, { "이 API 연결해줘": [{ action: "connector_draft", args: { manifest } }] });
+  await helpers(app).tools({
+    "이 API 연결해줘": [{ action: "connector_draft", args: { manifest } }],
+  });
+  await helpers(app).replies({
+    "Show the missing draft": '```t2e-connector-draft\n{"id":"missing-draft"}\n```',
+  });
   const { view, ui } = await openProject(app);
 
   await ui.send("이 API 연결해줘");
@@ -97,20 +94,23 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
     "the preview opens without an approval",
   );
   assert.ok(!view.doc.querySelector(".approval-card"));
-  button(first, "닫기").click();
+  buttonIn(first, "닫기").click();
   await until(() => first.textContent.includes("닫았어요"), "closed card");
-  assert.ok(!button(first, "등록"));
+  assert.ok(!buttonIn(first, "등록"));
   assert.deepEqual(await connectors(app, scope), [], "closing registers nothing");
   assert.deepEqual(await sends(app), [], "closing sends nothing");
 
   await ui.send("이 API 연결해줘");
   const second = await card(view, 1);
-  const register = button(second, "등록");
+  const register = buttonIn(second, "등록");
   register.click();
   register.click();
   await until(() => second.textContent.includes("등록했어요"), "registered card");
   assert.equal(decisions(app, "register").length, 1, "a double click registers once");
-  assert.deepEqual(decisions(app, "register")[0].args.context, scope);
+  assert.deepEqual(decisions(app, "register")[0].args.context, {
+    org: "personal",
+    projectId: project,
+  });
   const saved = await connectors(app, scope);
   assert.equal(saved.length, 1, "exactly one connector is saved");
   assert.deepEqual(saved[0].bundle.manifest, manifest, "the saved connector is the reviewed one");
@@ -118,8 +118,17 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
   assert.equal(saved[0].origin, null);
   assert.deepEqual(await connectors(app, { organization: "company" }), []);
   assert.deepEqual(await sends(app), [], "registering sends nothing");
+  assert.deepEqual(problems(app), []);
 
-  await plan(app, {
+  await ui.send("Show the missing draft");
+  const missing = await card(view, 2, '[role="alert"]');
+  assert.equal(
+    missing.querySelector('[role="alert"]').textContent,
+    "커넥터 미리보기를 불러오지 못했어요. 커넥터 초안을 찾을 수 없어요. 커넥터를 다시 요청해 주세요.",
+  );
+  assert.ok(!buttonIn(missing, "등록"));
+
+  await helpers(app).tools({
     "상품 목록 보여 줘": [
       { action: "connector", args: {} },
       { action: "connector", args: { connectorId: saved[0].id, action: "list" } },
@@ -145,10 +154,14 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
     () => again[1].textContent.includes("등록했어요"),
     "registered state after reopening",
   );
-  for (const shown of again) assert.ok(!button(shown, "등록"));
+  for (const shown of again) assert.ok(!buttonIn(shown, "등록"));
   assert.equal(decisions(app, "register").length, 0, "reopening decides nothing");
   assert.equal(api.seen.connections, 0, "nothing reached the stand-in address by another route");
-  assert.deepEqual(problems(app), []);
+  assert.deepEqual(
+    [...new Set(problems(app).map(([command]) => command))],
+    ["connector_draft_review"],
+    "only the unknown draft failed to load",
+  );
 });
 
 test("AC-51 a connector's four actions show their classification, a bot's send is held by its approval and goes once only when allowed, and an ask-mode project conversation sends only after its own approval", async (t) => {
@@ -171,7 +184,9 @@ test("AC-51 a connector's four actions show their classification, a bot's send i
       { id: "remove", title: "주문 지우기", operation: "delete", path: "/orders/1" },
     ],
   };
-  await plan(app, { "이 API 연결해줘": [{ action: "connector_draft", args: { manifest } }] });
+  await helpers(app).tools({
+    "이 API 연결해줘": [{ action: "connector_draft", args: { manifest } }],
+  });
   const { view, ui } = await openProject(app);
   await ui.send("이 API 연결해줘");
   const draft = await card(view, 0);
@@ -181,11 +196,11 @@ test("AC-51 a connector's four actions show their classification, a bot's send i
     ["주문 고치기", "수정"],
     ["주문 지우기", "삭제"],
   ]);
-  button(draft, "등록").click();
+  buttonIn(draft, "등록").click();
   await until(() => draft.textContent.includes("등록했어요"), "registered card");
   const [saved] = await connectors(app, { organization: "personal", project });
   const input = { text: "Synthetic order notice" };
-  await plan(app, {
+  await helpers(app).tools({
     "주문 알림 보내 줘": [
       { action: "connector", args: { connectorId: saved.id, action: "send", input } },
     ],
@@ -200,17 +215,17 @@ test("AC-51 a connector's four actions show their classification, a bot's send i
   assert.equal(held.querySelector(".status-badge").textContent, "생성");
   assert.match(held.querySelector("pre").textContent, /Synthetic order notice/);
   assert.deepEqual(await sends(app), [], "nothing is sent before the approval");
-  button(held, "거절").click();
+  buttonIn(held, "거절").click();
   await until(() => !pane().querySelector(".approval-card"), "denied approval closes");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await answersHandled(app, 1), 1, "the denial is answered once");
   assert.deepEqual(await sends(app), [], "a denied send sends nothing");
 
   await s.say(await s.openBot("Order Helper"), "주문 알림 보내 줘");
   const allowed = await approval(view, "Synthetic orders · 주문 알림 보내기", pane());
-  button(allowed, "이번만 허용").click();
+  buttonIn(allowed, "이번만 허용").click();
   await until(async () => (await sends(app)).length === 1, "one send after the approval");
   await until(() => !pane().querySelector(".approval-card"), "allowed approval closes");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await answersHandled(app, 2), 2, "the approval is answered once");
   assert.equal((await sends(app)).length, 1, "the approved send goes once");
 
   await ui.openProjects();
@@ -227,9 +242,9 @@ test("AC-51 a connector's four actions show their classification, a bot's send i
     "the approval belongs to this project conversation",
   );
   assert.equal((await sends(app)).length, 1, "the project send waits for its approval");
-  button(mine, "이번만 허용").click();
+  buttonIn(mine, "이번만 허용").click();
   await until(async () => (await sends(app)).length === 2, "the project send after allowing");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await answersHandled(app, 3), 3, "the project approval is answered once");
   assert.equal((await sends(app)).length, 2);
   for (const sent of await sends(app)) assert.match(sent, new RegExp(`^started ${saved.id}\\n`));
   assert.equal(api.seen.connections, 0, "nothing reached the stand-in address by another route");
@@ -239,7 +254,7 @@ test("AC-51 a connector's four actions show their classification, a bot's send i
 test("F08-07 a template draft shows the template's actions, region and account hint, opens key entry when no account exists and registers with the chosen account bound in one step", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
-  await plan(app, {
+  await helpers(app).tools({
     "Mixpanel 연결해 줘": [
       { action: "connector_draft", args: { template: "mixpanel", region: "eu" } },
     ],
@@ -255,8 +270,8 @@ test("F08-07 a template draft shows the template's actions, region and account h
     template.actions.map((a) => [a.title, "조회"]),
   );
   assert.ok(draft.textContent.includes(template.authHint), "the template's account hint shows");
-  assert.equal(button(draft, "등록").disabled, true, "an account is required");
-  button(draft, "키 등록 열기").click();
+  assert.equal(buttonIn(draft, "등록").disabled, true, "an account is required");
+  buttonIn(draft, "키 등록 열기").click();
   await until(() => view.doc.querySelector(".secret-entry"), "key entry panel");
 
   const account = "5b0f8a52-6a50-4f0e-9c1d-2f6f1f3f7a10";
@@ -279,8 +294,8 @@ test("F08-07 a template draft shows the template's actions, region and account h
   });
   view.doc.defaultView.dispatchEvent(new view.doc.defaultView.CustomEvent("t2e-vault-change"));
   await ui.choose("쓸 계정", "Synthetic analytics key · analytics");
-  await until(() => !button(draft, "등록").disabled, "register enabled");
-  button(draft, "등록").click();
+  await until(() => !buttonIn(draft, "등록").disabled, "register enabled");
+  buttonIn(draft, "등록").click();
   await until(() => draft.textContent.includes("등록했어요"), "registered card");
   const [saved] = await connectors(app, { organization: "personal", project });
   assert.equal(saved.bundle.manifest.baseUrl, `https://${template.regions.eu}`);
@@ -288,7 +303,7 @@ test("F08-07 a template draft shows the template's actions, region and account h
   assert.deepEqual(after.connectorBindings, [
     {
       connectorId: saved.id,
-      organization: "personal",
+      org: "personal",
       origin: `https://${template.regions.eu}`,
       service: "analytics",
       keyId: account,
@@ -320,7 +335,7 @@ test("a generation engine's card says where it sends, what it sends and whether 
   const { workflow } = JSON.parse(
     await readFile("src-tauri/declarations/generation-examples.json", "utf8"),
   );
-  await plan(app, {
+  await helpers(app).tools({
     "내 생성 서버 연결해 줘": [{ action: "connector_draft", args: { manifest: workflow } }],
   });
   const { view, ui } = await openProject(app);
@@ -329,7 +344,7 @@ test("a generation engine's card says where it sends, what it sends and whether 
   assert.match(draft.textContent, /주소 http:\/\/127\.0\.0\.1:8188/);
   assert.match(draft.textContent, /보내는 것: 설명, 저장한 워크플로/);
   assert.match(draft.textContent, /확인 없이 바로 만들어요/);
-  button(draft, "등록").click();
+  buttonIn(draft, "등록").click();
   await until(() => draft.textContent.includes("등록했어요"), "registered engine");
   const [engine] = await app.backend.invoke("creative_action", {
     request: { op: "engines", organization: "personal" },
@@ -338,32 +353,6 @@ test("a generation engine's card says where it sends, what it sends and whether 
   assert.equal(engine.paid, false);
   assert.deepEqual(await sends(app), []);
   assert.deepEqual(problems(app), []);
-});
-
-test("an unknown connector draft id says it cannot be found and a block with extra fields stays plain code", async (t) => {
-  const app = await conversationApp(t);
-  await projectWith(app);
-  await writeFile(
-    join(app.root, "fixture-replies.json"),
-    JSON.stringify({
-      "없는 초안 보여 줘": '```t2e-connector-draft\n{"id":"missing-draft"}\n```',
-      "이상한 초안 보여 줘": '```t2e-connector-draft\n{"id":"missing-draft","name":"x"}\n```',
-    }),
-  );
-  const { view, ui } = await openProject(app);
-  await ui.send("없는 초안 보여 줘");
-  const missing = await card(view, 0, '[role="alert"]');
-  assert.equal(
-    missing.querySelector('[role="alert"]').textContent,
-    "커넥터 미리보기를 불러오지 못했어요. 커넥터 초안을 찾을 수 없어요. 커넥터를 다시 요청해 주세요.",
-  );
-  assert.ok(!button(missing, "등록"));
-  await ui.send("이상한 초안 보여 줘");
-  await until(
-    () => [...view.doc.querySelectorAll("pre")].find((el) => el.textContent.includes('"name":"x"')),
-    "plain code block",
-  );
-  assert.equal(cards(view).length, 1);
 });
 
 test("AC-43 the connector list shows where each connector came from: made here, Git with its address or a folder with its path", async (t) => {
@@ -487,7 +476,7 @@ test("AC-54 Today chat asks which organization to use before running a connector
       ],
     },
   });
-  await plan(app, {
+  await helpers(app).tools({
     "티켓 목록 보여 줘": [
       { action: "connector", args: { connectorId: created.id, action: "list" } },
     ],
@@ -495,19 +484,14 @@ test("AC-54 Today chat asks which organization to use before running a connector
 
   const view = await app.restart();
   const ui = dom(view);
-  const box = await until(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]:not(:disabled)'),
-    "Today composer",
-  );
-  ui.type(box, "티켓 목록 보여 줘");
-  await ui.click("요청 보내기");
+  await screen(app).today("티켓 목록 보여 줘");
 
   const question = await approval(view, "어느 조직의 커넥터를 쓸까요?");
-  assert.ok(button(question, "Personal"), "Personal choice rendered");
-  assert.ok(button(question, "Company"), "Company choice rendered");
+  assert.ok(buttonIn(question, "Personal"), "Personal choice rendered");
+  assert.ok(buttonIn(question, "Company"), "Company choice rendered");
   assert.deepEqual(await sends(app), [], "nothing runs before organization choice");
 
-  button(question, "Personal").click();
+  buttonIn(question, "Personal").click();
   await ui.click("답변 보내기");
   const [sent] = await until(async () => {
     const all = await sends(app);

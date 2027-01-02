@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   ask,
   conversationApp,
-  dom,
+  openProject,
   problems,
   projectWith,
   runs,
@@ -13,10 +13,7 @@ import {
 test("/rename, /compact and /resume rename the conversation, compact its history through the runner and reopen it to continue", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Draft the plan");
   await ui.shows("Local runner response");
   const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });

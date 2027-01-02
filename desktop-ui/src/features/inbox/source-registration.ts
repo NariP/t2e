@@ -1,3 +1,4 @@
+import type { Text } from "../../lib/translation.ts";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { selectConnectorKey } from "../organizations/connector-keys";
@@ -13,7 +14,7 @@ export async function prepareSource({
   accounts,
   boundId,
   onInstall,
-  language,
+  t,
 }: {
   item: SourceConnectorOption;
   org: string;
@@ -21,14 +22,14 @@ export async function prepareSource({
   accounts: Account[];
   boundId?: string;
   onInstall: (item: Artifact) => void;
-  language: "en" | "ko";
+  t: Text;
 }) {
   const provider = presetServiceId(item.id);
   let targetItem = item;
   if (provider) {
     targetItem = await library.install(
       { origin: `local:inbox/${org}/${provider}`, commit: null, bundle: item.bundle },
-      { organization: org },
+      { org },
     );
     onInstall(targetItem);
   }
@@ -47,16 +48,14 @@ export async function prepareSource({
     const chosenAccount = accounts.find((a) => a.id === selected);
     if (!chosenAccount) {
       throw Error(
-        language === "ko"
-          ? "이 소스에 연결된 계정을 선택해 주세요."
-          : "Choose a bound account for this source.",
+        t("Choose a bound account for this source.", "이 소스에 연결된 계정을 선택해 주세요."),
       );
     }
     if (chosenAccount.id !== boundId) {
       await updateDirectory((s) =>
         bindConnector(
           s,
-          { organization: org, connectorId: connector, origin },
+          { org, connectorId: connector, origin },
           chosenAccount.service,
           chosenAccount.id,
         ),

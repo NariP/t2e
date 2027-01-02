@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
 import { registeredCommands } from "../../scripts/desktop-commands.mjs";
 import { argumentContracts } from "../../scripts/tauri-arguments.mjs";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { ui } from "./addon-helpers.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
@@ -13,20 +12,19 @@ const nativeCommands = registeredCommands(
   readFileSync(new URL("../../src-tauri/src/main.rs", import.meta.url), "utf8"),
 );
 
-const bundlePromise = build({
-  stdin: {
-    contents: `
+const bundlePromise = bundleUi(
+  `
       import React from "react";
       import { createRoot } from "react-dom/client";
-      import { Toaster } from "./desktop-ui/src/components/ui/toast";
-      import { ProviderProfileSelect } from "./desktop-ui/src/components/provider-profile-select";
-      import { ModelSettings } from "./desktop-ui/src/components/model-settings";
-      import { SettingsPanel } from "./desktop-ui/src/components/settings-panel";
-      import { SubscriptionLimits } from "./desktop-ui/src/components/subscription-limits";
-      import { McpPanel } from "./desktop-ui/src/components/mcp-panel";
-      import { FigmaConnectionPanel } from "./desktop-ui/src/components/figma-connection";
-      import { setHide } from "./desktop-ui/src/lib/hide-mode";
-      import { signals } from "./desktop-ui/src/lib/signals";
+      import { Toaster } from "./components/ui/toast";
+      import { ProviderProfileSelect } from "./components/provider-profile-select";
+      import { ModelSettings } from "./components/model-settings";
+      import { SettingsPanel } from "./components/settings-panel";
+      import { SubscriptionLimits } from "./components/subscription-limits";
+      import { McpPanel } from "./components/mcp-panel";
+      import { FigmaConnectionPanel } from "./components/figma-connection";
+      import { setHide } from "./lib/hide-mode";
+      import { signals } from "./lib/signals";
 
       function Harness() {
         const [selection, setSelection] = React.useState({ model: "opus", effort: "" });
@@ -71,17 +69,7 @@ const bundlePromise = build({
 
       createRoot(document.getElementById("root")).render(<Harness />);
     `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  loader: { ".css": "empty" },
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": '"test"' },
-}).then((result) => result.outputFiles[0].text);
+);
 
 function checkedInvoke(handler) {
   return async (command, args) => {
@@ -94,23 +82,7 @@ function checkedInvoke(handler) {
   };
 }
 
-async function chooseOption(view, h, label, optionText, scope = view.doc) {
-  const trigger = await view.find(
-    () => scope.querySelector(`[role="combobox"][aria-label="${label}"]:not([data-disabled])`),
-    `${label} combobox`,
-  );
-  h.key(trigger, "Enter");
-  const item = await view.find(
-    () =>
-      [...view.doc.querySelectorAll('[role="option"]')].find((el) =>
-        el.textContent.includes(optionText),
-      ),
-    `${optionText} option`,
-  );
-  item.click();
-}
-
-test("input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens AI · 프로필 settings", async () => {
+test("input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens the AI · Profiles settings", async () => {
   const code = await bundlePromise;
   const profiles = {
     claude: [
@@ -245,7 +217,7 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
       () => view.doc.querySelector('[aria-label="모델 및 에포트 설정"]'),
       "composer popover opens",
     );
-    await chooseOption(view, h, "모델 선택", "Work Opus", popover);
+    await h.choose("모델 선택", "Work Opus", popover);
     await view.find(
       () =>
         view.doc
@@ -281,7 +253,7 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
   }
 });
 
-test("Settings AI · 프로필 tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection", async () => {
+test("the AI · Profiles settings tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection", async () => {
   const code = await bundlePromise;
   let profiles = [
     {
@@ -296,6 +268,7 @@ test("Settings AI · 프로필 tab supports add, in-app login with code, rename,
   ];
   let failActivateBusy = false;
   const submittedCodes = [];
+  const renames = [];
 
   const view = mountDesktop(
     code,
@@ -336,6 +309,7 @@ test("Settings AI · 프로필 tab supports add, in-app login with code, rename,
           return { ...profiles.find((p) => p.id === args.profileId) };
         }
         if (command === "runner_profile_update") {
+          renames.push({ ...args });
           const target = profiles.find((p) => p.id === args.profileId);
           target.label = args.label;
           target.orgId = args.orgId;
@@ -457,6 +431,22 @@ test("Settings AI · 프로필 tab supports add, in-app login with code, rename,
       "connected account hint shown after login",
     );
 
+    const rowButton = (name) =>
+      [...extraRow.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
+    rowButton("편집").click();
+    const labelInput = await view.find(
+      () => extraRow.querySelector('input[aria-label="프로필 이름"]'),
+      "profile name editor",
+    );
+    h.type(labelInput, "Reviewer");
+    rowButton("저장").click();
+    await view.find(
+      () => extraRow.querySelector(".runner-profile-info strong")?.textContent === "Reviewer",
+      "renamed profile shown",
+    );
+    assert.deepEqual(renames, [{ profileId: "prof_claude_extra", label: "Reviewer", orgId: null }]);
+    assert.ok(extraRow.textContent.includes("extra@example.test"), "the rename keeps the sign-in");
+
     const logoutBtn = [...extraRow.querySelectorAll("button")].find(
       (b) => b.textContent.trim() === "로그아웃",
     );
@@ -467,11 +457,11 @@ test("Settings AI · 프로필 tab supports add, in-app login with code, rename,
     );
 
     const deleteBtn = [...extraRow.querySelectorAll("button")].find(
-      (b) => b.getAttribute("aria-label") === "보조 삭제",
+      (b) => b.getAttribute("aria-label") === "Reviewer 삭제",
     );
     deleteBtn.click();
     await view.find(
-      () => !claudeSection.textContent.includes("보조"),
+      () => !claudeSection.textContent.includes("Reviewer"),
       "deleted profile removed from list",
     );
   } finally {
@@ -563,7 +553,7 @@ test("hide mode masks hidden-org profiles and MCP / Figma panels show active pro
         }
         if (command === "runner_skills" || command === "runner_commands") return [];
         if (command === "mcp_connections") {
-          if (args?.operation?.kind === "figmaStatus") {
+          if (args?.operation?.kind === "presetStatus") {
             figmaQueries += 1;
             return [
               {
@@ -583,7 +573,9 @@ test("hide mode masks hidden-org profiles and MCP / Figma panels show active pro
           }
           return [];
         }
-        if (command === "model_catalog") return [{ id: "opus", name: "Opus" }];
+        if (command === "model_catalog") {
+          return [{ id: "opus", name: "Opus", description: "", efforts: [] }];
+        }
         if (command === "usage_refresh_quota") {
           const group = currentProfiles().providers[args?.runner ?? "claude"];
           const active = group?.profiles?.find((p) => p.id === group.activeProfileId || p.isActive);

@@ -1,4 +1,5 @@
 import type { BotRow, Suggestion } from "./bots";
+import { textError } from "./translation.ts";
 import type { Session, Workspace } from "./workspace";
 export type SyncRequest = {
   epoch?: string;
@@ -45,6 +46,12 @@ function stable(prev: Session | undefined, next: Session): Session {
   if (!prev) return next;
   return {
     ...next,
+    ...(next.usage !== undefined
+      ? {
+          usage:
+            prev.usage !== undefined && sameJson(prev.usage, next.usage) ? prev.usage : next.usage,
+        }
+      : {}),
     activities: keep(prev.activities, next.activities, sameActivity),
     approvals: keep(prev.approvals, next.approvals, sameJson),
     ...(next.decisions ? { decisions: keep(prev.decisions, next.decisions, sameJson) } : {}),
@@ -110,16 +117,22 @@ export function createWorkspaceSync(fetch: (request: SyncRequest) => Promise<Syn
       for (const s of response.sessions) summaries.set(s.id, stable(summaries.get(s.id), s));
       for (const patch of response.details) {
         const old = details.get(patch.id);
-        if (!patch.reset && !old) throw new Error("대화 기록을 다시 불러와야 해요.");
+        if (!patch.reset && !old)
+          throw textError((t) =>
+            t("The chat history needs to be loaded again.", "대화 기록을 다시 불러와야 해요."),
+          );
         let messages = patch.reset || !old ? [] : old.messages;
         if (patch.reset || patch.messages.length || messages.length !== patch.messageCount) {
           messages = messages.slice(0, patch.messageCount);
           for (const { index, message } of patch.messages) {
-            if (index < 0 || index >= patch.messageCount) throw new Error("대화 갱신 범위 오류");
+            if (index < 0 || index >= patch.messageCount)
+              throw textError((t) => t("Chat update range error.", "대화 갱신 범위 오류"));
             messages[index] = message;
           }
           if (messages.length !== patch.messageCount || Array.from(messages).some((m) => !m))
-            throw new Error("대화 기록 일부가 누락됐어요.");
+            throw textError((t) =>
+              t("Part of the chat history is missing.", "대화 기록 일부가 누락됐어요."),
+            );
         }
         details.set(
           patch.id,
@@ -177,8 +190,16 @@ export function createWorkspaceSync(fetch: (request: SyncRequest) => Promise<Syn
           sessions.set(id, cached);
         } else sessions.set(id, s);
       }
-      if (Array.isArray(response.bots)) bots = response.bots;
-      if (Array.isArray(response.suggestions)) suggestions = response.suggestions;
+      if (Array.isArray(response.bots)) {
+        const prior = new Map(bots.map((row) => [row.id, row]));
+        const merged = response.bots.map((row) => {
+          const old = prior.get(row.id);
+          return old && sameJson(old, row) ? old : row;
+        });
+        bots = keep(bots, merged, Object.is);
+      }
+      if (Array.isArray(response.suggestions))
+        suggestions = keep(suggestions, response.suggestions, sameJson);
       const next = {
         projects: ordered(data.projects, order.projects, projects),
         sessions: ordered(data.sessions, order.sessions, sessions),

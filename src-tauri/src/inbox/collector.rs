@@ -1,6 +1,7 @@
 use super::{database, model::Result};
 use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     fs::{self, File, OpenOptions},
@@ -12,7 +13,7 @@ mod agent;
 const INTERVAL: i64 = 180;
 pub(super) fn checked(db: &Connection, source: &str, now: i64) -> Result<()> {
     db.execute(
-        "INSERT INTO inbox_poll(source,attempted,next_attempt,failures) VALUES(?1,?2,?2+?3,0) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted",
+        "INSERT INTO inbox_poll(inbox_source_id,attempted,next_attempt,failures) VALUES(?1,?2,?2+?3,0) ON CONFLICT(inbox_source_id) DO UPDATE SET attempted=excluded.attempted",
         params![source, now, INTERVAL],
     )
     .map_err(error)?;
@@ -53,21 +54,39 @@ pub(super) fn source_lock(root: &Path, id: &str) -> Result<CollectionLock> {
     let id = Uuid::parse_str(id).map_err(|_| "Invalid notification source ID")?;
     lock(root, &format!("{id}.lock"))
 }
-pub fn status(db: &Connection, org: &str) -> Result<Value> {
-    db.query_row("SELECT EXISTS(SELECT 1 FROM inbox_background WHERE org=?1),max(p.attempted),coalesce(sum(p.failures>0),0) FROM inbox_sources s LEFT JOIN inbox_poll p ON p.source=s.id WHERE s.org=?1",[org],|r|Ok(json!({"enabled":r.get::<_,bool>(0)?,"lastAttempt":r.get::<_,Option<i64>>(1)?,"failed":r.get::<_,i64>(2)?}))).map_err(error)
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectorStatus {
+    pub enabled: bool,
+    pub last_attempt: Option<i64>,
+    pub failed: i64,
+}
+
+pub fn status(db: &Connection, org: &str) -> Result<CollectorStatus> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM inbox_background WHERE org=?1),max(p.attempted),coalesce(sum(p.failures>0),0) FROM inbox_sources s LEFT JOIN inbox_poll p ON p.inbox_source_id=s.id WHERE s.org=?1",
+        [org],
+        |row| Ok(CollectorStatus {
+            enabled: row.get(0)?,
+            last_attempt: row.get(1)?,
+            failed: row.get(2)?,
+        }),
+    )
+    .map_err(error)
 }
 pub fn set_enabled(
     root: &ProfileRoot,
     org: &str,
     enabled: bool,
     configure: impl FnOnce(bool) -> Result<()>,
-) -> Result<Value> {
+) -> Result<CollectorStatus> {
     let _lock = lock(&root.0, "configuration.lock")?;
     let db = database(&root.0)?;
     if enabled {
         let exists = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE org=? AND id NOT IN (SELECT source FROM inbox_paused))",
+                "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE org=? AND paused=0)",
                 [org],
                 |r| r.get::<_, bool>(0),
             )
@@ -97,12 +116,12 @@ pub fn set_enabled(
 }
 fn claim_due(db: &Connection, ids: &str, now: i64) -> Result<Vec<String>> {
     let mut stmt = db.prepare(
-        "INSERT INTO inbox_poll(source,attempted,next_attempt,failures)
+        "INSERT INTO inbox_poll(inbox_source_id,attempted,next_attempt,failures)
          SELECT s.id,?2,?3,0 FROM inbox_sources s JOIN inbox_background b ON b.org=s.org
          WHERE s.id IN (SELECT value FROM json_each(?1))
-           AND s.id NOT IN (SELECT source FROM inbox_paused)
-         ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,next_attempt=excluded.next_attempt
-         WHERE inbox_poll.next_attempt<=?2 RETURNING source",
+           AND s.paused=0
+         ON CONFLICT(inbox_source_id) DO UPDATE SET attempted=excluded.attempted,next_attempt=excluded.next_attempt
+         WHERE inbox_poll.next_attempt<=?2 RETURNING inbox_source_id",
     ).map_err(error)?;
     let rows = stmt
         .query_map(params![ids, now, now + INTERVAL], |r| r.get(0))
@@ -123,7 +142,7 @@ pub fn tick(
                 "{}
             SELECT json_group_array(s.id)
             FROM inputs s JOIN inbox_background b ON b.org=s.org
-            LEFT JOIN inbox_poll p ON p.source=s.id
+            LEFT JOIN inbox_poll p ON p.inbox_source_id=s.id
             WHERE p.next_attempt IS NULL OR p.next_attempt<=?1
             GROUP BY coalesce(s.shared_key,s.id)
             ORDER BY min(coalesce(p.attempted,0)),min(s.registered)",
@@ -155,9 +174,9 @@ pub fn tick(
         if sync(root, &org, &id).is_err() {
             failed += 1;
             db.execute("UPDATE inbox_poll SET next_attempt=?2+?3*min(10,1<<min(failures,4)),failures=min(10,failures+1)
-                WHERE source IN (SELECT value FROM json_each(?1))",params![ids,now,INTERVAL]).map_err(error)?;
+                WHERE inbox_source_id IN (SELECT value FROM json_each(?1))",params![ids,now,INTERVAL]).map_err(error)?;
         } else {
-            db.execute("UPDATE inbox_poll SET failures=0 WHERE source IN (SELECT value FROM json_each(?1))", [&ids])
+            db.execute("UPDATE inbox_poll SET failures=0 WHERE inbox_source_id IN (SELECT value FROM json_each(?1))", [&ids])
                 .map_err(error)?;
         }
     }
@@ -167,7 +186,7 @@ fn isolated() -> bool {
     crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some()
 }
 #[tauri::command(async)]
-pub fn collector_status(root: State<ProfileRoot>, organization: String) -> Result<Value> {
+pub fn collector_status(root: State<ProfileRoot>, organization: String) -> Result<CollectorStatus> {
     status(&database(&root.0)?, &organization)
 }
 #[tauri::command(async)]
@@ -175,7 +194,7 @@ pub fn collector_set(
     root: State<ProfileRoot>,
     organization: String,
     enabled: bool,
-) -> Result<Value> {
+) -> Result<CollectorStatus> {
     ensure_scheduling()?;
     set_enabled(&root, &organization, enabled, configure)
 }
@@ -219,7 +238,9 @@ pub fn headless_requested() -> Option<Result<()>> {
         let path = home()?
             .join("Library/Application Support")
             .join(crate::dev::bundle_identifier());
-        if !path.join("workspace.sqlite3").is_file() {
+        let workspace = path.join("workspace.sqlite3");
+        crate::workspace::migrations::forbid_upgrades();
+        if !workspace.is_file() || crate::workspace::migrations::is_behind(&workspace)? {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
@@ -229,7 +250,7 @@ pub fn headless_requested() -> Option<Result<()>> {
         let root = ProfileRoot::open(path).map_err(error)?;
         collect_once(
             &root,
-            chrono::Utc::now().timestamp(),
+            crate::clock::moment().timestamp(),
             crate::artifacts::run_local_action,
         )?;
         super::analysis::drain(&root);
@@ -248,4 +269,37 @@ fn a_finished_collection_releases_its_lock_even_if_a_child_inherited_the_handle(
     let next = lock(profile.path(), "collector.lock").unwrap();
     drop(next);
     drop(inherited);
+}
+
+#[cfg(test)]
+#[test]
+fn collector_status_and_set_keep_the_boolean_counts_and_null_timestamp() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot(tmp.path().to_owned());
+    let db = database(tmp.path()).unwrap();
+    db.execute(
+        "INSERT INTO inbox_sources(id,org,name,config) VALUES('fixture','personal','Fixture','{}')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(status(&db, "personal").unwrap()).unwrap(),
+        serde_json::json!({"enabled":false,"lastAttempt":null,"failed":0})
+    );
+    assert_eq!(
+        serde_json::to_value(
+            set_enabled(&root, "personal", true, |enabled| {
+                assert!(enabled);
+                Ok(())
+            })
+            .unwrap()
+        )
+        .unwrap(),
+        serde_json::json!({"enabled":true,"lastAttempt":null,"failed":0})
+    );
+    db.execute("INSERT INTO inbox_poll(inbox_source_id,attempted,next_attempt,failures) VALUES('fixture',7,8,1)", []).unwrap();
+    assert_eq!(
+        serde_json::to_value(status(&db, "personal").unwrap()).unwrap(),
+        serde_json::json!({"enabled":true,"lastAttempt":7,"failed":1})
+    );
 }

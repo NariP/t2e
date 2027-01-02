@@ -1,4 +1,5 @@
 import { addonTabs, useInstalledAddons } from "@/features/addons/model";
+import { type Text, useDisplayLanguage, useText } from "@/features/organizations/language";
 import {
   Brain,
   Cloud,
@@ -10,7 +11,6 @@ import {
   Paperclip,
   Plus,
   Puzzle,
-  WandSparkles,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "./ui/button";
@@ -18,21 +18,22 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { MenuButton } from "./ui/rows";
 import { type PanelId, useWorkbench } from "./workbench";
 
-const tools = [
-  ["deployments", "배포 상황판", Cloud],
-  ["browser", "브라우저", Globe],
-  ["artifacts", "결과물", FileText],
-  ["create", "생성 현황", Image],
-  ["memory", "메모리", Brain],
-  ["review", "상호 리뷰", GitCompare],
-  ["polish", "윤문", WandSparkles],
-  ["weather", "날씨", CloudSun],
-] as const;
+const tools = (t: Text) =>
+  [
+    ["deployments", t("Deployment dashboard", "배포 대시보드"), Cloud],
+    ["browser", t("Browser", "브라우저"), Globe],
+    ["artifacts", t("Output", "결과물"), FileText],
+    ["create", t("Creation status", "생성 현황"), Image],
+    ["memory", t("Memory", "메모리"), Brain],
+    ["review", t("Cross-review", "상호 리뷰"), GitCompare],
+    ["weather", t("Weather", "날씨"), CloudSun],
+  ] as const;
 
 export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
+  const t = useText();
   const { open } = useWorkbench();
   const [expanded, setExpanded] = useState(false);
-  const extra = addonTabs(useInstalledAddons().items);
+  const extra = addonTabs(useInstalledAddons().items, useDisplayLanguage());
   function choose(id: PanelId) {
     open(id);
     setExpanded(false);
@@ -45,7 +46,7 @@ export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
           size="icon-sm"
           type="button"
           className="composer-tools-trigger"
-          aria-label="추가 메뉴"
+          aria-label={t("More menu", "추가 메뉴")}
         >
           <Plus />
         </Button>
@@ -56,7 +57,7 @@ export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
         align="start"
         sideOffset={10}
         collisionPadding={12}
-        aria-label="추가 메뉴"
+        aria-label={t("More menu", "추가 메뉴")}
       >
         {onAttach && (
           <MenuButton
@@ -67,10 +68,10 @@ export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
             }}
           >
             <Paperclip size={15} />
-            <span>파일 첨부</span>
+            <span>{t("Attach files", "파일 첨부")}</span>
           </MenuButton>
         )}
-        {tools.map(([id, label, Icon]) => (
+        {tools(t).map(([id, label, Icon]) => (
           <MenuButton key={id} type="button" onClick={() => choose(id)}>
             <Icon size={15} />
             <span>{label}</span>

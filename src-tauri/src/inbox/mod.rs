@@ -3,6 +3,8 @@ mod analysis;
 mod calendar;
 pub mod collector;
 pub mod model;
+mod wire;
+pub use wire::InboxResponse;
 #[cfg(test)]
 mod tests;
 
@@ -17,12 +19,7 @@ pub(crate) fn database(root: &Path) -> Result<rusqlite::Connection> {
     workspace::model::database(root)
 }
 pub(crate) fn provider_service(provider: &str) -> Option<&str> {
-    match provider {
-        "googleGmail" => Some("gmail"),
-        "googleCalendar" => Some("calendar"),
-        "slack" | "notion" | "figma" | "telegram" => Some(provider),
-        _ => None,
-    }
+    artifacts::services::inbox_service(artifacts::services::legacy_id(provider).unwrap_or(provider))
 }
 
 fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
@@ -34,8 +31,9 @@ fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
         return Err("Source connector changed. Reconnect it.".into());
     }
     let manifest = &entry["bundle"]["manifest"];
-    let format = manifest["provider"]
+    let format = manifest["service"]
         .as_str()
+        .or_else(|| manifest["provider"].as_str())
         .map(|provider| {
             provider_service(provider).ok_or("This connector does not provide notifications")
         })
@@ -63,8 +61,9 @@ fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
     Ok(manifest.clone())
 }
 #[tauri::command(async)]
-pub fn inbox_action(root: State<ProfileRoot>, request: Action) -> Result<Value> {
-    act(&root, request)
+pub fn inbox_action(root: State<ProfileRoot>, request: Action) -> Result<InboxResponse> {
+    let decode = wire::response_for(&request);
+    decode(act(&root, request)?)
 }
 pub fn act(root: &ProfileRoot, request: Action) -> Result<Value> {
     if let Action::SaveSource {
@@ -119,7 +118,7 @@ fn collect_source(
     let _sync = collector::source_lock(&root.0, id)?;
     if db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM inbox_paused WHERE source=?)",
+            "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE id=? AND paused=1)",
             [id],
             |r| r.get::<_, bool>(0),
         )
@@ -127,14 +126,17 @@ fn collect_source(
     {
         return Err("This collection source is paused.".into());
     }
-    collector::checked(&db, id, chrono::Utc::now().timestamp())?;
-    let requested_day = chrono::Local::now().date_naive();
+    collector::checked(&db, id, crate::clock::moment().timestamp())?;
+    let zone = crate::clock::user_zone(&root.0);
+    let requested_day = crate::clock::today(&root.0);
     let snapshot = (|| {
-        let manifest = validate_connector(&root.0, org, &src)?;
-        let input = match (manifest["provider"].as_str(), src.service.as_str()) {
-            (Some("googleCalendar"), "calendar") => Some(calendar::bounds(requested_day)?),
-            (Some(_), "slack" | "notion" | "figma" | "telegram") => {
+        validate_connector(&root.0, org, &src)?;
+        let input = match src.service.as_str() {
+            kind if artifacts::services::notification(kind).is_some_and(|s| s.asks_target()) => {
                 Some(json!({"target":src.target}))
+            }
+            kind if artifacts::services::notification(kind).is_some_and(|s| s.is_schedule()) => {
+                Some(calendar::bounds(requested_day, zone)?)
             }
             _ => None,
         };

@@ -71,6 +71,22 @@ fn codex_hint_from_line(line: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn codex_hint_from_dir(profile_dir: &Path) -> Option<String> {
+    use base64::Engine;
+    let saved: Value =
+        serde_json::from_slice(&fs::read(profile_dir.join("auth.json")).ok()?).ok()?;
+    let claims = saved["tokens"]["id_token"].as_str()?.split('.').nth(1)?;
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(claims.trim_end_matches('='))
+        .ok()?;
+    let claims: Value = serde_json::from_slice(&claims).ok()?;
+    claims["email"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 fn gemini_hint_from_output(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let rest = line.trim().strip_prefix("Signed in as ")?;
@@ -81,7 +97,9 @@ fn gemini_hint_from_output(output: &str) -> Option<String> {
 
 pub trait RunnerAuthAdapter: Sync {
     fn runner(&self) -> RunnerId;
-    fn program(&self) -> &'static str;
+    fn program(&self) -> &'static str {
+        self.runner().definition().program
+    }
     fn bundles(&self) -> &'static [&'static str] {
         &[]
     }
@@ -110,7 +128,9 @@ pub trait RunnerAuthAdapter: Sync {
         profile_dir: &Path,
         real_home: Option<&Path>,
     ) -> Result<(), String>;
-    fn login_arguments(&self) -> &'static [&'static str];
+    fn login_arguments(&self) -> &'static [&'static str] {
+        &self.runner().definition().login
+    }
     fn code_prompts(&self) -> &'static [&'static str] {
         &[]
     }
@@ -168,7 +188,7 @@ fn check_claude(mut cmd: Command, profile_dir: Option<&Path>) -> AuthCheck {
     }
 }
 
-fn check_codex(mut cmd: Command) -> AuthCheck {
+fn check_codex(mut cmd: Command, profile_dir: Option<&Path>) -> AuthCheck {
     let text = status_text(&mut cmd, true, STATUS_TIMEOUT).ok();
     let matched_line = text.as_deref().and_then(|raw| {
         raw.lines().find(|line| {
@@ -181,7 +201,9 @@ fn check_codex(mut cmd: Command) -> AuthCheck {
     });
     AuthCheck {
         subscription: subscription(matched_line.is_some()),
-        account_hint: matched_line.and_then(codex_hint_from_line),
+        account_hint: matched_line.and_then(|line| {
+            codex_hint_from_line(line).or_else(|| profile_dir.and_then(codex_hint_from_dir))
+        }),
     }
 }
 
@@ -196,9 +218,6 @@ fn check_gemini(mut cmd: Command) -> AuthCheck {
 impl RunnerAuthAdapter for ClaudeAuthAdapter {
     fn runner(&self) -> RunnerId {
         RunnerId::Claude
-    }
-    fn program(&self) -> &'static str {
-        "claude"
     }
     fn prepare_profile_dir(
         &self,
@@ -253,9 +272,6 @@ impl RunnerAuthAdapter for ClaudeAuthAdapter {
         }
         Ok(())
     }
-    fn login_arguments(&self) -> &'static [&'static str] {
-        &["auth", "login"]
-    }
     fn code_prompts(&self) -> &'static [&'static str] {
         &["paste code"]
     }
@@ -264,9 +280,6 @@ impl RunnerAuthAdapter for ClaudeAuthAdapter {
 impl RunnerAuthAdapter for CodexAuthAdapter {
     fn runner(&self) -> RunnerId {
         RunnerId::Codex
-    }
-    fn program(&self) -> &'static str {
-        "codex"
     }
     fn bundles(&self) -> &'static [&'static str] {
         &[
@@ -300,7 +313,7 @@ impl RunnerAuthAdapter for CodexAuthAdapter {
     fn check_subscription(&self, executable: &Path) -> Subscription {
         let mut cmd = Command::new(executable);
         cmd.args(["login", "status"]);
-        check_codex(cmd).subscription
+        check_codex(cmd, None).subscription
     }
     fn check_subscription_in(
         &self,
@@ -311,7 +324,7 @@ impl RunnerAuthAdapter for CodexAuthAdapter {
         let mut cmd = Command::new(executable);
         cmd.args(["login", "status"]);
         self.apply_profile_env(&mut cmd, profile_dir, real_home);
-        check_codex(cmd)
+        check_codex(cmd, Some(profile_dir))
     }
     fn clear_auth_in(
         &self,
@@ -333,17 +346,11 @@ impl RunnerAuthAdapter for CodexAuthAdapter {
         }
         Ok(())
     }
-    fn login_arguments(&self) -> &'static [&'static str] {
-        &["login"]
-    }
 }
 
 impl RunnerAuthAdapter for GeminiAuthAdapter {
     fn runner(&self) -> RunnerId {
         RunnerId::Gemini
-    }
-    fn program(&self) -> &'static str {
-        "agy"
     }
     fn prepare_profile_dir(
         &self,
@@ -417,9 +424,6 @@ impl RunnerAuthAdapter for GeminiAuthAdapter {
         }
         Ok(())
     }
-    fn login_arguments(&self) -> &'static [&'static str] {
-        &["login"]
-    }
     fn code_prompts(&self) -> &'static [&'static str] {
         &["authorization code"]
     }
@@ -435,6 +439,38 @@ mod tests {
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         path
+    }
+
+    #[test]
+    fn a_signed_in_codex_profile_reports_the_email_saved_with_its_sign_in() {
+        use base64::Engine;
+        let home = tempfile::tempdir().unwrap();
+        let signed_in = script(
+            home.path(),
+            "[ \"$*\" = 'login status' ] || exit 1\necho 'Logged in using ChatGPT' >&2",
+        );
+        let hint = |cli: &Path| {
+            let check = CodexAuthAdapter.check_subscription_in(cli, home.path(), None);
+            (check.subscription, check.account_hint)
+        };
+        assert_eq!(hint(&signed_in), (Subscription::Active, None));
+        let save = |token: &str| {
+            let saved = serde_json::json!({"tokens":{"id_token":token,"access_token":"fixture"}});
+            fs::write(home.path().join("auth.json"), saved.to_string()).unwrap();
+        };
+        let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(br#"{"email":" sam@example.test ","name":"Sam"}"#);
+        save(&format!("header.{claims}.signature"));
+        assert_eq!(
+            hint(&signed_in),
+            (Subscription::Active, Some("sam@example.test".into()))
+        );
+        save("not a token");
+        assert_eq!(hint(&signed_in), (Subscription::Active, None));
+        save(&format!("header.{claims}.signature"));
+        let other = tempfile::tempdir().unwrap();
+        let signed_out = script(other.path(), "echo 'Not logged in' >&2\nexit 1");
+        assert_eq!(hint(&signed_out), (Subscription::Inactive, None));
     }
 
     #[test]

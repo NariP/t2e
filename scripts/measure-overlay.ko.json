@@ -1,0 +1,31 @@
+{
+  "browserTitles": [
+    "견적 요청 목록 - Fixture Browser - 미나 (acmebuild.com)",
+    "detail-section--unavailable - Fixture Browser - 미나 (개인)"
+  ],
+  "prompts": {
+    "close": "에크미빌드 프로필의 브라우저 닫아",
+    "absent": "파로 닫아",
+    "app": "메모 앱 열어",
+    "folder": "다운로드 폴더 열어",
+    "volume": "소리 30으로 줄여",
+    "enable": "마이크에서 Fixture 허용해줘",
+    "disable": "마이크에서 Fixture 꺼줘",
+    "goal": "프린터 되게 해줘",
+    "recent": "방금 받은 설치파일 열어",
+    "reply": "Fixture Chat에서 민수한테 '10분 늦어' 라고 보내줘",
+    "unspecified": "Fixture Chat 열어서 민수한테 답장해줘",
+    "mailDraft": "Fixture Mail은 AppleScript로 돼. sam@example.test한테 회의 30분 미루자고 메일 써서 보내줘",
+    "mailExact": "Fixture Mail은 AppleScript로 돼. sam@example.test한테 '10분 늦어요' 라고 메일 보내줘",
+    "search": "Fixture Chat에서 저번에 말한 저녁 약속 관련된 대화 검색해줘",
+    "find": "Fixture Chat에서 수진한테 '10분 늦어' 라고 보내줘",
+    "hidden": "Fixture Chat에서 수진한테 '10분 늦어' 라고 보내줘"
+  },
+  "reply": "10분 늦어",
+  "microphone": "마이크",
+  "settings": "시스템 설정",
+  "self": "나",
+  "firstChat": ["민수", "오늘 저녁 7시에 역 앞에서 볼까?"],
+  "secondChat": ["지영", "자료 잘 받았어요"],
+  "longChat": ["수진", "내일 봐요"]
+}

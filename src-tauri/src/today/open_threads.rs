@@ -1,17 +1,10 @@
 use super::Result;
-use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS open_threads(
-    org_id TEXT NOT NULL,
-    source_ref TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved')),
-    snooze_until INTEGER,
-    PRIMARY KEY(org_id,source_ref)
-)";
-
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenThreadItem {
@@ -55,45 +48,30 @@ fn sources(
     let mut items = Vec::new();
 
     if has_table(db, "journal")? {
-        let has_captures = has_table(db, "journal_captures")?;
-        let has_rj = has_table(db, "renderer_journal")?;
-        let due_col = if has_captures { "jc.due" } else { "NULL" };
-        let source_id_col = if has_rj {
-            "coalesce(rj.public_id, cast(j.id as text))"
+        const JOURNAL_FIELDS: &str =
+            "CASE WHEN j.source_message_id IS NOT NULL THEN 'msg:#' || j.source_message_id ELSE 'journal:#' || j.id END,
+            j.title, nullif(trim(j.day), ''), j.project_id";
+        const JOURNAL_FILTER: &str = "LEFT JOIN spaces sp ON sp.id = j.project_id
+            WHERE j.kind = 'todo'
+            AND trim(coalesce(j.evidence, '')) = ''
+            AND (j.project_id IS NULL OR (sp.org=j.org AND sp.connected=1))
+            AND (?1 = '' OR j.org = ?1)
+            AND j.org NOT IN (SELECT value FROM json_each(?2))";
+        let sql = if has_table(db, "renderer_journal")? {
+            format!(
+                "SELECT j.id, j.org, coalesce(rj.public_id, cast(j.id as text)), {JOURNAL_FIELDS}
+                FROM journal j LEFT JOIN renderer_journal rj ON rj.entry_id = j.id {JOURNAL_FILTER}"
+            )
         } else {
-            "cast(j.id as text)"
+            format!(
+                "SELECT j.id, j.org, cast(j.id as text), {JOURNAL_FIELDS}
+                FROM journal j {JOURNAL_FILTER}"
+            )
         };
-        let joins = format!(
-            "{}{}{}",
-            if has_captures {
-                " LEFT JOIN journal_captures jc ON jc.entry = j.id"
-            } else {
-                ""
-            },
-            if has_rj {
-                " LEFT JOIN renderer_journal rj ON rj.entry = j.id"
-            } else {
-                ""
-            },
-            " LEFT JOIN spaces sp ON sp.id = j.project"
-        );
-        let sql = format!(
-            "SELECT j.id, j.org, {source_id_col},
-                    CASE WHEN j.source IS NOT NULL THEN 'msg:#' || j.source ELSE 'journal:#' || j.id END,
-                    j.title, {due_col}, nullif(trim(j.day), ''), j.project
-             FROM journal j{joins}
-             WHERE j.kind = 'todo'
-               AND trim(coalesce(j.evidence, '')) = ''
-               AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1))
-               AND (?1 = '' OR j.org = ?1)
-               AND j.org NOT IN (SELECT value FROM json_each(?2))"
-        );
         let mut stmt = db.prepare(&sql).map_err(err)?;
         let rows = stmt
             .query_map(params![org_filter, hidden_json], |r| {
                 let row_id: i64 = r.get(0)?;
-                let due_ts: Option<i64> = r.get(5)?;
-                let day: Option<String> = r.get(6)?;
                 Ok(OpenThreadItem {
                     id: format!("journal:{row_id}"),
                     org: r.get(1)?,
@@ -101,8 +79,8 @@ fn sources(
                     source_id: r.get(2)?,
                     source_ref: r.get(3)?,
                     title: r.get(4)?,
-                    due_at: ts_iso(due_ts).or(day),
-                    project_id: r.get(7)?,
+                    due_at: r.get(5)?,
+                    project_id: r.get(6)?,
                     routine_id: None,
                 })
             })
@@ -113,7 +91,6 @@ fn sources(
     }
 
     if has_table(db, "notices")? && has_table(db, "inbox_sources")? {
-        let has_archived = has_table(db, "inbox_archived")?;
         let has_rules = has_table(db, "inbox_rules")?;
         let has_replies = has_table(db, "inbox_replies")?;
         let policy_expr = if has_rules {
@@ -124,13 +101,8 @@ fn sources(
         } else {
             "NULL"
         };
-        let archived_filter = if has_archived {
-            " AND NOT EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice = n.id)"
-        } else {
-            ""
-        };
         let replies_filter = if has_replies {
-            " AND NOT EXISTS(SELECT 1 FROM inbox_replies ir WHERE ir.notice = n.id AND ir.phase = 'sent')"
+            " AND NOT EXISTS(SELECT 1 FROM inbox_replies ir WHERE ir.notice_id = n.id AND ir.phase = 'sent')"
         } else {
             ""
         };
@@ -138,11 +110,11 @@ fn sources(
             "WITH base AS (
                SELECT n.id, s.org, n.title, n.sender, n.attention, n.at, n.url, {policy_expr} AS policy
                FROM notices n
-               JOIN inbox_sources s ON s.id = n.source
-               WHERE n.unread = 1
+               JOIN inbox_sources s ON s.id = n.inbox_source_id
+               WHERE n.unread = 1 AND n.archived=0
                  AND coalesce(json_extract(s.config, '$.service'), '') != 'calendar'
                  AND (?1 = '' OR s.org = ?1)
-                 AND s.org NOT IN (SELECT value FROM json_each(?2)){archived_filter}{replies_filter}
+                 AND s.org NOT IN (SELECT value FROM json_each(?2)){replies_filter}
              )
              SELECT id, org,
                     coalesce(nullif(trim(url), ''), 'notice:#' || id),
@@ -177,7 +149,7 @@ fn sources(
     if has_table(db, "routines")? {
         let has_runs = has_table(db, "routine_runs")?;
         let once_done_filter = if has_runs {
-            " AND NOT (coalesce(json_extract(r.definition, '$.trigger.repeat'), '') = 'once' AND EXISTS(SELECT 1 FROM routine_runs rr WHERE rr.routine = r.id AND rr.status = 'succeeded'))"
+            " AND NOT (coalesce(json_extract(r.definition, '$.trigger.repeat'), '') = 'once' AND EXISTS(SELECT 1 FROM routine_runs rr WHERE rr.routine_id = r.id AND rr.state = 'succeeded'))"
         } else {
             ""
         };
@@ -185,10 +157,10 @@ fn sources(
             "SELECT r.id, r.org,
                     coalesce(nullif(trim(json_extract(r.definition, '$.name')), ''), r.id),
                     r.next_at,
-                    nullif(trim(coalesce(json_extract(r.definition, '$.project'), '')), ''),
-                    nullif(trim(coalesce(json_extract(r.definition, '$.thread'), '')), '')
+                    nullif(trim(coalesce(json_extract(r.definition, '$.spaceId'), '')), ''),
+                    nullif(trim(coalesce(json_extract(r.definition, '$.sessionId'), '')), '')
              FROM routines r
-             LEFT JOIN spaces sp ON sp.id = json_extract(r.definition, '$.project')
+             LEFT JOIN spaces sp ON sp.id = json_extract(r.definition, '$.spaceId')
              WHERE r.enabled = 1
                AND json_extract(r.definition, '$.purpose') = 'reminder'
                AND (sp.id IS NULL OR (sp.org=r.org AND sp.connected=1))
@@ -227,8 +199,8 @@ fn sources(
         let mut stmt = db
             .prepare(
                 "SELECT k.request,s.org,substr(k.prompt,1,240),s.id FROM tasks k
-             JOIN threads child ON child.id=k.child JOIN spaces s ON s.id=child.space
-             JOIN threads parent ON parent.id=k.parent JOIN spaces origin ON origin.id=parent.space
+             JOIN threads child ON child.id=k.child_thread_id JOIN spaces s ON s.id=child.space_id
+             JOIN threads parent ON parent.id=k.parent_thread_id JOIN spaces origin ON origin.id=parent.space_id
              WHERE k.state='ready' AND child.archived=0 AND s.connected=1
                AND (origin.org=s.org OR origin.id='today') AND origin.connected=1
                AND origin.id NOT IN (SELECT value FROM json_each(?3))
@@ -274,73 +246,64 @@ fn sources(
     Ok(items)
 }
 
-fn resolve_matching(
-    tx: &Transaction<'_>,
-    org: &str,
-    hidden: &str,
-    completed: &str,
-) -> Result<usize> {
-    tx.execute(
-        &format!(
-            "UPDATE open_threads SET status='resolved',snooze_until=NULL
-         WHERE status='open' AND (?1='' OR org_id=?1)
-           AND org_id NOT IN (SELECT value FROM json_each(?2))
-           AND (org_id,source_ref) IN ({completed})"
-        ),
-        params![org, hidden],
-    )
-    .map_err(err)
-}
+const RESOLVE_THREADS: &str = "UPDATE open_threads SET state='resolved',snooze_until=NULL
+    WHERE state='open' AND (?1='' OR org=?1)
+    AND org NOT IN (SELECT value FROM json_each(?2))
+    AND (org,source_ref) IN (SELECT organization,source FROM completed)";
 
 pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]) -> Result<usize> {
     let hidden = serde_json::to_string(hidden).map_err(err)?;
-    let mut count = resolve_matching(
-        tx,
-        org,
-        &hidden,
-        "SELECT org,'journal:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''",
-    )?;
-    let todo_ids = if has_table(tx, "renderer_journal")? {
-        "SELECT j.org,'todo:'||coalesce(r.public_id,cast(j.id AS TEXT))
-         FROM journal j LEFT JOIN renderer_journal r ON r.entry=j.id
-         WHERE j.kind='todo' AND trim(j.evidence)<>''"
+    let apply = |sql: &str| tx.execute(sql, params![org, hidden]).map_err(err);
+    let mut count = apply(&format!(
+        "WITH completed(organization,source) AS (
+        SELECT org,'journal:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''
+    ) {RESOLVE_THREADS}"
+    ))?;
+    let todos = if has_table(tx, "renderer_journal")? {
+        format!(
+            "WITH completed(organization,source) AS (
+            SELECT j.org,'todo:'||coalesce(r.public_id,cast(j.id AS TEXT))
+            FROM journal j LEFT JOIN renderer_journal r ON r.entry_id=j.id
+            WHERE j.kind='todo' AND trim(j.evidence)<>''
+        ) {RESOLVE_THREADS}"
+        )
     } else {
-        "SELECT org,'todo:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''"
+        format!(
+            "WITH completed(organization,source) AS (
+            SELECT org,'todo:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''
+        ) {RESOLVE_THREADS}"
+        )
     };
-    count += resolve_matching(tx, org, &hidden, todo_ids)?;
+    count += apply(&todos)?;
     if has_table(tx, "run_jobs")? {
-        count += resolve_matching(
-            tx,
-            org,
-            &hidden,
-            "SELECT s.org,'job:'||j.id FROM run_jobs j
-             JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space
-             WHERE json_extract(j.record,'$.state')='succeeded'
-               AND NOT EXISTS(SELECT 1 FROM tasks k WHERE k.request=j.id)",
-        )?;
+        count += apply(&format!(
+            "WITH completed(organization,source) AS (
+            SELECT s.org,'job:'||j.id FROM run_jobs j
+            JOIN threads t ON t.id=j.thread_id JOIN spaces s ON s.id=t.space_id
+            WHERE j.state='succeeded'
+            AND NOT EXISTS(SELECT 1 FROM tasks k WHERE k.request=j.id)
+        ) {RESOLVE_THREADS}"
+        ))?;
     }
-    count += resolve_matching(
-        tx,
-        org,
-        &hidden,
-        "SELECT s.org,'job:'||k.request FROM tasks k
-         JOIN threads t ON t.id=k.child JOIN spaces s ON s.id=t.space
-         WHERE k.state IN ('done','archived')",
-    )?;
+    count += apply(&format!(
+        "WITH completed(organization,source) AS (
+        SELECT s.org,'job:'||k.request FROM tasks k
+        JOIN threads t ON t.id=k.child_thread_id JOIN spaces s ON s.id=t.space_id
+        WHERE k.state IN ('done','archived')
+    ) {RESOLVE_THREADS}"
+    ))?;
     if has_table(tx, "notices")? && has_table(tx, "inbox_sources")? {
-        let mut completed = String::from(
-            "SELECT s.org,'notice:'||n.id FROM notices n
-             JOIN inbox_sources s ON s.id=n.source WHERE n.unread=0",
-        );
-        if has_table(tx, "inbox_archived")? {
-            completed.push_str(" OR EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=n.id)");
-        }
-        if has_table(tx, "inbox_replies")? {
-            completed.push_str(
-                " OR EXISTS(SELECT 1 FROM inbox_replies r WHERE r.notice=n.id AND r.phase='sent')",
-            );
-        }
-        count += resolve_matching(tx, org, &hidden, &completed)?;
+        let replies = if has_table(tx, "inbox_replies")? {
+            " OR EXISTS(SELECT 1 FROM inbox_replies r WHERE r.notice_id=n.id AND r.phase='sent')"
+        } else {
+            ""
+        };
+        count += apply(&format!(
+            "WITH completed(organization,source) AS (
+            SELECT s.org,'notice:'||n.id FROM notices n
+            JOIN inbox_sources s ON s.id=n.inbox_source_id WHERE n.unread=0 OR n.archived=1{replies}
+        ) {RESOLVE_THREADS}"
+        ))?;
     }
     Ok(count)
 }
@@ -348,9 +311,9 @@ pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]
 fn record_active(tx: &Transaction<'_>, items: &[OpenThreadItem]) -> Result<()> {
     let mut stmt = tx
         .prepare(
-            "INSERT INTO open_threads(org_id,source_ref) VALUES(?,?)
-         ON CONFLICT(org_id,source_ref) DO UPDATE SET status='open',snooze_until=NULL
-         WHERE status='resolved'",
+            "INSERT INTO open_threads(org,source_ref) VALUES(?,?)
+         ON CONFLICT(org,source_ref) DO UPDATE SET state='open',snooze_until=NULL
+         WHERE state='resolved'",
         )
         .map_err(err)?;
     for item in items {
@@ -378,7 +341,7 @@ fn awake(db: &Connection, mut items: Vec<OpenThreadItem>, now: i64) -> Result<Ve
     if has_table(db, "open_threads")? {
         let mut query = db
             .prepare(
-                "SELECT org_id,source_ref FROM open_threads WHERE status='open' AND snooze_until>?",
+                "SELECT org AS org_id,source_ref FROM open_threads WHERE state='open' AND snooze_until>?",
             )
             .map_err(err)?;
         let snoozed = query
@@ -420,7 +383,7 @@ pub fn list(db: &Connection, org: &str, hidden: &[String]) -> Result<Vec<OpenThr
     let mut items = awake(
         db,
         sources(db, org, hidden, &hidden_bots)?,
-        Local::now().timestamp(),
+        crate::clock::now(),
     )?;
     items.truncate(50);
     Ok(items)
@@ -442,7 +405,7 @@ pub fn snooze_open_thread(
         .ok_or("No active open thread in this organization.")?;
     record_active(&tx, &[item])?;
     tx.execute(
-        "UPDATE open_threads SET snooze_until=? WHERE org_id=? AND source_ref=?",
+        "UPDATE open_threads SET snooze_until=? WHERE org=? AND source_ref=?",
         params![snooze_until, org, id],
     )
     .map_err(err)?;

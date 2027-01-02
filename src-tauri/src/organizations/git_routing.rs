@@ -20,7 +20,13 @@ type Result<T> = std::result::Result<T, String>;
 pub type Secret<'a> = &'a dyn Fn(&str) -> Result<Zeroizing<Vec<u8>>>;
 pub type Base<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
-pub const NOTICE: &str = "이 조직의 Git 프로필이 없어요";
+fn profile_notice(language: crate::language::Language) -> &'static str {
+    language.text(
+        "This organization has no Git profile.",
+        "이 조직의 Git 프로필이 없어요",
+    )
+}
+
 const FOLDER_DEPTH: usize = 2;
 const FOLDER_REPOSITORIES: usize = 32;
 const TOKEN_VARIABLES: [&str; 4] = [
@@ -97,6 +103,110 @@ fn local_auth(repo: &Path) -> bool {
             || (name.starts_with("http.") && name.ends_with(".extraheader"))
             || name == "core.sshcommand"
     })
+}
+
+fn pinned_login(repo: &Path) -> Option<String> {
+    let raw = project_git::command(
+        repo,
+        &[
+            "config",
+            "--local",
+            "--includes",
+            "--null",
+            "--get-regexp",
+            "^credential\\.(.*\\.)?helper$",
+        ],
+        64 * 1024,
+    )
+    .ok()?;
+    let mut logins: Vec<&str> = raw
+        .split(|b| *b == 0)
+        .filter_map(|row| std::str::from_utf8(row).ok())
+        .filter_map(|row| row.split_once('\n'))
+        .filter_map(|(_, helper)| clone::pinned_login(helper))
+        .collect();
+    logins.dedup();
+    match logins.as_slice() {
+        [login] => Some((*login).to_owned()),
+        _ => None,
+    }
+}
+
+fn pinned_gh(cwd: &Path, folder: bool) -> Option<String> {
+    let repositories = if folder {
+        project_git::repositories(cwd, FOLDER_DEPTH, FOLDER_REPOSITORIES)
+    } else {
+        vec![cwd.to_path_buf()]
+    };
+    let mut logins: Vec<String> = repositories
+        .iter()
+        .filter(|repo| local_auth(repo))
+        .filter_map(|repo| pinned_login(repo))
+        .collect();
+    logins.sort();
+    logins.dedup();
+    match logins.as_slice() {
+        [login] => Some(login.clone()),
+        _ => None,
+    }
+}
+
+fn run_folder(root: &Path) -> Result<tempfile::TempDir> {
+    let parent = root.join("git-routing");
+    fs::create_dir_all(&parent).map_err(err)?;
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).map_err(err)?;
+    tempfile::Builder::new()
+        .prefix("run-")
+        .tempdir_in(&parent)
+        .map_err(err)
+}
+
+fn gh_settings(dir: &Path, hosts: &[String], key: &[u8]) -> Result<PathBuf> {
+    let gh = dir.join("gh");
+    fs::create_dir(&gh).map_err(err)?;
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).map_err(err)?;
+    private_file(&gh.join("config.yml"), b"version: \"1\"\n", 0o600)?;
+    let mut hosts_file = Zeroizing::new(Vec::new());
+    for host in hosts {
+        hosts_file.extend_from_slice(format!("{host}:\n    oauth_token: ").as_bytes());
+        hosts_file.extend_from_slice(key);
+        hosts_file.extend_from_slice(b"\n    git_protocol: https\n");
+    }
+    private_file(&gh.join("hosts.yml"), &hosts_file, 0o600)?;
+    Ok(gh)
+}
+
+fn with_pinned_gh(root: &Path, login: Option<&str>, mut routing: Routing) -> Routing {
+    let Some(login) = login else {
+        return routing;
+    };
+    let added = (|| -> Result<()> {
+        let (host, key) =
+            super::gh_accounts::host_token(crate::language::Language::read(root), login)?;
+        let host = host
+            .host_str()
+            .ok_or("Unsupported GitHub host.")?
+            .to_owned();
+        if routing._files.is_none() {
+            routing._files = Some(run_folder(root)?);
+        }
+        let dir = routing._files.as_ref().ok_or("Missing run folder.")?.path();
+        let gh = gh_settings(dir, &[host], &key)?;
+        routing
+            .variables
+            .push(("GH_CONFIG_DIR".into(), Some(gh.into_os_string())));
+        for name in TOKEN_VARIABLES {
+            routing.variables.push((name.into(), None));
+        }
+        routing.secret = Some(key);
+        Ok(())
+    })();
+    if added.is_err() {
+        routing
+            .variables
+            .retain(|(name, _)| name != "GH_CONFIG_DIR");
+    }
+    routing
 }
 
 fn folder_remotes(folder: &Path) -> Vec<String> {
@@ -227,17 +337,27 @@ pub fn clear_stale(root: &Path) -> std::io::Result<()> {
 }
 
 fn notify(root: &Path, thread: &str) -> Result<()> {
+    use crate::language::Language;
     let db = model::database(root)?;
+    let language = Language::read(root).base();
+    let other = match language {
+        Language::English | Language::Pack(_) => Language::Korean,
+        Language::Korean => Language::English,
+    };
     db.execute(
-        "INSERT INTO messages(thread,role,body) SELECT ?1,'system',?2 WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=?1 AND role='system' AND body=?2)",
-        params![thread, NOTICE],
+        "INSERT INTO messages(thread_id,role,body) SELECT ?1,'system',?2 WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread_id=?1 AND role='system' AND body IN (?2,?3))",
+        params![
+            thread,
+            profile_notice(language),
+            profile_notice(other),
+        ],
     )
     .map_err(err)?;
     Ok(())
 }
 
 fn denial(reason: &str) -> String {
-    format!("t2e: 이 저장소의 Git 프로필 계정으로는 보낼 수 없어서 실행하지 않았어요. {reason}")
+    format!("t2e: Not run because this repository's Git profile account cannot send to this remote. {reason}")
 }
 
 pub fn prepare(root: &Path, thread: &str, secret: Secret, base: Base) -> Result<Option<Routing>> {
@@ -291,18 +411,25 @@ fn route(
     secret: Secret,
     base: Base,
 ) -> Result<Option<Routing>> {
+    let folder =
+        project_git::line(cwd, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Ok("true");
+    let pinned = pinned_gh(cwd, folder);
     let bound = match clone::bound_profile(&ProfileRoot(root.to_owned()), org, source) {
         Ok(Some(bound)) => Ok(bound),
         Ok(None) => {
             if let Some(thread) = thread {
                 notify(root, thread)?;
             }
-            return Ok(None);
+            let bare = Routing {
+                variables: vec![],
+                secret: None,
+                _files: None,
+            };
+            let routed = with_pinned_gh(root, pinned.as_deref(), bare);
+            return Ok((!routed.variables.is_empty()).then_some(routed));
         }
         Err(reason) => Err(reason),
     };
-    let folder =
-        project_git::line(cwd, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Ok("true");
     let identity = bound.as_ref().ok().and_then(BoundProfile::identity);
     let mut variables: Vec<(String, Option<OsString>)> = vec![];
     if let Some((name, email)) = identity.filter(|_| !folder) {
@@ -338,15 +465,9 @@ fn route(
         .collect();
     let folder_identity = identity.filter(|_| folder);
     if checked.is_empty() && folder_identity.is_none() {
-        return Ok(Some(identity_only));
+        return Ok(Some(with_pinned_gh(root, pinned.as_deref(), identity_only)));
     }
-    let parent = root.join("git-routing");
-    fs::create_dir_all(&parent).map_err(err)?;
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).map_err(err)?;
-    let files = tempfile::Builder::new()
-        .prefix("run-")
-        .tempdir_in(&parent)
-        .map_err(err)?;
+    let files = run_folder(root)?;
     let dir = files.path();
     let global = dir.join("gitconfig");
     let mut entries: Vec<(String, String)> = included(base)
@@ -417,17 +538,7 @@ fn route(
         body.extend_from_slice(key);
         body.push(b'\n');
         private_file(&dir.join("credential"), &body, 0o600)?;
-        let gh = dir.join("gh");
-        fs::create_dir(&gh).map_err(err)?;
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).map_err(err)?;
-        private_file(&gh.join("config.yml"), b"version: \"1\"\n", 0o600)?;
-        let mut hosts_file = Zeroizing::new(Vec::new());
-        for host in &hosts {
-            hosts_file.extend_from_slice(format!("{host}:\n    oauth_token: ").as_bytes());
-            hosts_file.extend_from_slice(key);
-            hosts_file.extend_from_slice(b"\n    git_protocol: https\n");
-        }
-        private_file(&gh.join("hosts.yml"), &hosts_file, 0o600)?;
+        let gh = gh_settings(dir, &hosts, key)?;
         variables.push(("GH_CONFIG_DIR".into(), Some(gh.into_os_string())));
     }
     if !denied.is_empty() {
@@ -468,10 +579,16 @@ fn route(
             variables.push(("GH_CONFIG_DIR".into(), Some(empty.into_os_string())));
         }
     }
-    Ok(Some(Routing {
+    let untouched_gh = key.is_none() && denied.is_empty();
+    let routing = Routing {
         variables,
         secret: key,
         _files: Some(files),
+    };
+    Ok(Some(if untouched_gh {
+        with_pinned_gh(root, pinned.as_deref(), routing)
+    } else {
+        routing
     }))
 }
 

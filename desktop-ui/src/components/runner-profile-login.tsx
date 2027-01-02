@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { notifyFailure } from "@/components/ui/toast";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import type { Provider } from "@/lib/providers";
 import { cancelProfileLogin, submitProfileLoginCode } from "@/lib/runner-profiles";
@@ -12,10 +13,13 @@ export type ActiveLogin = {
   url?: string;
 };
 
-const loginMessages: Record<string, string> = {
-  starting: "로그인을 준비하고 있어요…",
-  needs_code: "브라우저에 표시된 인증 코드를 아래에 입력해 주세요.",
-};
+const loginMessages = (t: Text): Record<string, string> => ({
+  starting: t("Getting sign-in ready…", "로그인을 준비하고 있어요…"),
+  needs_code: t(
+    "Enter the verification code shown in the browser below.",
+    "브라우저에 표시된 인증 코드를 아래에 입력해 주세요.",
+  ),
+});
 
 export function RunnerProfileLoginCard({
   provider,
@@ -32,9 +36,13 @@ export function RunnerProfileLoginCard({
   setCode: (value: string) => void;
   onCancel: () => void;
 }) {
+  const t = useText();
   return (
     <div className="runner-profile-login">
-      <output>{loginMessages[login.state] ?? "브라우저에서 로그인을 완료해 주세요…"}</output>
+      <output>
+        {loginMessages(t)[login.state] ??
+          t("Finish signing in in the browser…", "브라우저에서 로그인을 완료해 주세요…")}
+      </output>
       {login.state === "needs_code" && (
         <form
           className="runner-profile-code-form"
@@ -47,18 +55,21 @@ export function RunnerProfileLoginCard({
                 setCode("");
               },
               (cause) =>
-                notifyFailure(`runner-login-${provider}`, cause, "인증 코드를 보내지 못했어요."),
+                notifyFailure(`runner-login-${provider}`, cause, {
+                  en: "Could not send the verification code.",
+                  ko: "인증 코드를 보내지 못했어요.",
+                }),
             );
           }}
         >
           <Input
-            aria-label="인증 코드"
+            aria-label={t("Verification code", "인증 코드")}
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="인증 코드 붙여넣기"
+            placeholder={t("Paste the verification code", "인증 코드 붙여넣기")}
           />
           <Button type="submit" size="xs" disabled={!code.trim()}>
-            확인
+            {t("Confirm", "확인")}
           </Button>
         </form>
       )}
@@ -70,7 +81,7 @@ export function RunnerProfileLoginCard({
             variant="outline"
             onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
           >
-            링크 열기
+            {t("Open link", "링크 열기")}
           </Button>
         )}
         <Button
@@ -83,12 +94,15 @@ export function RunnerProfileLoginCard({
             void attempt(
               () => cancelProfileLogin(currentId),
               async (cause) => {
-                notifyFailure(`runner-login-${provider}`, cause, "로그인을 취소하지 못했어요.");
+                notifyFailure(`runner-login-${provider}`, cause, {
+                  en: "Could not cancel sign-in.",
+                  ko: "로그인을 취소하지 못했어요.",
+                });
               },
             );
           }}
         >
-          취소
+          {t("Cancel", "취소")}
         </Button>
       </div>
     </div>

@@ -16,15 +16,16 @@ pub(super) fn output_folder(
     if !crate::workspace::scratch::safe_id(thread) {
         return Err("Invalid conversation folder.".into());
     }
-    let project:Option<(String,bool)>=db.query_row("SELECT s.path,s.connected FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='project'",[thread],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(|e|e.to_string())?;
+    let project:Option<(String,bool)>=db.query_row("SELECT s.path,s.connected FROM threads t JOIN spaces s ON t.space_id=s.id WHERE t.id=? AND s.kind='project'",[thread],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(|e|e.to_string())?;
     if let Some((source, connected)) = project {
         if !connected {
             return Err("Project disconnected.".into());
         }
-        let working = crate::organizations::project_git::run_directory(db, thread, Some(source))?
-            .ok_or("Project unavailable.")?;
+        let working =
+            crate::organizations::project_git::run_directory(db, thread, Some(source.clone()))?
+                .ok_or("Project unavailable.")?;
         let base = Path::new(&working);
-        if base.ancestors().any(|dir| dir.join(".git").exists()) {
+        if working != source || base.ancestors().any(|dir| dir.join(".git").exists()) {
             return conversation_folder(root, thread);
         }
         let media = base.join("media");
@@ -78,33 +79,203 @@ pub(super) fn same_contents(source: &Path, target: &Path) -> std::io::Result<boo
 }
 
 pub struct MadeMedia {
-    made: PathBuf,
+    made: Option<PathBuf>,
+    tree: Vec<PathBuf>,
     home: PathBuf,
 }
 
+fn work_tree(root: &Path, db: &rusqlite::Connection, thread: &str) -> Vec<PathBuf> {
+    use rusqlite::OptionalExtension;
+    let source: Option<String> = db
+        .query_row(
+            "SELECT s.path FROM threads t JOIN spaces s ON t.space_id=s.id WHERE t.id=? AND s.kind='project' AND s.connected=1",
+            [thread],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    let Some(source) = source else {
+        return vec![];
+    };
+    let Ok(Some(working)) =
+        crate::organizations::project_git::run_directory(db, thread, Some(source.clone()))
+    else {
+        return vec![];
+    };
+    let (Ok(trees), Ok(real)) = (
+        root.join("worktrees").canonicalize(),
+        Path::new(&working).canonicalize(),
+    ) else {
+        return vec![];
+    };
+    if working == source || !real.starts_with(&trees) || real == trees {
+        return vec![];
+    }
+    let mut found = vec![real];
+    let written = PathBuf::from(working);
+    if !found.contains(&written) {
+        found.push(written);
+    }
+    found
+}
+
 impl MadeMedia {
-    pub fn new(root: &Path, thread: &str, profile: &Path, made: Option<PathBuf>) -> Option<Self> {
-        let made = made.filter(|path| {
-            path.components()
-                .all(|part| matches!(part, Component::Normal(_)))
-        })?;
+    pub fn for_run(
+        root: &Path,
+        thread: &str,
+        profile: Option<&Path>,
+        made: Option<PathBuf>,
+    ) -> Option<Self> {
+        let db = super::media_host::db(root).ok()?;
+        let made = made
+            .filter(|path| {
+                path.components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+            })
+            .zip(profile)
+            .map(|(made, profile)| profile.join(made));
+        let tree = work_tree(root, &db, thread);
+        if made.is_none() && tree.is_empty() {
+            return None;
+        }
         Some(Self {
-            made: profile.join(made),
-            home: output_folder(root, &super::media_host::db(root).ok()?, thread).ok()?,
+            made,
+            tree,
+            home: output_folder(root, &db, thread).ok()?,
         })
     }
 
     pub fn keep(&self, text: &str) -> String {
         let encoded = |path: &Path| Url::from_file_path(path).ok().map(String::from);
         let mut text = text.to_owned();
-        if let (Some(from), Some(to)) = (encoded(&self.made), encoded(&self.home)) {
-            text = self.replace(&text, &from, &to);
+        if let Some(made) = &self.made {
+            if let (Some(from), Some(to)) = (encoded(made), encoded(&self.home)) {
+                text = self.replace(&text, &from, &to);
+            }
+            text = self.replace(&text, &made.to_string_lossy(), &self.home.to_string_lossy());
         }
-        self.replace(
-            &text,
-            &self.made.to_string_lossy(),
-            &self.home.to_string_lossy(),
-        )
+        for tree in &self.tree {
+            if let (Some(from), Some(to)) = (encoded(tree), encoded(&self.home)) {
+                text = self.replace_nested(&text, &from, &to, true);
+            }
+            text = self.replace_nested(
+                &text,
+                &tree.to_string_lossy(),
+                &self.home.to_string_lossy(),
+                false,
+            );
+        }
+        text
+    }
+
+    pub fn keep_outcome(&self, outcome: &mut serde_json::Value) {
+        let fix = |value: &mut serde_json::Value| {
+            if let Some(text) = value.as_str() {
+                let kept = self.keep(text);
+                if kept != text {
+                    *value = serde_json::Value::String(kept);
+                }
+            }
+        };
+        for key in ["summary", "answer", "lead"] {
+            fix(&mut outcome[key]);
+        }
+        if let Some(lines) = outcome["evidence"].as_array_mut() {
+            lines.iter_mut().for_each(fix);
+        }
+        if let Some(items) = outcome["items"].as_array_mut() {
+            for item in items {
+                fix(&mut item["detail"]);
+            }
+        }
+    }
+
+    fn replace_nested(&self, text: &str, from: &str, to: &str, url: bool) -> String {
+        let prefix = format!("{from}/");
+        let mut parts = text.split(&prefix);
+        let mut kept = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            let end = part
+                .find([')', '>', '"', '\'', '`', '\n', ' '])
+                .unwrap_or(part.len());
+            let name = self.copy_nested(&part[..end]).and_then(|name| {
+                if !url {
+                    return Some(name);
+                }
+                Url::from_file_path(Path::new("/").join(&name))
+                    .ok()
+                    .map(|link| link.path().trim_start_matches('/').to_owned())
+            });
+            match name {
+                Some(name) => {
+                    kept.push_str(to);
+                    kept.push('/');
+                    kept.push_str(&name);
+                    kept.push_str(&part[end..]);
+                }
+                None => {
+                    kept.push_str(from);
+                    kept.push('/');
+                    kept.push_str(part);
+                }
+            }
+        }
+        kept
+    }
+
+    fn copy_nested(&self, link: &str) -> Option<String> {
+        let decoded = Url::parse(&format!("file:///{link}"))
+            .ok()?
+            .to_file_path()
+            .ok()?;
+        let inside = decoded.strip_prefix("/").ok()?;
+        if !inside
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return None;
+        }
+        let file = inside.file_name()?.to_str()?;
+        let kind = media::mime(file)?;
+        if !["image/", "video/", "audio/"]
+            .iter()
+            .any(|family| kind.starts_with(family))
+        {
+            return None;
+        }
+        let tree = self.tree.first()?;
+        let source = tree.join(inside);
+        let info = fs::symlink_metadata(&source).ok()?;
+        if !info.is_file() || info.len() > LIMIT || !source.canonicalize().ok()?.starts_with(tree) {
+            return None;
+        }
+        if self.home.is_symlink() || self.home.parent()?.is_symlink() {
+            return None;
+        }
+        fs::create_dir_all(&self.home).ok()?;
+        let path = Path::new(file);
+        let stem = path.file_stem()?.to_str()?;
+        let ending = path.extension()?.to_str()?;
+        for turn in 1..=50 {
+            let name = if turn == 1 {
+                file.to_owned()
+            } else {
+                format!("{stem}-{turn}.{ending}")
+            };
+            let target = self.home.join(&name);
+            if target.try_exists().ok()? {
+                if same_contents(&source, &target).ok()? {
+                    return Some(name);
+                }
+                continue;
+            }
+            let mut draft = tempfile::NamedTempFile::new_in(&self.home).ok()?;
+            std::io::copy(&mut fs::File::open(&source).ok()?, &mut draft).ok()?;
+            return draft.persist_noclobber(target).ok().map(|_| name);
+        }
+        None
     }
 
     fn replace(&self, text: &str, from: &str, to: &str) -> String {
@@ -138,7 +309,7 @@ impl MadeMedia {
             return None;
         }
         media::mime(name.to_str()?)?;
-        let source = self.made.join(name);
+        let source = self.made.as_ref()?.join(name);
         let info = fs::symlink_metadata(&source).ok()?;
         if !info.is_file() || info.len() > LIMIT {
             return None;
@@ -175,15 +346,20 @@ mod tests {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES('task','p','Page')",
+            "INSERT INTO threads(id,space_id,title) VALUES('task','p','Page')",
             [],
         )
         .unwrap();
         let source = root.join("profile/made");
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("cover.png"), b"test").unwrap();
-        let media =
-            MadeMedia::new(&root, "task", &root.join("profile"), Some("made".into())).unwrap();
+        let media = MadeMedia::for_run(
+            &root,
+            "task",
+            Some(&root.join("profile")),
+            Some("made".into()),
+        )
+        .unwrap();
         let target = project.join("media/task/cover.png");
         let input = source.join("cover.png");
         assert_eq!(
@@ -196,10 +372,87 @@ mod tests {
         assert_eq!(media.keep(input.to_str().unwrap()), input.to_str().unwrap());
         assert_eq!(fs::read(target).unwrap(), b"mine");
         fs::create_dir(project.join(".git")).unwrap();
-        let media =
-            MadeMedia::new(&root, "task", &root.join("profile"), Some("made".into())).unwrap();
+        let media = MadeMedia::for_run(
+            &root,
+            "task",
+            Some(&root.join("profile")),
+            Some("made".into()),
+        )
+        .unwrap();
         let kept = root.join("agent-home/task/media/cover.png");
         assert_eq!(media.keep(input.to_str().unwrap()), kept.to_str().unwrap());
+    }
+
+    #[test]
+    fn media_made_inside_the_conversations_work_folder_is_kept_with_the_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("app");
+        let project = base.join("project");
+        fs::create_dir(&project).unwrap();
+        let db = crate::workspace::model::database(&root).unwrap();
+        db.execute(
+            "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Paper','personal',?)",
+            [project.to_str().unwrap()],
+        )
+        .unwrap();
+        let thread = "a".repeat(32);
+        db.execute(
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,'p','Page'),('plain','p','Plain')",
+            [&thread],
+        )
+        .unwrap();
+        crate::organizations::project_git::worktree_state(&db, &thread, "active").unwrap();
+        let tree = root.join("worktrees").join(&thread);
+        fs::create_dir_all(tree.join("out/v1")).unwrap();
+        fs::create_dir_all(tree.join("other")).unwrap();
+        fs::write(tree.join("out/v1/compare.png"), b"first").unwrap();
+        fs::write(tree.join("other/compare.png"), b"second").unwrap();
+        fs::write(tree.join("out/clip.mp4"), b"video").unwrap();
+        fs::write(tree.join("out/notes.md"), b"text").unwrap();
+        fs::write(project.join("secret.png"), b"outside").unwrap();
+        std::os::unix::fs::symlink(project.join("secret.png"), tree.join("out/escape.png"))
+            .unwrap();
+        let media = MadeMedia::for_run(&root, &thread, None, None).unwrap();
+        let home = root.join("agent-home").join(&thread).join("media");
+        let at = |folder: &Path, name: &str| folder.join(name).to_string_lossy().into_owned();
+        let link = |path: PathBuf| Url::from_file_path(path).unwrap().to_string();
+        let said = format!(
+            "See {} and {} then ![v]({}) [n]({}) {}",
+            at(&tree, "out/v1/compare.png"),
+            at(&tree, "other/compare.png"),
+            link(tree.join("out/clip.mp4")),
+            at(&tree, "out/notes.md"),
+            at(&tree, "out/escape.png"),
+        );
+        let kept = media.keep(&said);
+        assert_eq!(
+            kept,
+            format!(
+                "See {} and {} then ![v]({}) [n]({}) {}",
+                at(&home, "compare.png"),
+                at(&home, "compare-2.png"),
+                link(home.join("clip.mp4")),
+                at(&tree, "out/notes.md"),
+                at(&tree, "out/escape.png"),
+            )
+        );
+        assert_eq!(fs::read(home.join("compare.png")).unwrap(), b"first");
+        assert_eq!(fs::read(home.join("compare-2.png")).unwrap(), b"second");
+        assert_eq!(fs::read(home.join("clip.mp4")).unwrap(), b"video");
+        assert!(!home.join("notes.md").exists() && !home.join("escape.png").exists());
+        assert_eq!(media.keep(&said), kept);
+        let mut outcome = serde_json::json!({
+            "status": "completed",
+            "summary": at(&tree, "out/v1/compare.png"),
+            "evidence": [at(&tree, "out/clip.mp4")],
+            "items": [{"label": "second", "detail": at(&tree, "other/compare.png")}],
+        });
+        media.keep_outcome(&mut outcome);
+        assert_eq!(outcome["summary"], at(&home, "compare.png"));
+        assert_eq!(outcome["evidence"][0], at(&home, "clip.mp4"));
+        assert_eq!(outcome["items"][0]["detail"], at(&home, "compare-2.png"));
+        assert!(MadeMedia::for_run(&root, "plain", None, None).is_none());
     }
 
     #[test]
@@ -213,7 +466,7 @@ mod tests {
             fs::create_dir_all(&source).unwrap();
             fs::write(source.join("red apple.png"), id.name()).unwrap();
             fs::write(source.join("notes.md"), "private").unwrap();
-            let media = MadeMedia::new(&root, id.name(), &profile, Some(folder)).unwrap();
+            let media = MadeMedia::for_run(&root, id.name(), Some(&profile), Some(folder)).unwrap();
             let home = root.join("agent-home").join(id.name()).join("media");
             let link = |path: PathBuf| Url::from_file_path(path).unwrap().to_string();
             let said = |base: &Path| {
@@ -236,6 +489,6 @@ mod tests {
         }
         assert!(runner(RunnerId::Claude).made_media("talk-1").is_none());
         let outside = runner(RunnerId::Codex).made_media("../../private");
-        assert!(MadeMedia::new(&root, "t", &root, outside).is_none());
+        assert!(MadeMedia::for_run(&root, "t", Some(&root), outside).is_none());
     }
 }

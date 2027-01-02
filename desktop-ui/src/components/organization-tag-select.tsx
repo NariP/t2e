@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { useHide, visibleOrgs } from "@/lib/hide-mode";
 import { ALL, type OrganizationTag, tagLabel, useOrganizations } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
@@ -16,6 +17,7 @@ function NewOrganization({
   onCreated: (id: string) => void;
   onCancel: () => void;
 }) {
+  const t = useText();
   const [name, setName] = useState("");
   const { busy, error, run: execute } = useAction("");
   async function create() {
@@ -25,8 +27,8 @@ function NewOrganization({
   return (
     <div className="local-tag-new">
       <Input
-        aria-label="새 조직 이름"
-        placeholder="조직 이름"
+        aria-label={t("New organization name", "새 조직 이름")}
+        placeholder={t("Organization name", "조직 이름")}
         value={name}
         maxLength={120}
         autoFocus
@@ -38,10 +40,10 @@ function NewOrganization({
         }}
       />
       <Button type="button" disabled={busy || !name.trim()} onClick={() => void create()}>
-        조직 만들기
+        {t("Create organization", "조직 만들기")}
       </Button>
       <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
-        취소
+        {t("Cancel", "취소")}
       </Button>
       <ErrorLine>{error}</ErrorLine>
     </div>
@@ -52,7 +54,7 @@ export function OrganizationTagSelect({
   onChange,
   allowAll = false,
   allowCreate = false,
-  label = "조직 태그",
+  label,
   onOpenChange,
 }: {
   value: string;
@@ -62,15 +64,17 @@ export function OrganizationTagSelect({
   label?: string;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const t = useText();
+  const shownLabel = label ?? t("Organization tag", "조직 태그");
   const hide = useHide();
   const tags = useOrganizations().map((row) => row.id);
   const [creating, setCreating] = useState(false);
   return (
     <>
       <div className="local-tag-select">
-        <span>{label}</span>
+        <span>{shownLabel}</span>
         <Select
-          label={label}
+          label={shownLabel}
           value={value}
           onValueChange={(tag) => {
             if (tag === NEW) setCreating(true);
@@ -78,9 +82,9 @@ export function OrganizationTagSelect({
           }}
           onOpenChange={onOpenChange}
           options={[
-            ...(allowAll ? [{ value: ALL, label: "전체" }] : []),
+            ...(allowAll ? [{ value: ALL, label: t("All", "전체") }] : []),
             ...visibleOrgs(hide, tags).map((tag) => ({ value: tag, label: tagLabel(tag) })),
-            ...(allowCreate ? [{ value: NEW, label: "새 조직" }] : []),
+            ...(allowCreate ? [{ value: NEW, label: t("New organization", "새 조직") }] : []),
           ]}
         />
       </div>

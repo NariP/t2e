@@ -23,9 +23,18 @@ export function readNoticeAnchors(raw: unknown): NoticeAnchors {
   );
 }
 
+const HANDED_NOTIFICATION_MARKER = "[Assigned notification]";
+const KOREAN_HANDED_NOTIFICATION_MARKER = "[맡긴 알림]";
+const LEGACY_KOREAN_NOTICE_ID_LINE = /알림 ID:\s*(\S+)/g;
+
+export const isHandedNotification = (text: string) =>
+  text.startsWith(HANDED_NOTIFICATION_MARKER) || text.startsWith(KOREAN_HANDED_NOTIFICATION_MARKER);
+
 export function handedNoticeIds(message: Message): string[] {
-  if (!/^\[맡긴 알림\]/.test(message.text)) return [];
-  return [...message.text.matchAll(/알림 ID:\s*(\S+)/g)].flatMap((m) => (m[1] ? [m[1]] : []));
+  if (!message.text.startsWith(KOREAN_HANDED_NOTIFICATION_MARKER)) return [];
+  return [...message.text.matchAll(LEGACY_KOREAN_NOTICE_ID_LINE)].flatMap((m) =>
+    m[1] ? [m[1]] : [],
+  );
 }
 export function noticeTimeline(
   messages: Message[],
@@ -33,9 +42,9 @@ export function noticeTimeline(
   stored: NoticeAnchors,
   lookup?: Map<string, Notice>,
 ) {
-  const anchors: NoticeAnchors = Object.assign(Object.create(null), stored);
+  let anchors = stored;
   const latest = messages.at(-1)?.id || "";
-  const batch = Math.max(0, ...Object.values(anchors).map((a) => a.batch)) + 1;
+  let batch = 0;
   const seen = new Set<string>();
   const arrivals = [...notices]
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
@@ -45,7 +54,13 @@ export function noticeTimeline(
       return true;
     });
   for (const n of arrivals)
-    if (!Object.hasOwn(anchors, n.id)) anchors[n.id] = { after: latest, batch };
+    if (!Object.hasOwn(anchors, n.id)) {
+      if (anchors === stored) {
+        anchors = Object.assign(Object.create(null), stored);
+        batch = Math.max(0, ...Object.values(anchors).map((a) => a.batch)) + 1;
+      }
+      anchors[n.id] = { after: latest, batch };
+    }
   const groups = new Map<string, { after: string; batch: number; group: NoticeGroup }>();
   const ids = new Set(messages.map((m) => m.id));
   for (const n of arrivals) {
@@ -66,19 +81,23 @@ export function noticeTimeline(
     byMessage.set(g.after, [...(byMessage.get(g.after) || []), { key, group: g.group }]);
   }
   const rows: TranscriptRow[] = [...(byMessage.get("") || [])];
-  messages.forEach((message, index) => {
-    if (!message.internal) rows.push({ key: rowKey(message), message, index });
-    else if (lookup) {
-      const handed = handedNoticeIds(message)
-        .map((id) => lookup.get(id))
-        .filter((n): n is Notice => !!n);
-      const byService = new Map<string, Notice[]>();
-      for (const n of handed) byService.set(n.service, [...(byService.get(n.service) || []), n]);
-      for (const [service, list] of byService)
-        rows.push({ key: `handed:${message.id}:${service}`, group: { service, notices: list } });
+  const cards = (key: string, ids: string[]) => {
+    const byService = new Map<string, Notice[]>();
+    for (const id of ids) {
+      const n = lookup?.get(id);
+      if (n) byService.set(n.service, [...(byService.get(n.service) || []), n]);
     }
+    for (const [service, list] of byService)
+      rows.push({ key: `${key}:${service}`, group: { service, notices: list } });
+  };
+  messages.forEach((message, index) => {
+    if (!message.internal) {
+      cards(`alert:${message.id}`, message.notices || []);
+      rows.push({ key: rowKey(message), message, index });
+    } else cards(`handed:${message.id}`, handedNoticeIds(message));
     rows.push(...(byMessage.get(message.id) || []));
   });
+  if (anchors === stored && Object.keys(stored).length <= 5000) return { rows, anchors: stored };
   const retained = Object.entries(anchors)
     .sort((a, b) => b[1].batch - a[1].batch)
     .slice(0, 5000);

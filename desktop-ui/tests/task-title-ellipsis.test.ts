@@ -3,6 +3,7 @@ import test from "node:test";
 import { applyStyles, renderComponent } from "../../tests/support/ui.mjs";
 import { promptTitle, rowTitle } from "../src/lib/task-list.ts";
 import { taskTitle } from "../src/lib/task-title.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Session } from "../src/lib/workspace.ts";
 
 const restriction = "코드 수정·커밋·push·댓글·Slack 발송 금지";
@@ -35,20 +36,23 @@ test("rowTitle recovers the task from the first public user message or supplied 
       { role: "user", text: `분석만 한다. ${request}` },
     ],
   } as Session;
-  assert.equal(rowTitle(session), request);
-  assert.equal(rowTitle(session, "Design the landing page"), "Design the landing page");
+  assert.equal(rowTitle(session, textFor("ko")), request);
+  assert.equal(
+    rowTitle(session, textFor("ko"), "Design the landing page"),
+    "Design the landing page",
+  );
 });
 
 test("rowTitle keeps the entire cleaned restriction if no task is available", () => {
   const title = "코드 수정·커밋·push·댓글·외부 서비스 배포·Slack 메시지 발송 금지";
   const session = { title: `봇 · ${title}.` } as Session;
-  assert.equal(rowTitle(session, "분석만 한다."), title);
+  assert.equal(rowTitle(session, textFor("ko"), "분석만 한다."), title);
 });
 
 test("rowTitle keeps meaningful English and short titles", () => {
   const title = "Design the landing page";
-  assert.equal(rowTitle({ title } as Session, request), title);
-  assert.equal(rowTitle({ title: "검토" } as Session), "검토");
+  assert.equal(rowTitle({ title } as Session, textFor("ko"), request), title);
+  assert.equal(rowTitle({ title: "검토" } as Session, textFor("ko")), "검토");
 });
 
 const taskLine = (t: Parameters<typeof renderComponent>[0]) =>
@@ -94,3 +98,36 @@ test("a title that starts with a path keeps the file name its particle belongs t
   ];
   for (const [prompt, title] of titles) assert.equal(promptTitle(prompt), title);
 });
+
+test("title cleanup use both languages on an English screen", () => {
+  assert.equal(textFor("en")("Task", "작업"), "Task");
+  assert.equal(taskTitle("코드 수정 금지, inspect checkout tier:"), "inspect checkout");
+  assert.equal(taskTitle("inspect checkout tiered"), "inspect checkout tiered");
+});
+
+import { setDisplayLanguage } from "../src/lib/error-text.ts";
+for (const language of ["en", "ko"] as const) {
+  test(`Task titles ignore instructions and scope in both languages on ${language}`, (ctx) => {
+    ctx.after(() => setDisplayLanguage("ko"));
+    setDisplayLanguage(language);
+    const target = "Refresh the reports";
+    for (const input of [
+      "저장소: docs\n사용자 요청: 분석: 읽기 전용 ",
+      "Repository: docs\nUser request: Analysis: Read only ",
+      "Scope (web): docs\nTo-do: Review: ",
+      "[Audit only] ",
+      "Do not push. Request: ",
+      "코드 수정 금지. 요청: ",
+      "Request: without asking ",
+      "User approval: Implementation: ",
+    ])
+      assert.equal(promptTitle(input + target), target);
+    for (const ordinary of [
+      "Repository tools",
+      "Someone requested a review",
+      "A lonely project",
+      "요청서 작성하기",
+    ])
+      assert.equal(promptTitle(ordinary), ordinary);
+  });
+}

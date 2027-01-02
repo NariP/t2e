@@ -1,9 +1,39 @@
+use crate::language::Language;
 use tauri::{
     menu::{Menu, MenuEvent, MenuItem, MenuItemKind, Submenu},
     AppHandle, Manager, Wry,
 };
 
 const CLOSE_TAB: &str = "close-active-tab";
+const COMMAND_BAR: &str = "open-command-bar";
+
+#[derive(Debug, PartialEq, Eq)]
+struct Labels {
+    close_tab: &'static str,
+    open_overlay: &'static str,
+}
+
+fn labels(language: Language) -> Labels {
+    Labels {
+        close_tab: language.text("Close tab", "탭 닫기"),
+        open_overlay: language.text("Open Tii Overlay", "티이 오버레이 열기"),
+    }
+}
+
+fn launch_language(app: &AppHandle) -> Language {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .and_then(|primary| {
+            crate::dev::profile_path(
+                &primary,
+                std::env::var_os("T2E_PROFILE_ROOT").map(std::path::PathBuf::from),
+                crate::dev::isolated(),
+            )
+            .ok()
+        })
+        .map_or_else(Language::system, |root| Language::read(&root))
+}
 
 fn closes_window(text: &str) -> bool {
     text.replace('&', "").trim().starts_with("Close")
@@ -24,7 +54,10 @@ fn without_close(menu: &Submenu<Wry>) -> tauri::Result<bool> {
 
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
-    let close_tab = MenuItem::with_id(app, CLOSE_TAB, "탭 닫기", true, Some("CmdOrCtrl+W"))?;
+    let labels = labels(launch_language(app));
+    let close_tab = MenuItem::with_id(app, CLOSE_TAB, labels.close_tab, true, Some("CmdOrCtrl+W"))?;
+    #[cfg(target_os = "macos")]
+    let command_bar = MenuItem::with_id(app, COMMAND_BAR, labels.open_overlay, true, None::<&str>)?;
     let mut placed = false;
     for item in menu.items()? {
         let MenuItemKind::Submenu(submenu) = item else {
@@ -32,6 +65,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         };
         if without_close(&submenu)? && !placed {
             submenu.prepend(&close_tab)?;
+            #[cfg(target_os = "macos")]
+            submenu.prepend(&command_bar)?;
             placed = true;
         }
     }
@@ -39,6 +74,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 }
 
 pub fn handle(app: &AppHandle, event: &MenuEvent) {
+    if event.id().as_ref() == COMMAND_BAR {
+        crate::command_bar::open(app);
+        return;
+    }
     if event.id().as_ref() != CLOSE_TAB {
         return;
     }

@@ -1,13 +1,43 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
+import { workflowOptions } from "@/lib/github-action-options";
+import type {
+  GitHubActionReceipt,
+  GitHubRun,
+  GitHubWorkflowSchema,
+  GitHubWorkflows,
+  PreparedGitHubAction,
+} from "@/lib/ipc.generated";
 import { OrganizationName } from "@/lib/orgs";
+import { currentText } from "@/lib/translation";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, GitBranch, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
+import {
+  auditFailure,
+  confirmations,
+  consoleHost,
+  desktopOnly,
+  incomplete,
+  labels,
+  limits,
+  loadError,
+  manualRuns,
+  noApprovals,
+  noPermission,
+  provider,
+  readOnly,
+  reviewAccess,
+  targets,
+  taskError,
+  workflows,
+} from "./github-actions-text-policy";
 import { Button } from "./ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -15,93 +45,71 @@ import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
 import "./github-actions.css";
-type Run = {
-  id: number;
-  name: string;
-  title: string;
-  status: string;
-  conclusion: string;
-  branch: string;
-  sha: string;
-  attempt: number;
-  event: string;
-  updatedAt: string;
-  url: string;
+type Run = Omit<GitHubRun, "id" | "attempt"> & { id: number; attempt: number | null };
+const workflowId = z.looseObject({ id: z.number() });
+const env = z.looseObject({
+  id: z.number(),
+  name: z.string(),
+  canApprove: z.boolean().nullable(),
+  waitMinutes: z.number().nullable(),
+});
+type Env = z.infer<typeof env>;
+const schemaPreview = z.looseObject({
+  name: z.string(),
+  ref: z.string(),
+  sha: z.string(),
+  url: z.string(),
+});
+const preview = z.looseObject({
+  schema: schemaPreview.optional(),
+  run: schemaPreview.omit({ ref: true }).extend({ branch: z.string() }).optional(),
+  inputs: z.record(z.string(), z.unknown()).optional(),
+  environment: z.looseObject({ id: z.number(), name: z.string() }).optional(),
+});
+type Prepared = Omit<PreparedGitHubAction, "preview"> & { preview: z.infer<typeof preview> };
+type Outcome = GitHubActionReceipt;
+type Schema = Omit<GitHubWorkflowSchema, "inputs"> & {
+  inputs: (Omit<GitHubWorkflowSchema["inputs"][number], "options"> & {
+    options: ReturnType<typeof workflowOptions>;
+  })[];
 };
-type Env = { id: number; name: string; canApprove: boolean; waitMinutes: number };
-export type ActionsData = {
+export type ActionsData = Omit<
+  GitHubWorkflows,
+  "kind" | "runs" | "approvals" | "workflows" | "defaultBranch"
+> & {
   kind: "github-actions";
-  org: string;
-  account: { id: string; label: string; identity: string };
-  repo: string;
-  defaultBranch: string;
-  canDispatch: boolean;
-  workflows: { id: number; name: string; path: string; state: string }[];
   runs: Run[];
   approvals: { run: Run; environments: Env[] }[];
-  errors: string[];
-  checkedAt: string;
-  limited: boolean;
+  workflows: (GitHubWorkflows["workflows"][number] & { id: number })[];
+  defaultBranch: string;
 };
-type Schema = {
-  workflowId: number;
-  name: string;
-  path: string;
-  ref: string;
-  sha: string;
-  url: string;
-  canDispatch: boolean;
-  inputs: {
-    name: string;
-    description: string;
-    type: string;
-    required: boolean;
-    default: unknown;
-    options?: string[] | null;
-  }[];
-};
-type Prepared = {
-  ticket: string;
-  expiresAt: number;
-  org: string;
-  repo: string;
-  action: string;
-  account: ActionsData["account"];
-  preview: {
-    schema?: Schema;
-    inputs?: Record<string, unknown>;
-    run?: Run;
-    environment?: { id: number; name: string };
+
+function readRun(run: GitHubRun): Run {
+  return {
+    ...run,
+    id: z.number().parse(run.id),
+    attempt: z.number().nullable().parse(run.attempt),
   };
-};
-type Outcome = {
-  accepted: boolean;
-  message: string;
-  error?: string | null;
-  url: string;
-  run: Run | null;
-  auditSaved: boolean;
-};
-const labels: Record<string, string> = {
-  queued: "대기",
-  in_progress: "실행 중",
-  waiting: "승인·조건 대기",
-  pending: "대기",
-  requested: "요청됨",
-  completed: "완료",
-  success: "성공",
-  failure: "실패",
-  cancelled: "취소",
-  timed_out: "시간 초과",
-  skipped: "건너뜀",
-  neutral: "중립",
-  action_required: "확인 필요",
-};
+}
+function readActions(data: GitHubWorkflows): ActionsData {
+  return {
+    ...data,
+    kind: "github-actions",
+    defaultBranch: z.string().nullable().parse(data.defaultBranch) || "",
+    workflows: data.workflows.map((row) => ({ ...row, ...workflowId.parse(row) })),
+    runs: data.runs.map(readRun),
+    approvals: data.approvals.map((row) => ({
+      run: readRun(row.run),
+      environments: z.array(env).parse(row.environments),
+    })),
+  };
+}
+
 function Link({ url, children }: { url: string; children: React.ReactNode }) {
   let href = "";
   optionalSync(() => {
     const u = new URL(url);
-    if (u.protocol === "https:" && u.hostname === "github.com" && !u.username && !u.password)
+    if (u.protocol === "https:" && u.hostname === consoleHost && !u.username && !u.password)
       href = u.href;
   });
   return href ? (
@@ -122,18 +130,13 @@ const runTones: Record<string, StatusTone> = {
   pending: "info",
   requested: "info",
 };
-function Status({ run }: { run: Run }) {
+function Status({ run }: { run: Pick<Run, "status" | "conclusion"> }) {
+  const t = useText();
   const status = run.conclusion || run.status;
-  return <StatusBadge tone={runTones[status] ?? "neutral"}>{labels[status] || status}</StatusBadge>;
+  return (
+    <StatusBadge tone={runTones[status] ?? "neutral"}>{labels(t)[status] || status}</StatusBadge>
+  );
 }
-const confirmations: Record<
-  "dispatch" | "approved" | "rejected",
-  { title: string; confirm: string }
-> = {
-  dispatch: { title: "이 워크플로를 실행할까요?", confirm: "확인하고 실행" },
-  approved: { title: "이 배포를 승인할까요?", confirm: "확인하고 승인" },
-  rejected: { title: "이 배포를 거절할까요?", confirm: "확인하고 거절" },
-};
 
 function WorkflowInput({
   field,
@@ -146,6 +149,7 @@ function WorkflowInput({
   disabled: boolean;
   onChange: (next: string | boolean | number) => void;
 }) {
+  const t = useText();
   if (field.type === "boolean")
     return (
       <Select
@@ -154,8 +158,8 @@ function WorkflowInput({
         onValueChange={(next) => onChange(next === "true")}
         disabled={disabled}
         options={[
-          { value: "false", label: "아니요" },
-          { value: "true", label: "예" },
+          { value: "false", label: t("No", "아니요") },
+          { value: "true", label: t("Yes", "예") },
         ]}
       />
     );
@@ -167,8 +171,11 @@ function WorkflowInput({
         onValueChange={onChange}
         disabled={disabled}
         options={[
-          { value: "", label: "선택해 주세요" },
-          ...(field.options || []).map((option) => ({ value: option, label: option })),
+          { value: "", label: t("Choose an option", "선택해 주세요") },
+          ...(field.options || []).map((option) => ({
+            value: String(option),
+            label: String(option),
+          })),
         ]}
       />
     );
@@ -177,7 +184,11 @@ function WorkflowInput({
     <Input
       aria-label={field.name}
       type={isNumber ? "number" : "text"}
-      placeholder={field.type === "environment" ? "GitHub 환경 이름" : ""}
+      placeholder={
+        field.type === "environment"
+          ? t("{provider} environment name", "{provider} 환경 이름", { provider })
+          : ""
+      }
       value={String(value ?? "")}
       disabled={disabled}
       maxLength={2000}
@@ -203,6 +214,7 @@ export function GitHubActions({
   canExecute?: boolean;
   preset?: { workflowId: number; reference: string; host: string; label: string };
 }) {
+  const t = useText();
   const usable = nativeWorkspace;
   const [data, setData] = useState<ActionsData | null>(initial || null);
   const [error, setError] = useState("");
@@ -222,7 +234,7 @@ export function GitHubActions({
     const gen = version.current;
     await attempt(
       async () => {
-        const d = await call<ActionsData>("github_actions_list", { org, accountId, repo });
+        const d = readActions(await call("github_actions_list", { org, accountId, repo }));
         if (gen === version.current) {
           setData(d);
           setReference((r) => r || d.defaultBranch);
@@ -231,7 +243,7 @@ export function GitHubActions({
       (e) => {
         if (gen === version.current) {
           setData(null);
-          setError(errorMessage(e, "GitHub Actions 작업을 마치지 못했어요."));
+          setError(errorMessage(e, taskError(currentText(), workflows)));
         }
       },
       () => {
@@ -308,7 +320,7 @@ export function GitHubActions({
     setSchema(null);
     await attempt(
       async () => {
-        const s = await call<Schema>("github_actions_schema", {
+        const s = await call("github_actions_schema", {
           org,
           accountId,
           repo,
@@ -316,7 +328,13 @@ export function GitHubActions({
           reference,
         });
         if (gen === version.current && sv === schemaVersion.current) {
-          setSchema(s);
+          setSchema({
+            ...s,
+            inputs: s.inputs.map((field) => ({
+              ...field,
+              options: workflowOptions(field.options),
+            })),
+          });
           setInputs(
             Object.fromEntries(
               s.inputs
@@ -327,8 +345,7 @@ export function GitHubActions({
         }
       },
       (e) => {
-        if (gen === version.current)
-          setError(errorMessage(e, "GitHub Actions 정보를 불러오지 못했어요."));
+        if (gen === version.current) setError(errorMessage(e, loadError(currentText(), workflows)));
       },
       () => {
         lock.current = false;
@@ -345,16 +362,15 @@ export function GitHubActions({
     setOutcome(null);
     await attempt(
       async () => {
-        const p = await call<Prepared>("github_actions_prepare", {
+        const p = await call("github_actions_prepare", {
           org,
           accountId,
           request: { repo, ...request },
         });
-        if (gen === version.current) setPrepared(p);
+        if (gen === version.current) setPrepared({ ...p, preview: preview.parse(p.preview) });
       },
       (e) => {
-        if (gen === version.current)
-          setError(errorMessage(e, "GitHub Actions 정보를 불러오지 못했어요."));
+        if (gen === version.current) setError(errorMessage(e, loadError(currentText(), workflows)));
       },
       () => {
         lock.current = false;
@@ -367,8 +383,7 @@ export function GitHubActions({
     void commitDeployment({
       lock: lock,
       version,
-      work: () =>
-        call<Outcome>("github_actions_commit", { org, accountId, ticket: prepared.ticket }),
+      work: () => call("github_actions_commit", { org, accountId, ticket: prepared.ticket }),
       complete: (result) => {
         setOutcome(result);
         setWatchUntil(result.accepted ? Date.now() + 120000 : 0);
@@ -376,26 +391,29 @@ export function GitHubActions({
       setWorking: (v) => setBusy(v ? "commit" : ""),
       close: () => setPrepared(null),
       report: setError,
-      failure: "GitHub Actions 작업을 마치지 못했어요.",
+      failure: taskError(t, workflows),
       reload: load,
     });
   };
   const action = prepared?.action;
   const confirmation =
-    confirmations[action === "dispatch" || action === "approved" ? action : "rejected"];
+    confirmations(t)[action === "dispatch" || action === "approved" ? action : "rejected"];
   const canLoadSchema = !!workflow && !!reference && !busy;
   const canReview = (environment: Env) => canExecute && !busy && environment.canApprove;
   const canDispatch = canExecute && !busy && schema?.canDispatch;
   return (
-    <section className="github-actions build-approvals" aria-label="GitHub Actions 배포">
+    <section
+      className="github-actions build-approvals"
+      aria-label={t("{workflows} deployments", "{workflows} 배포", { workflows })}
+    >
       <header>
         <div>
           <h3>
             <GitBranch size={16} />
-            GitHub Actions
+            {workflows}
           </h3>
           <p>
-            {repo} · {data?.account.label || "GitHub"}
+            {repo} · {data?.account.label || provider}
           </p>
         </div>
         <Button
@@ -403,23 +421,23 @@ export function GitHubActions({
           size="icon-sm"
           disabled={!usable || !!busy}
           onClick={() => void load()}
-          aria-label="GitHub Actions 새로고침"
+          aria-label={t("Refresh {workflows}", "{workflows} 새로고침", { workflows })}
         >
           <RefreshCw />
         </Button>
       </header>
       {!usable ? (
-        <p className="build-approval-note">실행·승인은 Mac 티투이 확인창에서 처리할 수 있어요.</p>
+        <p className="build-approval-note">{desktopOnly(t)}</p>
       ) : (
         <>
-          {!canExecute && (
-            <p className="build-approval-note">
-              이 기기는 조회 전용이에요. 실행·승인은 실행 권한이 있는 연결에서 할 수 있어요.
-            </p>
-          )}
+          {!canExecute && <p className="build-approval-note">{readOnly(t)}</p>}
           {busy && (
             <output className="build-approval-note">
-              {busy === "commit" ? "GitHub 처리 결과 확인 중…" : "GitHub 확인 중…"}
+              {busy === "commit"
+                ? t("Checking the result on {provider}…", "{provider} 처리 결과 확인 중…", {
+                    provider,
+                  })
+                : t("Checking {provider}…", "{provider} 확인 중…", { provider })}
             </output>
           )}
           <ErrorLine>{error}</ErrorLine>
@@ -430,33 +448,31 @@ export function GitHubActions({
             >
               <p>{outcome.message}</p>
               <ErrorLine>{outcome.error}</ErrorLine>
-              {!outcome.auditSaved && (
-                <p>결과 기록 저장 실패 — 다시 전송하지 말고 GitHub에서 확인하세요.</p>
-              )}
+              {!outcome.auditSaved && <p>{auditFailure(t, provider)}</p>}
               {trackedRun && <Status run={trackedRun} />}
-              <Link url={outcome.url}>실행 기록 확인</Link>
+              <Link url={outcome.url}>{t("View run history", "실행 기록 확인")}</Link>
             </output>
           )}
           {data && (
             <>
               <p className="build-approval-note">
-                {formatDateTime(data.checkedAt)} 확인 · 실행 결과는 서비스 정상 동작을 보장하지
-                않아요.
+                {t(
+                  "Checked {date} · A run result does not guarantee that the service works.",
+                  "{date} 확인 · 실행 결과는 서비스 정상 동작을 보장하지 않아요.",
+                  { date: formatDateTime(data.checkedAt) },
+                )}
               </p>
               <section className="github-action-section">
                 <h4>
                   <Play size={14} />
-                  워크플로 실행
+                  {t("Run a workflow", "워크플로 실행")}
                 </h4>
-                <p className="build-approval-note">
-                  수동 실행을 지원하는 설정만 사용할 수 있어요. 입력값에 비밀번호나 API 키를 넣지
-                  마세요.
-                </p>
+                <p className="build-approval-note">{manualRuns(t)}</p>
                 <div className="github-action-form">
                   <label>
-                    워크플로
+                    {t("Workflow", "워크플로")}
                     <Select
-                      label="배포 워크플로"
+                      label={t("Deployment workflow", "배포 워크플로")}
                       disabled={!!busy || !!preset}
                       value={workflow}
                       onValueChange={(v) => {
@@ -464,19 +480,22 @@ export function GitHubActions({
                         invalidate();
                       }}
                       options={[
-                        { value: "", label: "선택해 주세요" },
+                        { value: "", label: t("Choose an option", "선택해 주세요") },
                         ...data.workflows.map((w) => ({
                           value: String(w.id),
-                          label: w.state !== "active" ? `${w.name} · 비활성` : w.name,
+                          label:
+                            w.state !== "active"
+                              ? t("{name} · Inactive", "{name} · 비활성", { name: w.name })
+                              : w.name,
                           disabled: w.state !== "active",
                         })),
                       ]}
                     />
                   </label>
                   <label>
-                    브랜치·태그
+                    {t("Branch or tag", "브랜치·태그")}
                     <Input
-                      aria-label="실행 브랜치 또는 태그"
+                      aria-label={t("Branch or tag to run", "실행 브랜치 또는 태그")}
                       value={reference}
                       disabled={!!busy || !!preset}
                       onChange={(e) => {
@@ -492,20 +511,24 @@ export function GitHubActions({
                     disabled={!canLoadSchema}
                     onClick={() => void getSchema()}
                   >
-                    실행 옵션
+                    {t("Run options", "실행 옵션")}
                   </Button>
                 </div>
                 {!data.workflows.length && (
-                  <p className="build-approval-note">등록된 워크플로가 없어요.</p>
+                  <p className="build-approval-note">
+                    {t("No workflows are registered.", "등록된 워크플로가 없어요.")}
+                  </p>
                 )}
                 {schema && (
                   <div className="github-inputs">
                     <p className="build-approval-note">
-                      워크플로 기준 커밋 {schema.sha.slice(0, 12)} ·{" "}
-                      <Link url={schema.url}>워크플로 확인</Link>
+                      {t("Workflow commit {sha}", "워크플로 기준 커밋 {sha}", {
+                        sha: schema.sha.slice(0, 12),
+                      })}{" "}
+                      · <Link url={schema.url}>{t("Review workflow", "워크플로 확인")}</Link>
                     </p>
                     {schema.inputs.map((f) => (
-                      // biome-ignore lint/a11y/noLabelWithoutControl: 입력 부품이 조건식 안에 있다
+                      // biome-ignore lint/a11y/noLabelWithoutControl: Render the input for the selected field type.
                       <label key={f.name}>
                         {f.description || f.name}
                         {f.required ? " *" : ""}
@@ -519,7 +542,7 @@ export function GitHubActions({
                       </label>
                     ))}
                     {!schema.canDispatch && (
-                      <p className="build-approval-warning">저장소 실행 권한이 없어요.</p>
+                      <p className="build-approval-warning">{noPermission(t)}</p>
                     )}
                     <Button
                       size="sm"
@@ -534,7 +557,7 @@ export function GitHubActions({
                       }
                     >
                       <Play size={14} />
-                      실행하기
+                      {t("Run", "실행하기")}
                     </Button>
                   </div>
                 )}
@@ -542,16 +565,14 @@ export function GitHubActions({
               <section className="github-action-section">
                 <h4>
                   <ShieldCheck size={14} />
-                  배포 승인 대기
+                  {t("Deployments waiting for approval", "배포 승인 대기")}
                 </h4>
                 {data.errors.map((e) => (
                   <ErrorLine key={e}>{e}</ErrorLine>
                 ))}
                 {!data.approvals.length && (
                   <p className="build-approval-note">
-                    {data.errors.length
-                      ? "일부 승인 상태를 확인하지 못했어요."
-                      : "조회한 범위에 승인 대기 환경이 없어요."}
+                    {data.errors.length ? incomplete(t) : noApprovals(t)}
                   </p>
                 )}
                 {data.approvals.map(({ run, environments }) => (
@@ -560,13 +581,14 @@ export function GitHubActions({
                       {run.name} · #{run.id}
                     </strong>
                     <p className="build-approval-note">
-                      {run.branch} · {run.sha.slice(0, 12)} · 시도 {run.attempt}
+                      {run.branch} · {run.sha.slice(0, 12)} ·{" "}
+                      {t("Attempt {attempt}", "시도 {attempt}", { attempt: String(run.attempt) })}
                     </p>
                     {environments.map((e) => (
                       <div className="github-environment" key={e.id}>
                         <div>
                           <strong>{e.name}</strong>
-                          {!e.canApprove && <small>승인 권한 또는 대기 조건 확인 필요</small>}
+                          {!e.canApprove && <small>{reviewAccess(t)}</small>}
                         </div>
                         <div>
                           <Button
@@ -581,7 +603,7 @@ export function GitHubActions({
                               })
                             }
                           >
-                            거절
+                            {t("Deny", "거절")}
                           </Button>
                           <Button
                             size="sm"
@@ -594,18 +616,22 @@ export function GitHubActions({
                               })
                             }
                           >
-                            승인
+                            {t("Approve", "승인")}
                           </Button>
                         </div>
                       </div>
                     ))}
-                    <Link url={run.url}>GitHub에서 확인</Link>
+                    <Link url={run.url}>
+                      {t("View on {provider}", "{provider}에서 확인", { provider })}
+                    </Link>
                   </div>
                 ))}
               </section>
               <section className="github-action-section">
-                <h4>최근 실행</h4>
-                {!data.runs.length && <p className="build-approval-note">실행 기록이 없어요.</p>}
+                <h4>{t("Recent runs", "최근 실행")}</h4>
+                {!data.runs.length && (
+                  <p className="build-approval-note">{t("No runs yet.", "실행 기록이 없어요.")}</p>
+                )}
                 {data.runs.map((run) => (
                   <div className="github-run" key={run.id}>
                     <div>
@@ -621,12 +647,7 @@ export function GitHubActions({
                   </div>
                 ))}
               </section>
-              {data.limited && (
-                <p className="build-approval-note">
-                  워크플로 최대 100개, 최근 실행·승인 대기 실행은 각각 20개예요. 나머지는 GitHub에서
-                  확인하세요.
-                </p>
-              )}
+              {data.limited && <p className="build-approval-note">{limits(t, provider)}</p>}
             </>
           )}
         </>
@@ -635,8 +656,10 @@ export function GitHubActions({
         expiresAt={prepared?.expiresAt}
         busy={busy === "commit"}
         disabled={!canExecute || !!busy}
-        confirmLabel={busy === "commit" ? "처리 중…" : confirmation.confirm}
-        countdown="안에 확인 · 한 번만 전송"
+        confirmLabel={busy === "commit" ? t("Working…", "처리 중…") : confirmation.confirm}
+        countdown={(time) =>
+          t("{time} to confirm · Sent only once", "{time} 안에 확인 · 한 번만 전송", { time })
+        }
         keepCloseButton
         expiredLabel=""
         onCancel={() => setPrepared(null)}
@@ -644,9 +667,7 @@ export function GitHubActions({
       >
         <DialogHeader>
           <DialogTitle>{confirmation.title}</DialogTitle>
-          <DialogDescription>
-            실제 배포 대상은 워크플로와 입력값이 결정해요. 실행하면 변경과 비용이 발생할 수 있어요.
-          </DialogDescription>
+          <DialogDescription>{targets(t)}</DialogDescription>
         </DialogHeader>
         {prepared && (
           <>
@@ -658,31 +679,31 @@ export function GitHubActions({
             <dl className="build-approval-details">
               {preset && (
                 <div>
-                  <dt>연결 대상</dt>
+                  <dt>{t("Connection", "연결 대상")}</dt>
                   <dd>
                     {preset.host} · {preset.label}
                   </dd>
                 </div>
               )}
               <div>
-                <dt>저장소</dt>
+                <dt>{t("Repository", "저장소")}</dt>
                 <dd>{prepared.repo}</dd>
               </div>
               <div>
-                <dt>워크플로</dt>
+                <dt>{t("Workflow", "워크플로")}</dt>
                 <dd>{prepared.preview.schema?.name || prepared.preview.run?.name}</dd>
               </div>
               <div>
-                <dt>브랜치·태그</dt>
+                <dt>{t("Branch or tag", "브랜치·태그")}</dt>
                 <dd>{prepared.preview.schema?.ref || prepared.preview.run?.branch}</dd>
               </div>
               <div>
-                <dt>실행 기준 커밋</dt>
+                <dt>{t("Run commit", "실행 기준 커밋")}</dt>
                 <dd>{prepared.preview.schema?.sha || prepared.preview.run?.sha}</dd>
               </div>
               {prepared.preview.environment && (
                 <div>
-                  <dt>환경</dt>
+                  <dt>{t("Environment", "환경")}</dt>
                   <dd>{prepared.preview.environment.name}</dd>
                 </div>
               )}
@@ -694,7 +715,7 @@ export function GitHubActions({
               ))}
             </dl>
             <Link url={prepared.preview.schema?.url || prepared.preview.run?.url || ""}>
-              GitHub에서 내용 확인
+              {t("Review on {provider}", "{provider}에서 내용 확인", { provider })}
             </Link>
           </>
         )}

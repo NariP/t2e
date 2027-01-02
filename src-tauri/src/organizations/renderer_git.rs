@@ -1,9 +1,10 @@
 use super::{
-    code_folder,
-    project_git::{command, line, run_directory},
+    code_folder, pages,
+    project_git::{command, line},
 };
 use crate::{
-    profile::ProfileRoot, storage::project_host::project_folder, workspace::model::database,
+    language::Language, profile::ProfileRoot, storage::project_host::project_folder,
+    workspace::model::database,
 };
 use serde_json::{json, Value};
 use std::{
@@ -24,9 +25,12 @@ fn place(
     root: &ProfileRoot,
     session: Option<&str>,
     project: Option<&str>,
+    language: Language,
 ) -> Result<Place, String> {
     let Some(id) = session else {
-        let dir = project_folder(&root.0, project.ok_or("프로젝트를 선택해 주세요.")?)?;
+        let project =
+            project.ok_or(language.text("Choose a project.", "프로젝트를 선택해 주세요."))?;
+        let dir = project_folder(&root.0, project)?;
         return Ok(Place {
             folders: vec![dir.clone()],
             dir,
@@ -35,18 +39,23 @@ fn place(
     let db = database(&root.0)?;
     let (pid, kind, path): (String, String, Option<String>) = db
         .query_row(
-            "SELECT s.id,s.kind,s.path FROM spaces s JOIN threads t ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            "SELECT s.id,s.kind,s.path FROM spaces s JOIN threads t ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .map_err(|_| "대화를 찾을 수 없어요.")?;
+        .map_err(|_| language.text("This chat can't be found.", "대화를 찾을 수 없어요."))?;
     if project.is_some_and(|p| p != pid) {
-        return Err("대화의 프로젝트가 변경됐어요.".into());
+        return Err(language
+            .text(
+                "This chat's project has changed.",
+                "대화의 프로젝트가 변경됐어요.",
+            )
+            .into());
     }
     let dir: PathBuf = if kind == "project" {
-        run_directory(&db, id, path)?
+        super::project_git::view_directory(&db, id, path)?
             .map(Into::into)
-            .ok_or("프로젝트 폴더가 없어요.")?
+            .ok_or(language.text("The project folder is missing.", "프로젝트 폴더가 없어요."))?
     } else {
         root.0.join("agent-home").join(id)
     };
@@ -61,10 +70,19 @@ fn place(
 fn is_git(dir: &Path) -> bool {
     dir.is_dir() && line(dir, &["rev-parse", "--is-inside-work-tree"]).is_ok()
 }
-fn names(raw: &[u8]) -> Result<Vec<&str>, String> {
+fn names(raw: &[u8], language: Language) -> Result<Vec<&str>, String> {
     raw.split(|b| *b == 0)
         .filter(|s| !s.is_empty())
-        .map(|s| std::str::from_utf8(s).map_err(|_| "UTF-8 파일 이름만 지원합니다.".into()))
+        .map(|s| {
+            std::str::from_utf8(s).map_err(|_| {
+                language
+                    .text(
+                        "Only UTF-8 file names are supported.",
+                        "UTF-8 파일 이름만 지원합니다.",
+                    )
+                    .into()
+            })
+        })
         .collect()
 }
 fn commit(dir: &Path, name: &str) -> Option<String> {
@@ -82,16 +100,19 @@ fn commit(dir: &Path, name: &str) -> Option<String> {
 fn comparison(
     dir: &Path,
     wanted: Option<&str>,
+    language: Language,
 ) -> Result<(Option<String>, Option<String>), String> {
     let head = commit(dir, "HEAD");
     let branch = if let Some(name) = wanted.filter(|b| !b.is_empty()) {
         if name.starts_with('-') || name.len() > 255 || name.chars().any(|c| c.is_control()) {
-            return Err("기준 브랜치를 확인해 주세요.".into());
+            return Err(language
+                .text("Check the base branch.", "기준 브랜치를 확인해 주세요.")
+                .into());
         }
         [format!("origin/{name}"), name.into()]
             .into_iter()
             .find(|n| commit(dir, n).is_some())
-            .ok_or("기준 브랜치가 없어요.")?
+            .ok_or(language.text("The base branch doesn't exist.", "기준 브랜치가 없어요."))?
             .into()
     } else {
         line(
@@ -121,17 +142,38 @@ fn comparison(
     Ok((branch, from))
 }
 const LIMIT: usize = 4 * 1024 * 1024;
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize)]
+pub struct ProjectDiff {
+    git: bool,
+    status: String,
+    diff: String,
+}
+
 #[tauri::command(async)]
-pub fn project_diff(root: State<ProfileRoot>, project_id: String) -> Result<Value, String> {
+pub fn project_diff(root: State<ProfileRoot>, project_id: String) -> Result<ProjectDiff, String> {
     diff_for(&root, &project_id)
 }
-pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<Value, String> {
+
+pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<ProjectDiff, String> {
+    let language = Language::read(&root.0);
     let dir = project_folder(&root.0, project_id)?;
     if !dir.is_dir() {
-        return Err("프로젝트 폴더를 열 수 없어요.".into());
+        return Err(language
+            .text(
+                "The project folder can't be opened.",
+                "프로젝트 폴더를 열 수 없어요.",
+            )
+            .into());
     }
     if line(&dir, &["rev-parse", "--is-inside-work-tree"]).is_err() {
-        return Ok(json!({"git":false,"status":"Git 저장소가 아닙니다.","diff":""}));
+        return Ok(ProjectDiff {
+            git: false,
+            status: language
+                .text("Not a Git repository.", "Git 저장소가 아닙니다.")
+                .into(),
+            diff: String::new(),
+        });
     }
     let status = command(&dir, &["status", "--short", "--", "."], LIMIT)?;
     let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--relative"];
@@ -140,10 +182,100 @@ pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<Value, St
     }
     args.extend(["--", "."]);
     let diff = command(&dir, &args, LIMIT)?;
-    Ok(
-        json!({"git":true,"status":String::from_utf8_lossy(&status),"diff":String::from_utf8_lossy(&diff)}),
-    )
+    Ok(ProjectDiff {
+        git: true,
+        status: String::from_utf8_lossy(&status).into_owned(),
+        diff: String::from_utf8_lossy(&diff).into_owned(),
+    })
 }
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeListing {
+    files: Vec<String>,
+    git: bool,
+    truncated: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangedFile {
+    path: String,
+    added: Option<u64>,
+    deleted: Option<u64>,
+    status: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitChanges {
+    base: Option<String>,
+    from: Option<String>,
+    files: Vec<ChangedFile>,
+    git: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    first: Option<FileDiff>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextPreview {
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    truncated: Option<bool>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkippedPreview {
+    skipped: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum FilePreview {
+    Text(TextPreview),
+    Skipped(SkippedPreview),
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileView {
+    path: String,
+    location: String,
+    after: FilePreview,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileDiff {
+    path: String,
+    location: String,
+    before: FilePreview,
+    after: FilePreview,
+    from: Option<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageLink {
+    url: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum CodeViewReply {
+    Listing(CodeListing),
+    Changes(GitChanges),
+    File(FileView),
+    Diff(FileDiff),
+    Page(PageLink),
+    Revealed,
+}
+
 #[tauri::command(async)]
 pub fn code_view(
     root: State<ProfileRoot>,
@@ -151,43 +283,126 @@ pub fn code_view(
     project_id: Option<String>,
     what: String,
     input: Option<Value>,
-) -> Result<Value, String> {
+) -> Result<CodeViewReply, String> {
     let input = input.unwrap_or(Value::Null);
-    if what == "reveal" {
-        return reveal(&root, session_id.as_deref(), project_id.as_deref(), &input);
+    if what == "reveal" || what == "open" {
+        show(
+            &root,
+            session_id.as_deref(),
+            project_id.as_deref(),
+            &input,
+            what == "open",
+        )?;
+        return Ok(CodeViewReply::Revealed);
     }
-    view_for(
+    if what == "page" {
+        let (token, path) = page_for(&root, session_id.as_deref(), project_id.as_deref(), &input)?;
+        return Ok(CodeViewReply::Page(PageLink {
+            url: pages::address(&token, &path),
+        }));
+    }
+    let reply = view_for(
         &root,
         session_id.as_deref(),
         project_id.as_deref(),
         &what,
         &input,
-    )
+    )?;
+    serde_json::from_value(reply).map_err(crate::err)
 }
-fn reveal(
+pub(crate) fn is_page(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+}
+fn show(
     root: &ProfileRoot,
     session: Option<&str>,
     project: Option<&str>,
     input: &Value,
+    in_browser: bool,
 ) -> Result<Value, String> {
+    let language = Language::read(&root.0);
+    let path = input["path"]
+        .as_str()
+        .ok_or(language.text("Choose a file.", "파일을 선택해 주세요."))?;
+    if in_browser && !is_page(Path::new(path)) {
+        return Err(language
+            .text(
+                "Only HTML files open in the browser.",
+                "HTML 파일만 브라우저에서 열 수 있어요.",
+            )
+            .into());
+    }
     if cfg!(test) || crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("격리된 프로필에서는 Finder를 열지 않아요.".into());
+        return Err(language
+            .text(
+                "An isolated profile doesn't open Finder.",
+                "격리된 프로필에서는 Finder를 열지 않아요.",
+            )
+            .into());
     }
-    let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
-    let location = code_folder::locate(path, &place(root, session, project)?.folders)?;
+    let folders = place(root, session, project, language)?.folders;
+    let location = code_folder::locate(path, &folders, language)?;
     if !location.is_file() {
-        return Err("파일이 지워졌어요.".into());
+        return Err(language
+            .text("The file was deleted.", "파일이 지워졌어요.")
+            .into());
     }
-    let shown = Command::new("/usr/bin/open")
-        .arg("-R")
+    let mut open = Command::new("/usr/bin/open");
+    if !in_browser {
+        open.arg("-R");
+    }
+    let shown = open
         .arg(&location)
         .status()
         .map_err(|e| e.to_string())?
         .success();
     if !shown {
-        return Err("Finder에서 열지 못했어요.".into());
+        return Err(if in_browser {
+            language.text(
+                "Couldn't open in the browser.",
+                "브라우저에서 열지 못했어요.",
+            )
+        } else {
+            language.text("Couldn't open in Finder.", "Finder에서 열지 못했어요.")
+        }
+        .into());
     }
     Ok(Value::Null)
+}
+pub(crate) fn page_for(
+    root: &ProfileRoot,
+    session: Option<&str>,
+    project: Option<&str>,
+    input: &Value,
+) -> Result<(String, String), String> {
+    let language = Language::read(&root.0);
+    let choose = language.text("Choose a file.", "파일을 선택해 주세요.");
+    let path = input["path"].as_str().ok_or(choose)?;
+    if !is_page(Path::new(path)) {
+        return Err(language
+            .text(
+                "Only HTML files can be shown as a page.",
+                "HTML 파일만 화면으로 볼 수 있어요.",
+            )
+            .into());
+    }
+    let folders = place(root, session, project, language)?.folders;
+    let file = code_folder::locate(path, &folders, language)?;
+    if !file.is_file() {
+        return Err(language
+            .text("The file was deleted.", "파일이 지워졌어요.")
+            .into());
+    }
+    let home = file.parent().ok_or(choose)?;
+    let base = folders
+        .iter()
+        .map(PathBuf::as_path)
+        .find(|folder| file.starts_with(folder))
+        .unwrap_or(home);
+    let inside = file.strip_prefix(base).map_err(crate::err)?;
+    Ok((pages::SITES.open(base, home), pages::path_of(inside)))
 }
 pub(crate) fn remote_view_for(
     root: &ProfileRoot,
@@ -196,6 +411,10 @@ pub(crate) fn remote_view_for(
     what: &str,
     input: &Value,
 ) -> Result<Value, String> {
+    if what == "page" {
+        let (token, path) = page_for(root, session, project, input)?;
+        return Ok(json!({"url": format!("/api/page/{token}/{path}")}));
+    }
     view_for(root, session, project, what, input)
 }
 pub(crate) fn view_for(
@@ -205,7 +424,8 @@ pub(crate) fn view_for(
     what: &str,
     input: &Value,
 ) -> Result<Value, String> {
-    let Place { dir, folders } = place(root, session, project)?;
+    let language = Language::read(&root.0);
+    let Place { dir, folders } = place(root, session, project, language)?;
     let git = is_git(&dir);
     if what == "files" {
         if !git {
@@ -213,55 +433,33 @@ pub(crate) fn view_for(
             return Ok(json!({"files":files,"git":false,"truncated":truncated}));
         }
         return Ok(
-            json!({"files":names(&command(&dir,&["ls-files","-z","--cached","--others","--exclude-standard","--","."],LIMIT)?)?,"git":true,"truncated":false}),
+            json!({"files":names(&command(&dir,&["ls-files","-z","--cached","--others","--exclude-standard","--","."],LIMIT)?, language)?,"git":true,"truncated":false}),
         );
     }
     if what == "file" {
-        let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
-        let location = code_folder::locate(path, &folders)?;
-        let inside = !Path::new(path).is_absolute() && location == dir.join(path);
-        let after = match code_folder::read(&location)? {
-            Some(after) => after,
-            None if git && inside => json!({"text":""}),
-            None => return Err("파일이 지워졌어요.".into()),
-        };
-        let location = location.canonicalize().unwrap_or(location);
-        if input["diff"].as_bool() == Some(false) {
-            return Ok(json!({"path":path,"location":location,"after":after}));
-        }
-        if !(git && inside) {
-            return Ok(
-                json!({"path":path,"location":location,"from":null,"before":{"text":""},"after":after}),
-            );
-        }
-        let (_, from) = comparison(&dir, input["base"].as_str())?;
-        let mut before = json!({"text":""});
-        if let Some(sha) = from.as_ref() {
-            let prefix = line(&dir, &["rev-parse", "--show-prefix"])?;
-            let object = format!("{sha}:{prefix}{path}");
-            if let Ok(size) = line(&dir, &["cat-file", "-s", &object]) {
-                before = if size.parse::<usize>().map_or(true, |n| n > 262144) {
-                    json!({"skipped":"too-large"})
-                } else {
-                    let raw = command(&dir, &["cat-file", "blob", &object], 262144)?;
-                    match std::str::from_utf8(&raw) {
-                        Ok(s) if !s.contains('\0') => json!({"text":s}),
-                        _ => json!({"skipped":"binary"}),
-                    }
-                };
-            }
-        }
-        return Ok(
-            json!({"path":path,"location":location,"from":from,"before":before,"after":after}),
-        );
+        let path = input["path"]
+            .as_str()
+            .ok_or(language.text("Choose a file.", "파일을 선택해 주세요."))?;
+        let diff = input["diff"].as_bool() != Some(false);
+        return file_for(&dir, &folders, git, path, diff, language, || {
+            Ok(match known_commit(&dir, input["from"].as_str()) {
+                Some(sha) => Some(sha),
+                None => comparison(&dir, input["base"].as_str(), language)?.1,
+            })
+        });
     }
     if what != "changes" {
-        return Err("지원하지 않는 코드 조회입니다.".into());
+        return Err(language
+            .text(
+                "This code view isn't supported.",
+                "지원하지 않는 코드 조회입니다.",
+            )
+            .into());
     }
     if !git {
         return Ok(json!({"base":null,"from":null,"files":[],"git":false}));
     }
-    let (base, from) = comparison(&dir, input["base"].as_str())?;
+    let (base, from) = comparison(&dir, input["base"].as_str(), language)?;
     let mut files = BTreeMap::new();
     let mut diff = vec![
         "diff",
@@ -278,31 +476,137 @@ pub(crate) fn view_for(
         diff.push("--cached");
     }
     diff.extend(["--", "."]);
-    for entry in names(&command(&dir, &diff, LIMIT)?)? {
+    let started = Instant::now();
+    let (changed, untracked) = std::thread::scope(|scope| {
+        let untracked = scope.spawn(|| {
+            command(
+                &dir,
+                &[
+                    "ls-files",
+                    "-z",
+                    "--others",
+                    "--exclude-standard",
+                    "--",
+                    ".",
+                ],
+                LIMIT,
+            )
+        });
+        let changed = command(&dir, &diff, LIMIT);
+        (changed, untracked.join())
+    });
+    let (changed, untracked) = (
+        changed?,
+        untracked.map_err(|_| {
+            language.text(
+                "Couldn't read the list of Git changes.",
+                "Git 변경 목록을 읽지 못했어요.",
+            )
+        })??,
+    );
+    if started.elapsed() > SLOW_DIFF {
+        let stale = dir.clone();
+        std::thread::spawn(move || refresh_index(&stale));
+    }
+    for entry in names(&changed, language)? {
         let mut parts = entry.splitn(3, '\t');
         let add = parts.next().and_then(|n| n.parse::<u64>().ok());
         let del = parts.next().and_then(|n| n.parse::<u64>().ok());
-        let path = parts.next().ok_or("Git 변경 목록 형식 오류")?;
+        let path = parts.next().ok_or(language.text(
+            "The list of Git changes has an unexpected format.",
+            "Git 변경 목록 형식 오류",
+        ))?;
         files.insert(path.to_string(),json!({"path":path,"added":add,"deleted":del,"status":if dir.join(path).symlink_metadata().is_ok(){"modified"}else{"deleted"}}));
     }
-    for path in names(&command(
-        &dir,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--exclude-standard",
-            "--",
-            ".",
-        ],
-        LIMIT,
-    )?)? {
+    for path in names(&untracked, language)? {
         files.insert(
             path.into(),
             json!({"path":path,"added":null,"deleted":0,"status":"untracked"}),
         );
     }
-    Ok(json!({"base":base,"from":from,"files":files.into_values().collect::<Vec<_>>(),"git":true}))
+    let files: Vec<Value> = files.into_values().collect();
+    let first = (input["first"].as_bool() == Some(true))
+        .then(|| files.first().and_then(|file| file["path"].as_str()))
+        .flatten()
+        .and_then(|path| {
+            file_for(&dir, &folders, true, path, true, language, || {
+                Ok(from.clone())
+            })
+            .ok()
+        });
+    let mut reply = json!({"base":base,"from":from,"files":files,"git":true});
+    if let Some(first) = first {
+        reply["first"] = first;
+    }
+    Ok(reply)
+}
+
+const SLOW_DIFF: Duration = Duration::from_millis(150);
+
+fn refresh_index(dir: &Path) {
+    let _ = command(
+        dir,
+        &["status", "--porcelain", "-z", "--untracked-files=no"],
+        LIMIT,
+    );
+}
+
+fn known_commit(dir: &Path, sha: Option<&str>) -> Option<String> {
+    let sha = sha?;
+    let is_hash = matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit());
+    if !is_hash {
+        return None;
+    }
+    commit(dir, sha)
+}
+
+fn file_for(
+    dir: &Path,
+    folders: &[PathBuf],
+    git: bool,
+    path: &str,
+    diff: bool,
+    language: Language,
+    from: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Value, String> {
+    let location = code_folder::locate(path, folders, language)?;
+    let inside = !Path::new(path).is_absolute() && location == dir.join(path);
+    let after = match code_folder::read(&location, language)? {
+        Some(after) => after,
+        None if git && inside => json!({"text":""}),
+        None => {
+            return Err(language
+                .text("The file was deleted.", "파일이 지워졌어요.")
+                .into())
+        }
+    };
+    let location = location.canonicalize().unwrap_or(location);
+    if !diff {
+        return Ok(json!({"path":path,"location":location,"after":after}));
+    }
+    if !(git && inside) {
+        return Ok(
+            json!({"path":path,"location":location,"from":null,"before":{"text":""},"after":after}),
+        );
+    }
+    let from = from()?;
+    let mut before = json!({"text":""});
+    if let Some(sha) = from.as_ref() {
+        let prefix = line(dir, &["rev-parse", "--show-prefix"])?;
+        let object = format!("{sha}:{prefix}{path}");
+        if let Ok(size) = line(dir, &["cat-file", "-s", &object]) {
+            before = if size.parse::<usize>().map_or(true, |n| n > 262144) {
+                json!({"skipped":"too-large"})
+            } else {
+                let raw = command(dir, &["cat-file", "blob", &object], 262144)?;
+                match std::str::from_utf8(&raw) {
+                    Ok(s) if !s.contains('\0') => json!({"text":s}),
+                    _ => json!({"skipped":"binary"}),
+                }
+            };
+        }
+    }
+    Ok(json!({"path":path,"location":location,"from":from,"before":before,"after":after}))
 }
 
 fn parse_pr(raw: &[u8]) -> Option<Value> {
@@ -450,8 +754,9 @@ fn session_status_with(
 ) -> Result<Value, String> {
     let loc = super::git_actions::location(&root.0, id)?;
     let dir = &loc.cwd;
+    let language = Language::read(&root.0);
     let branch = line(dir, &["branch", "--show-current"])?;
-    let (base, _) = comparison(dir, None)?;
+    let (base, _) = comparison(dir, None, language)?;
     let distance = base.as_ref().and_then(|b| {
         line(
             dir,
@@ -491,11 +796,14 @@ fn session_status_with(
     } else {
         None
     };
-    let conflicts = names(&command(
-        dir,
-        &["diff", "--name-only", "--diff-filter=U", "-z"],
-        LIMIT,
-    )?)?
+    let conflicts = names(
+        &command(
+            dir,
+            &["diff", "--name-only", "--diff-filter=U", "-z"],
+            LIMIT,
+        )?,
+        language,
+    )?
     .into_iter()
     .map(str::to_owned)
     .collect::<Vec<_>>();
@@ -527,13 +835,42 @@ pub(crate) fn chat_diff(root: &Path, thread: &str) -> Result<Value, String> {
     let diff = command(&dir, &args, LIMIT)?;
     Ok(json!({"status":String::from_utf8_lossy(&status),"diff":String::from_utf8_lossy(&diff)}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PullRequest {
+    number: u64,
+    url: String,
+    state: String,
+    base: String,
+    draft: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionGitState {
+    repo: String,
+    branch: String,
+    worktree: Option<String>,
+    changed: usize,
+    upstream: Option<String>,
+    merge_into: Option<String>,
+    base: Option<String>,
+    ahead: Option<u64>,
+    behind: Option<u64>,
+    in_progress: Option<String>,
+    conflicts: Vec<String>,
+    undo: Option<String>,
+    pr: Option<PullRequest>,
+}
+
 #[tauri::command(async)]
 pub fn session_git(
     root: State<ProfileRoot>,
     ids: Vec<String>,
     pr: Option<bool>,
-) -> Result<Value, String> {
-    session_git_for(&root, ids, pr)
+) -> Result<std::collections::BTreeMap<String, Option<SessionGitState>>, String> {
+    serde_json::from_value(session_git_for(&root, ids, pr)?).map_err(crate::err)
 }
 pub(crate) fn session_git_for(
     root: &ProfileRoot,

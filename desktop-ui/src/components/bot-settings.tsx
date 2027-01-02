@@ -1,11 +1,13 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import type { BotMemoryTab } from "@/lib/bot-memory";
+import { botColors, botTails } from "@/lib/bot-spirit";
 import {
-  AUTONOMY,
   type BotAskKind,
   type BotRow,
   type BotScope,
   type BotWatch,
+  autonomyOptions,
   refreshBots,
   useBots,
 } from "@/lib/bots";
@@ -17,211 +19,33 @@ import { useAction } from "@/lib/use-action";
 import { type Project, call } from "@/lib/workspace";
 import { Pause, Play, Shuffle } from "lucide-react";
 import { useState } from "react";
-import {
-  BOT_COLORS,
-  BOT_TAILS,
-  BotAvatar,
-  type BotAvatarSpec,
-  normalizeAvatar,
-  pickAvatar,
-} from "./bot-avatar";
+import { BotAvatar, type BotAvatarSpec, normalizeAvatar, pickAvatar } from "./bot-avatar";
+import { botSaveFailed } from "./bot-home-policy";
 import { BotMemoryFields, useBotMemory } from "./bot-memory-editor";
 import { BotPermissionsFields, normalizeBotScope } from "./bot-permissions-fields";
+import { BotTierField } from "./bot-tier-field";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input, Textarea } from "./ui/input";
 import { Radio, RadioGroup } from "./ui/radio-group";
 import { Pressable } from "./ui/rows";
-import { StatusBadge } from "./ui/status-badge";
 import "./bots.css";
 
-export type SoulDiffProposal = {
-  id: string;
-  before: string;
-  after: string;
-  reason?: string;
-};
-export type SoulChangeNotice = {
-  id: string;
-  botId?: string;
-  beforeRev: number;
-  afterRev: number;
-  diffSummary: string;
-  updatedAt?: string;
-  beforeSoul?: string;
-  afterSoul?: string;
-  acknowledged?: boolean;
-};
-
-export function normalizeSoulChangeNotice(raw: unknown): SoulChangeNotice | null {
-  if (!raw || typeof raw !== "object") return null;
-  const obj = raw as Record<string, unknown>;
-  if (obj.acknowledged === true) return null;
-  const id = String(obj.id ?? "").trim();
-  const beforeRev = Number(obj.beforeRev ?? obj.before_rev ?? 0);
-  const afterRev = Number(obj.afterRev ?? obj.after_rev ?? 0);
-  const diffSummary = String(obj.diffSummary ?? obj.diff_summary ?? "").trim();
-  if (!id && !diffSummary) return null;
-  return {
-    id: id || `soul-${beforeRev}-${afterRev}`,
-    botId:
-      typeof (obj.botId ?? obj.bot_id) === "string" ? String(obj.botId ?? obj.bot_id) : undefined,
-    beforeRev: Number.isFinite(beforeRev) ? beforeRev : 0,
-    afterRev: Number.isFinite(afterRev) ? afterRev : 0,
-    diffSummary,
-    updatedAt:
-      typeof (obj.updatedAt ?? obj.updated_at) === "string"
-        ? String(obj.updatedAt ?? obj.updated_at)
-        : undefined,
-    beforeSoul:
-      typeof (obj.beforeSoul ?? obj.before_soul) === "string"
-        ? String(obj.beforeSoul ?? obj.before_soul)
-        : undefined,
-    afterSoul:
-      typeof (obj.afterSoul ?? obj.after_soul) === "string"
-        ? String(obj.afterSoul ?? obj.after_soul)
-        : undefined,
-  };
-}
-
-export function SoulChangeNoticeBanner({
-  notice,
-  busy = false,
-  onViewDiff,
-  onAcknowledge,
-}: {
-  notice: SoulChangeNotice | null;
-  busy?: boolean;
-  onViewDiff?: (notice: SoulChangeNotice) => void;
-  onAcknowledge: (notice: SoulChangeNotice) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  if (!notice) return null;
-  const diffLines =
-    notice.beforeSoul !== undefined && notice.afterSoul !== undefined
-      ? computeSoulDiffLines(notice.beforeSoul, notice.afterSoul)
-      : [];
-  return (
-    <section className="soul-change-banner" aria-label="봇 SOUL 자가 수정 알림">
-      <div className="soul-change-head">
-        <strong>봇이 SOUL을 수정했습니다</strong>
-        <StatusBadge tone="info">
-          v{notice.beforeRev} → v{notice.afterRev}
-        </StatusBadge>
-        <div className="soul-change-actions">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={busy}
-            onClick={() => {
-              if (onViewDiff) onViewDiff(notice);
-              if (diffLines.length) setExpanded((v) => !v);
-            }}
-          >
-            변경 보기
-          </Button>
-          <Button type="button" size="xs" disabled={busy} onClick={() => onAcknowledge(notice)}>
-            확인
-          </Button>
-        </div>
-      </div>
-      {notice.diffSummary && <p className="soul-change-summary">{notice.diffSummary}</p>}
-      {expanded && diffLines.length > 0 && (
-        <ul className="soul-diff-lines">
-          {diffLines.map((line, index) => (
-            <li key={`${line.kind}-${index}`} className={`soul-diff-line is-${line.kind}`}>
-              <span>{DIFF_PREFIX[line.kind]}</span>
-              <span>{line.text}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-export function computeSoulDiffLines(
-  before: string,
-  after: string,
-): { kind: "same" | "remove" | "add"; text: string }[] {
-  const prev = before.replace(/\r\n/g, "\n").split("\n");
-  const next = after.replace(/\r\n/g, "\n").split("\n");
-  const rows: { kind: "same" | "remove" | "add"; text: string }[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < prev.length || j < next.length) {
-    const a = prev[i];
-    const b = next[j];
-    if (a !== undefined && a === b) {
-      if (a !== "") rows.push({ kind: "same", text: a });
-      i += 1;
-      j += 1;
-      continue;
-    }
-    if (a !== undefined && (b === undefined || !next.slice(j).includes(a))) {
-      if (a !== "") rows.push({ kind: "remove", text: a });
-      i += 1;
-      continue;
-    }
-    if (b !== undefined) {
-      if (b !== "") rows.push({ kind: "add", text: b });
-      j += 1;
-    }
-  }
-  return rows;
-}
-
-const DIFF_PREFIX: Record<"same" | "remove" | "add", string> = {
-  same: " ",
-  remove: "-",
-  add: "+",
-};
-
-export function SoulDiffCard({
-  proposal,
-  busy = false,
-  onApprove,
-  onReject,
-}: {
-  proposal: SoulDiffProposal;
-  busy?: boolean;
-  onApprove: (proposal: SoulDiffProposal) => void;
-  onReject: (proposal: SoulDiffProposal) => void;
-}) {
-  const lines = computeSoulDiffLines(proposal.before, proposal.after);
-  return (
-    <section className="soul-diff-card" aria-label="SOUL 변경 제안">
-      <header className="soul-diff-head">
-        <strong>SOUL 변경 제안</strong>
-        <StatusBadge tone="review">검토 필요</StatusBadge>
-      </header>
-      {proposal.reason && <p className="soul-diff-reason">{proposal.reason}</p>}
-      <ul className="soul-diff-lines">
-        {lines.map((line, index) => (
-          <li key={`${line.kind}-${index}`} className={`soul-diff-line is-${line.kind}`}>
-            <span>{DIFF_PREFIX[line.kind]}</span>
-            <span>{line.text}</span>
-          </li>
-        ))}
-      </ul>
-      <div className="soul-diff-actions">
-        <Button type="button" size="sm" disabled={busy} onClick={() => onApprove(proposal)}>
-          승인
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={() => onReject(proposal)}
-        >
-          거절
-        </Button>
-      </div>
-    </section>
-  );
-}
+import {
+  type SoulChangeNotice,
+  SoulChangeNoticeBanner,
+  SoulDiffCard,
+  type SoulDiffProposal,
+  normalizeSoulChangeNotice,
+} from "./bot-soul-cards";
+export {
+  type SoulChangeNotice,
+  SoulChangeNoticeBanner,
+  SoulDiffCard,
+  type SoulDiffProposal,
+  computeSoulDiffLines,
+  normalizeSoulChangeNotice,
+} from "./bot-soul-cards";
 
 type Draft = {
   name: string;
@@ -272,6 +96,7 @@ export function BotSettings({
   onRejectSoul?: (proposal: SoulDiffProposal) => void;
   onAcknowledgeSoulChange?: (notice: SoulChangeNotice) => void;
 }) {
+  const t = useText();
   const own = projects.filter((p) => {
     const isInScope = !p.assistant && (!bot.org || p.org === bot.org);
     return isInScope;
@@ -320,7 +145,7 @@ export function BotSettings({
         });
         refreshBots();
       },
-      (e) => errorMessage(e, "봇 설정을 저장하지 못했어요."),
+      (e) => errorMessage(e, botSaveFailed),
     );
   }
   const needsProject = !minimal && draft.scope.kind === "projects" && !draft.scope.ids.length;
@@ -328,7 +153,12 @@ export function BotSettings({
   function save() {
     if (needsProject) return;
     if (memory.overLimit) {
-      setError("봇 기억 줄 분량은 8,000자 이하여야 해요.");
+      setError(
+        t(
+          "Bot memory must be 8,000 characters or fewer.",
+          "봇 기억 줄 분량은 8,000자 이하여야 해요.",
+        ),
+      );
       return;
     }
     const patch = minimal
@@ -358,7 +188,7 @@ export function BotSettings({
       {!minimal && (
         <>
           <label>
-            이름
+            {t("Name", "이름")}
             <Input
               required
               maxLength={80}
@@ -368,7 +198,7 @@ export function BotSettings({
             />
           </label>
           <label>
-            담당 업무
+            {t("Responsibility", "담당 업무")}
             <Textarea
               required
               maxLength={6000}
@@ -424,10 +254,12 @@ export function BotSettings({
             onAsk={(update) => setDraft((d) => ({ ...d, ask: update(d.ask) }))}
           />
           <fieldset className="bot-watch">
-            <legend>알림 맡기기</legend>
+            <legend>{t("Hand over notifications", "알림 맡기기")}</legend>
             <small>
-              구독한 뒤 도착한 새 알림만 받아요. ‘알아서’는 답장 초안을, ‘제안’은 답장 방향을 대화에
-              올려요. ‘조용히’는 알림만 표시해요. 전송 전에는 항상 확인받아요.
+              {t(
+                "Only new notifications that arrive after subscribing come in. ‘On its own’ posts a reply draft and ‘Suggest’ posts a reply direction to the chat. ‘Quiet’ only shows the notification. Sending always asks you first.",
+                "구독한 뒤 도착한 새 알림만 받아요. ‘알아서’는 답장 초안을, ‘제안’은 답장 방향을 대화에 올려요. ‘조용히’는 알림만 표시해요. 전송 전에는 항상 확인받아요.",
+              )}
             </small>
             {sources.length ? (
               <div className="bot-project-picks">
@@ -452,7 +284,12 @@ export function BotSettings({
                 ))}
               </div>
             ) : (
-              <small>알림함에 연결된 계정이 없어요. 알림함에서 먼저 연결해 주세요.</small>
+              <small>
+                {t(
+                  "No accounts are linked to the Inbox. Connect one in the Inbox first.",
+                  "알림함에 연결된 계정이 없어요. 알림함에서 먼저 연결해 주세요.",
+                )}
+              </small>
             )}
             {draft.watch.sources.length > 0 && (
               <div className="bot-settings-row bot-watch-filters">
@@ -461,23 +298,33 @@ export function BotSettings({
                   disabled={!canExecute}
                   onChange={(on) => watch({ importantOnly: on })}
                 >
-                  중요한 알림만 받기 (Slack은 답이 필요한 알림만)
+                  {t(
+                    "Only important notifications (for {service}, only ones that need a reply)",
+                    "중요한 알림만 받기 ({service}은 답이 필요한 알림만)",
+                    { service: "Slack" },
+                  )}
                 </Checkbox>
                 <label>
-                  보낸 사람
+                  {t("Sender", "보낸 사람")}
                   <Input
                     value={draft.watch.from ?? ""}
                     disabled={!canExecute}
-                    placeholder="비우면 전부 · 쉼표로 여러 개"
+                    placeholder={t(
+                      "Empty means all · Separate several with commas",
+                      "비우면 전부 · 쉼표로 여러 개",
+                    )}
                     onChange={(e) => watch({ from: e.target.value })}
                   />
                 </label>
                 <label>
-                  제목에 포함
+                  {t("Subject contains", "제목에 포함")}
                   <Input
                     value={draft.watch.subject ?? ""}
                     disabled={!canExecute}
-                    placeholder="비우면 전부 · 예: 문의, 환불"
+                    placeholder={t(
+                      "Empty means all · e.g. inquiry, refund",
+                      "비우면 전부 · 예: 문의, 환불",
+                    )}
                     onChange={(e) => watch({ subject: e.target.value })}
                   />
                 </label>
@@ -485,26 +332,31 @@ export function BotSettings({
             )}
           </fieldset>
           <fieldset className="bot-character">
-            <legend>캐릭터</legend>
-            <BotAvatar spec={draft.avatar} mood="idle" size={88} label="캐릭터 미리보기" />
+            <legend>{t("Character", "캐릭터")}</legend>
+            <BotAvatar
+              spec={draft.avatar}
+              mood="idle"
+              size={88}
+              label={t("Character preview", "캐릭터 미리보기")}
+            />
             <div className="bot-character-fields">
-              <fieldset className="bot-tails" data-block="div" aria-label="꼬리">
-                {BOT_TAILS.map((t) => (
+              <fieldset className="bot-tails" data-block="div" aria-label={t("Tail", "꼬리")}>
+                {botTails(t).map((tail) => (
                   <Pressable
                     type="button"
-                    key={t.id}
-                    aria-pressed={draft.avatar.tail === t.id}
-                    aria-label={t.label}
-                    title={t.label}
+                    key={tail.id}
+                    aria-pressed={draft.avatar.tail === tail.id}
+                    aria-label={tail.label}
+                    title={tail.label}
                     disabled={!canExecute}
-                    onClick={() => avatar({ tail: t.id })}
+                    onClick={() => avatar({ tail: tail.id })}
                   >
-                    <BotAvatar spec={{ ...draft.avatar, tail: t.id }} mood="idle" size={36} />
+                    <BotAvatar spec={{ ...draft.avatar, tail: tail.id }} mood="idle" size={36} />
                   </Pressable>
                 ))}
               </fieldset>
-              <fieldset className="bot-colors" data-block="div" aria-label="색">
-                {BOT_COLORS.map((c) => (
+              <fieldset className="bot-colors" data-block="div" aria-label={t("Color", "색")}>
+                {botColors(t).map((c) => (
                   <Pressable
                     type="button"
                     key={c.id}
@@ -526,14 +378,15 @@ export function BotSettings({
                 onClick={shuffle}
               >
                 <Shuffle aria-hidden />
-                다른 봇과 겹치지 않게 고르기
+                {t("Pick one unlike other bots", "다른 봇과 겹치지 않게 고르기")}
               </Button>
             </div>
           </fieldset>
         </>
       )}
+      <BotTierField bot={bot} disabled={!canExecute} />
       <fieldset>
-        <legend>일일 보고</legend>
+        <legend>{t("Daily report", "일일 보고")}</legend>
         <div className="bot-settings-row">
           <Checkbox
             className="bot-inline"
@@ -541,12 +394,12 @@ export function BotSettings({
             disabled={!canExecute}
             onChange={(on) => set("dailyReport", { ...draft.dailyReport, enabled: on })}
           >
-            오늘에 하루 정리 올리기
+            {t("Post a daily wrap-up to Today", "오늘에 하루 정리 올리기")}
           </Checkbox>
           <Input
             type="time"
             size="sm"
-            aria-label="보고 시각"
+            aria-label={t("Report time", "보고 시각")}
             value={draft.dailyReport.time}
             disabled={!canExecute || !draft.dailyReport.enabled}
             onChange={(e) => set("dailyReport", { ...draft.dailyReport, time: e.target.value })}
@@ -554,15 +407,15 @@ export function BotSettings({
         </div>
       </fieldset>
       <fieldset>
-        <legend>능동성</legend>
+        <legend>{t("Initiative", "능동성")}</legend>
         <RadioGroup
           className="bot-autonomy"
-          label="능동성"
+          label={t("Initiative", "능동성")}
           value={draft.autonomy}
           disabled={!canExecute}
           onValueChange={(id) => set("autonomy", id as typeof draft.autonomy)}
         >
-          {AUTONOMY.map((a) => (
+          {autonomyOptions(t).map((a) => (
             <Radio key={a.id} value={a.id}>
               <span>
                 <strong>{a.label}</strong>
@@ -574,7 +427,7 @@ export function BotSettings({
       </fieldset>
       <ErrorLine>{error}</ErrorLine>
       <div className="bot-actions">
-        <Button disabled={!canSave}>저장</Button>
+        <Button disabled={!canSave}>{t("Save", "저장")}</Button>
         {["active", "paused"].includes(bot.status) && (
           <Button
             type="button"
@@ -583,7 +436,7 @@ export function BotSettings({
             onClick={() => void run(bot.status === "active" ? "pause" : "activate")}
           >
             {bot.status === "active" ? <Pause size={15} /> : <Play size={15} />}
-            {bot.status === "active" ? "일시정지" : "다시 시작"}
+            {bot.status === "active" ? t("Pause", "일시정지") : t("Resume", "다시 시작")}
           </Button>
         )}
       </div>

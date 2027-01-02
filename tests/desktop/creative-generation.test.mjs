@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { act, conversationApp, dom, pause, projectWith, until } from "./conversation-helpers.mjs";
+import { helpers } from "./bot-helpers.mjs";
+import { act, conversationApp, dom, ledger, projectWith, until } from "./conversation-helpers.mjs";
 
 const slide = await readFile("tests/creative/fixtures/slide.png");
 const pixel = Buffer.from(
@@ -35,15 +35,7 @@ const organizations = {
   connectorBindings: [],
 };
 
-async function ledger(app) {
-  const text = await readFile(join(app.root, "fixture-generation-calls.jsonl"), "utf8").catch(
-    () => "",
-  );
-  return text
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
+const generationCalls = (app) => ledger(app, "fixture-generation-calls.jsonl");
 
 async function studio(t) {
   const generation = (packageId, name, baseUrl, paths) => ({
@@ -116,47 +108,44 @@ async function studio(t) {
     title: "Second conversation",
   });
   await act(app, { kind: "localExchange", id: second, text: "Hello", answer: "Ready" });
-  await writeFile(
-    join(app.root, "fixture-runner-tools.json"),
-    JSON.stringify({
-      "first image": [
-        {
-          action: "generate",
-          args: {
-            connector: engines[0],
-            kind: "image",
-            prompt: "A calm harbor at dawn",
-            ratio: "16:9",
-            references: [{ digest: reference.digest, name: reference.name }],
-          },
+  await helpers(app).tools({
+    "first image": [
+      {
+        action: "generate",
+        args: {
+          connector: engines[0],
+          kind: "image",
+          prompt: "A calm harbor at dawn",
+          ratio: "16:9",
+          references: [{ digest: reference.digest, name: reference.name }],
         },
-      ],
-      "next image": [
-        {
-          action: "generate",
-          args: { connector: engines[0], kind: "image", prompt: "Second picture" },
+      },
+    ],
+    "next image": [
+      {
+        action: "generate",
+        args: { connector: engines[0], kind: "image", prompt: "Second picture" },
+      },
+    ],
+    "short video": [
+      {
+        action: "generate",
+        args: {
+          connector: engines[0],
+          kind: "video",
+          prompt: "Waves rolling in",
+          duration: 10,
+          resolution: "2K",
         },
-      ],
-      "short video": [
-        {
-          action: "generate",
-          args: {
-            connector: engines[0],
-            kind: "video",
-            prompt: "Waves rolling in",
-            duration: 10,
-            resolution: "2K",
-          },
-        },
-      ],
-      song: [
-        {
-          action: "generate",
-          args: { connector: engines[1], kind: "audio", prompt: "Soft piano loop" },
-        },
-      ],
-    }),
-  );
+      },
+    ],
+    song: [
+      {
+        action: "generate",
+        args: { connector: engines[1], kind: "audio", prompt: "Soft piano loop" },
+      },
+    ],
+  });
   const view = await app.restart();
   view.doc.documentElement.lang = "ko";
   const h = dom(view);
@@ -189,26 +178,76 @@ async function studio(t) {
 }
 
 async function tick(s, until) {
+  const waiting = await s.app.backend.invoke("creative_action", {
+    request: { op: "status", org: "personal" },
+  });
+  assert.ok(waiting.length > 0, "a generation is waiting");
+  const queued = Math.max(...waiting.map((job) => job.created));
   for (let i = 0; i < 20; i++) {
-    await s.app.backend.invoke("fixture_creative_tick", {
-      now: Math.floor(Date.now() / 1000) + 60 * i,
-    });
+    await s.app.backend.invoke("fixture_creative_tick", { now: queued + 60 * i });
     const media = await s.app.backend.invoke("media_list", { thread: s.thread });
     if (until(media)) {
       s.view.emit("t2e:jobs");
       return media;
     }
-    await pause(20);
   }
   throw Error("Generation did not finish");
 }
+
+test("a file attached in the shared Today conversation is in its results and under every organization, not under one", async (t) => {
+  const app = await conversationApp(t, {
+    organizations: {
+      organizations: [
+        { id: "personal", name: "Personal", color: "#487b69" },
+        { id: "studio", name: "Studio", color: "#7b4869" },
+      ],
+      current: "personal",
+      accounts: [],
+      defaults: [],
+    },
+  });
+  const { id: thread } = await act(app, { kind: "newThread", space: "today", title: "Shared day" });
+  await act(app, { kind: "localExchange", id: thread, text: "Keep this picture", answer: "Kept" });
+  const upload = await app.backend.invoke("media_begin", { thread, name: "today-note.png" });
+  await app.backend.invoke("media_append", { id: upload, offset: 0, bytes: [...pixel] });
+  await app.backend.invoke("media_finish", { id: upload, size: pixel.length });
+  const view = await app.restart();
+  const h = dom(view);
+  h.w.URL.createObjectURL = () => "blob:fixture";
+  h.w.URL.revokeObjectURL = () => {};
+  await view.click("오늘");
+  await view.click("추가 메뉴");
+  const menu = await until(() => view.doc.querySelector(".composer-tools-popover"), "menu");
+  h.all("button", menu)
+    .find((b) => b.textContent.trim() === "생성 현황")
+    .click();
+  const panel = await until(() => view.doc.querySelector(".generation-panel"), "panel");
+  const scope = (name) => h.all("button", panel).find((b) => b.textContent.trim().startsWith(name));
+  const listed = () =>
+    h.all("li > button", panel).some((b) => b.textContent.trim() === "today-note.png");
+  const asked = () =>
+    app.backend.calls
+      .filter((c) => c.command === "creative_index")
+      .map((c) => `${c.args.organization}:${c.args.thread ?? ""}`);
+  await until(listed, "attached file in this chat");
+  assert.equal(scope("이 대화").getAttribute("aria-pressed"), "true");
+  assert.ok(asked().includes(`all:${thread}`) && asked().includes(`studio:${thread}`));
+  scope("모든 대화").click();
+  await until(() => asked().includes("all:") && listed(), "attached file across all chats");
+  const before = asked().filter((scope) => scope === "all:").length;
+  await h.choose("소재 조직", "Personal");
+  await until(() => !listed(), "not listed under one organization");
+  assert.equal(asked().filter((scope) => scope === "all:").length, before);
+  await h.choose("소재 조직", "모든 조직");
+  await until(listed, "listed again under every organization");
+});
 
 test("a new conversation selects a key, queues once and shows progress across conversations until results arrive", async (t) => {
   const s = await studio(t);
   const { h, view } = s;
   const review = await s.submit("first image", "minimax");
   assert.match(review, /A calm harbor at dawn/);
-  assert.deepEqual(await ledger(s.app), []);
+  assert.deepEqual(await generationCalls(s.app), []);
   const trigger = () =>
     view.doc.querySelector('.desk-pane.focused button[aria-label="제작, 대기 1"]');
   await until(trigger, "first production badge");
@@ -238,7 +277,7 @@ test("a new conversation selects a key, queues once and shows progress across co
     "only the first remains",
   );
   const media = await tick(s, (rows) => rows.length === 2);
-  const sent = (await ledger(s.app)).filter((r) => r.method === "POST");
+  const sent = (await generationCalls(s.app)).filter((r) => r.method === "POST");
   assert.equal(sent.length, 1, "one submission");
   assert.equal(sent[0].path, "/v1/image_generation");
   assert.equal(sent[0].account, organizations.accounts[0].secretRef);
@@ -272,7 +311,7 @@ test("video options and a music request reach their providers and both results a
   assert.match(await s.submit("short video", "minimax"), /10초 · 2K/);
   await s.submit("song", "mureka");
   const media = await tick(s, (rows) => rows.length === 3);
-  const posts = (await ledger(s.app)).filter((r) => r.method === "POST");
+  const posts = (await generationCalls(s.app)).filter((r) => r.method === "POST");
   assert.deepEqual(posts.map((r) => r.path).sort(), [
     "/v1/song/easy-generate",
     "/v2/video_generation",

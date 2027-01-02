@@ -80,7 +80,7 @@ pub(super) fn open_links(ctx: &Context, scope: &Scope, args: &Value) -> Result<V
     match links::open(ctx.root, org.as_deref(), profile, &urls) {
         Ok(result) => Ok(result),
         Err(error) => {
-            let Some(reason) = links::guidance(&error) else {
+            let Some(reason) = links::guidance(&error, crate::language::Language::English) else {
                 return Err(error);
             };
             let mut data = links::settings(ctx.root, org.as_deref().unwrap_or_default(), None)?;

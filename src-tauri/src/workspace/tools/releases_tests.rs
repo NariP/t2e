@@ -161,6 +161,14 @@ fn install_requires_single_use_approval_bound_to_version_and_thread() {
         .unwrap()
         .to_owned();
     assert_eq!(asked["approvalRequired"]["operation"], "update");
+    assert_eq!(
+        asked["approvalRequired"]["title"],
+        "Install app update · v0.2.0"
+    );
+    assert_eq!(
+        asked["approvalRequired"]["details"],
+        "Version to install: 0.2.0"
+    );
     assert!(installed.borrow().is_empty());
 
     let wrong_thread = run_with(

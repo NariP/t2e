@@ -4,9 +4,11 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   act,
+  answersHandled,
   ask,
   conversationApp,
   dom,
+  openProject,
   problems,
   projectWith,
   runs,
@@ -16,12 +18,9 @@ import {
 test("a question and an approval raised by the runner show as cards in that conversation, and each answer goes back to the same request", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Fixture multiple-choice question");
-  const card = () => view.doc.querySelector(".approval-card");
+  const card = () => view.doc.querySelector(".work-transcript .approval-card");
   await until(() => card()?.textContent.includes("Which day?"), "question card");
   const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });
   const pending = () => ask(app, { kind: "pendingDecisions", thread: thread.id });
@@ -42,11 +41,12 @@ test("a question and an approval raised by the runner show as cards in that conv
   await until(() => card()?.textContent.includes("Proceed with the review?"), "approval card");
   await ui.click("거절");
   await until(async () => (await pending()).length === 0, "approval denied");
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.ok(
-    !(await runs(app)).some((row) => row.text.startsWith("Proceed with the review?")),
-    "a denied approval does not continue the run",
-  );
+  assert.equal(await answersHandled(app, 2), 2, "the denial is answered once");
+  const continued = async () =>
+    (await runs(app))
+      .map((row) => row.text)
+      .filter((text) => text.startsWith("Proceed with the review?"));
+  assert.deepEqual(await continued(), [], "a denied approval does not continue the run");
   await ui.send("Fixture approval request");
   await until(
     () => card()?.textContent.includes("Proceed with the review?"),
@@ -58,6 +58,11 @@ test("a question and an approval raised by the runner show as cards in that conv
     "approval returned to the conversation",
   );
   assert.equal(approved.thread, thread.id);
+  assert.deepEqual(
+    await continued(),
+    ["Proceed with the review?\napprove"],
+    "only the allowed approval continued the run",
+  );
   assert.deepEqual(problems(app), []);
 });
 
@@ -68,7 +73,7 @@ test("an approval raised by a tool shows its action as the title with the detail
   await act(app, { kind: "localExchange", id: thread, text: "Clean up", answer: "Checking" });
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   const card = db.prepare(
-    "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval',?,'[\"approve\",\"deny\"]',?)",
+    "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval',?,'[\"approve\",\"deny\"]',?)",
   );
   const tool = "11111111-1111-4111-8111-111111111111";
   const live = "22222222-2222-4222-8222-222222222222";
@@ -81,10 +86,7 @@ test("an approval raised by a tool shows its action as the title with the detail
     JSON.stringify({ runner: "codex", model: "", effort: null }),
   );
   card.run(live, thread, `live:${live}`, live, "Run command\nmake release", "{}");
-  db.prepare("INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,'[]')").run(
-    live,
-    thread,
-  );
+  db.prepare("INSERT INTO live_decisions(decision_id,questions) VALUES(?,'[]')").run(live);
   db.close();
   const view = await app.restart();
   const ui = dom(view);
@@ -139,11 +141,10 @@ test("a multi-question card shows each question header and options, requires all
     },
   ];
   db.prepare(
-    "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,'[]','{}')",
+    "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,'[]','{}')",
   ).run(multi, thread, `live:${multi}`, multi, "Target environment?\nRun smoke suite?");
-  db.prepare("INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,?)").run(
+  db.prepare("INSERT INTO live_decisions(decision_id,questions) VALUES(?,?)").run(
     multi,
-    thread,
     JSON.stringify(questions),
   );
   db.close();
@@ -195,7 +196,7 @@ test("a stored approval shows the real target and reason before revealing unesca
     blocks: [{ kind: "code", label: "실행할 코드", body: "const x = 1;\nx + 2" }],
   };
   db.prepare(
-    "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('structured',?,'source','turn','approval','Legacy','[]',?)",
+    "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('structured',?,'source','turn','approval','Legacy','[]',?)",
   ).run(thread, JSON.stringify({ presentation }));
   db.close();
   const view = await app.restart();

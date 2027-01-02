@@ -100,33 +100,6 @@ pub fn run_artifact_action(
             &super::organization_fixture::TestKey,
             &id,
         )?;
-        if http.url.host_str() == Some("generativelanguage.googleapis.com") {
-            if http.method != "POST"
-                || http.url.path() != "/v1beta/models/gemini-3.8-flash:generateContent"
-                || bytes.as_slice() != b"synthetic-gemini-token"
-            {
-                return Err("Unexpected Gemini fixture call".into());
-            }
-            let body = http.body.as_ref().ok_or("Missing input")?;
-            let text = body
-                .pointer("/contents/0/parts/0/text")
-                .and_then(serde_json::Value::as_str)
-                .ok_or("Missing edit");
-            let text = text?;
-            let rules = body
-                .pointer("/systemInstruction/parts/0/text")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            std::fs::write(
-                root.0.join("polish-request.json"),
-                json!({"method":http.method,"humanize":rules.contains("명사형"),"text":text})
-                    .to_string(),
-            )
-            .map_err(|e| e.to_string())?;
-            return Ok(
-                json!({"candidates":[{"finishReason":if text=="fixture truncated"{"MAX_TOKENS"}else{"STOP"},"content":{"parts":[{"thought":true,"text":"internal fixture part"},{"text":"수요일 오후에 글을 살펴봅니다."}]}}],"usageMetadata":{"totalTokenCount":53}}),
-            );
-        }
         if http.method != "GET"
             || http.url.host_str() != Some("api.mureka.ai")
             || http.url.path() != "/v1/account/billing"

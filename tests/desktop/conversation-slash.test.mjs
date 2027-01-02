@@ -6,6 +6,7 @@ import {
   conversationApp,
   dom,
   folder,
+  openProject,
   problems,
   projectWith,
   runs,
@@ -15,7 +16,7 @@ import {
 const panels = {
   simulator: "시뮬레이터",
   mcp: "MCP 연결",
-  deployments: "배포 상황판",
+  deployments: "배포 대시보드",
   terminal: "터미널",
   chrome: "기존 Chrome 연결",
   gmail: "Gmail 연결",
@@ -31,7 +32,6 @@ const panels = {
   artifacts: "결과물",
   review: "상호 리뷰",
   skills: "도구·스킬",
-  polish: "윤문",
   weather: "날씨",
   settings: "설정",
   todo: "할 일",
@@ -76,7 +76,6 @@ test("typing / lists every built-in command and each one opens its panel, page o
     return names.length >= expected.length ? names : null;
   }, "slash menu");
   assert.deepEqual([...listed].sort(), [...expected].sort());
-  assert.equal(builtIn.length, 39);
   ui.type(box, "");
 
   const tab = () =>
@@ -161,10 +160,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
   await app.backend.invoke("workspace_mutate", {
     request: { kind: "connectProject", org: "personal", path },
   });
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   const options = () =>
     ui.all('[role="listbox"][aria-label="명령어 선택"] [role="option"]').map((el) => ({
       el,
@@ -193,7 +189,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
     ["/release-notes", "스킬"],
     ["/security-review", "실행기 명령"],
   ]);
-  assert.equal(options().length, 48, "39 T2E commands, 2 skills, and 7 runner commands");
+  assert.equal(options().length, 47, "38 T2E commands, 2 skills, and 7 runner commands");
 
   ui.type(box, "/check-api");
   const customOption = await until(() => {
@@ -281,10 +277,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
 test("/board passes the active project thread to the local board commands", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
-  const view = await app.restart();
-  const ui = dom(view);
-  await ui.openProjects();
-  await ui.click("sample-app");
+  const { view, ui } = await openProject(app);
   await ui.send("Start");
   await ui.shows("Local runner response");
   await ui.send("/board");

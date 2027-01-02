@@ -144,9 +144,11 @@ fn bot_chat_can_read_scoped_git_branches_and_log_but_cannot_mutate() {
     git(f.repo.path(), &["add", "notes.txt"]);
     git(f.repo.path(), &["commit", "-q", "-m", "Add blog preview"]);
     let project_id: String =
-        f.db.query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
-            r.get(0)
-        })
+        f.db.query_row(
+            "SELECT space_id AS space FROM threads WHERE id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
         .unwrap();
     let other_repo = tempfile::tempdir().unwrap();
     git(other_repo.path(), &["init", "-q", "-b", "main"]);
@@ -158,8 +160,8 @@ fn bot_chat_can_read_scoped_git_branches_and_log_but_cannot_mutate() {
         json!({"name":"DevBot","duty":"Read","skills":[],"projects":[project_id],"runner":null});
     f.db.execute_batch(&format!(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot1','bot','DevBot','personal');
-         INSERT INTO bot_config(bot,definition,revision) VALUES('bot1','{def}',1);
-         INSERT INTO threads(id,space,title) VALUES('bot-chat','bot1','Bot Chat');"
+         INSERT INTO bot_config(bot_id,definition,revision) VALUES('bot1','{def}',1);
+         INSERT INTO threads(id,space_id,title) VALUES('bot-chat','bot1','Bot Chat');"
     ))
     .unwrap();
     let options =
@@ -203,5 +205,31 @@ fn bot_chat_can_read_scoped_git_branches_and_log_but_cannot_mutate() {
     assert!(
         mutate["error"].as_str().unwrap().contains("bot_run"),
         "{mutate}"
+    );
+}
+
+#[test]
+fn git_features_respect_read_only_and_keep_private_commits() {
+    let f = fixture();
+    let git =
+        crate::organizations::project_git::isolate_for_task(f.profile.path(), &f.db, &f.thread)
+            .unwrap()
+            .unwrap();
+    let listing = run(&f, json!({"operation":"listFeatures"}), true);
+    assert_eq!(listing["features"][0]["branch"], git.branch, "{listing}");
+    let close = json!({"operation":"closeFeature","featureId":f.thread});
+    assert!(run(&f, close.clone(), true)["error"].is_string());
+    assert!(run(
+        &f,
+        json!({"operation":"closeFeature","featureId":f.thread,"projectId":"wrong"}),
+        false
+    )["error"]
+        .is_string());
+    assert!(std::path::Path::new(&git.path).exists());
+    let result = run(&f, close, false);
+    assert_eq!(
+        result["keptUnpushedBranches"],
+        json!([git.branch]),
+        "{result}"
     );
 }

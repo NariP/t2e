@@ -8,10 +8,12 @@ export function Select({
   value,
   onValueChange,
   onOpenChange,
+  open,
   options,
   label,
   disabled,
   compact = false,
+  small = false,
   iconOnly = false,
   id,
   name,
@@ -19,11 +21,13 @@ export function Select({
 }: {
   value: string;
   onValueChange: (value: string) => void;
+  open?: boolean;
   onOpenChange?: (open: boolean) => void;
   options: { value: string; label: string; icon?: ReactNode; disabled?: boolean }[];
   label: string;
   disabled?: boolean;
   compact?: boolean;
+  small?: boolean;
   iconOnly?: boolean;
   id?: string;
   name?: string;
@@ -36,6 +40,7 @@ export function Select({
       disabled={disabled}
       name={name}
       required={required}
+      open={open}
       onOpenChange={onOpenChange}
       onValueChange={(next) => onValueChange(next === emptyValue ? "" : next)}
     >
@@ -43,7 +48,7 @@ export function Select({
         id={id}
         aria-label={iconOnly ? `${label}: ${selected?.label || ""}` : label}
         title={iconOnly ? selected?.label : undefined}
-        className={`select-trigger${compact ? " select-compact" : ""}${iconOnly ? " select-icon-only" : ""}`}
+        className={`select-trigger${compact ? " select-compact" : ""}${small ? " select-small" : ""}${iconOnly ? " select-icon-only" : ""}`}
       >
         <SelectPrimitive.Value>
           <span className="select-value">

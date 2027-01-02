@@ -7,7 +7,18 @@ import {
   nodeObservation,
   rustObservations,
 } from "../../scripts/verification.mjs";
-import { git, isolatedGitEnv } from "../support/git.mjs";
+import { git, gitEnv, isolatedGitEnv } from "../support/git.mjs";
+
+function runGitIsolatedInThisProcess(t) {
+  const before = Object.keys(gitEnv).map((name) => [name, process.env[name]]);
+  Object.assign(process.env, gitEnv);
+  t.after(() => {
+    for (const [name, value] of before) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
+    }
+  });
+}
 
 test("source verification distinguishes failed, skipped and missing mapped tests, including similarly named tests in another file", () => {
   const plan = [
@@ -306,6 +317,7 @@ test("mergeRuns combines shard suites from the same source snapshot and rejects 
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { sourceStamp } = await import("../../scripts/source-snapshot.mjs");
+  runGitIsolatedInThisProcess(t);
   const root = await mkdtemp(join(tmpdir(), "verification-merge-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   git(root, "init", "--quiet");
@@ -392,9 +404,6 @@ test("mergeRuns combines shard suites from the same source snapshot and rejects 
   const bad = await mkShard("stale", "0".repeat(64), []);
   await assert.rejects(() => mergeRuns([s1, bad], { cwd: root, id: "bad-run" }), /snapshot/i);
 
-  const regDir = join(root, ".out", "verification", "merged-run");
-  const failedDir = await mkdtemp(join(tmpdir(), "verification-reg-"));
-  t.after(() => rm(failedDir, { recursive: true, force: true }));
   const shardFail = await mkShard("shard-fail", stamp.sourceSha256, [
     [
       "node-shard-1-of-2.json",
@@ -426,5 +435,4 @@ test("mergeRuns combines shard suites from the same source snapshot and rejects 
   );
   assert.equal(reg.failures.length, 1);
   assert.equal(reg.failures[0].file, "tests/a.test.mjs");
-  void regDir;
 });

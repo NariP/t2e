@@ -1,5 +1,9 @@
+import type { Text } from "@/features/organizations/language";
+import { displayLanguage } from "./error-text.ts";
 import type { Notice } from "./inbox-store";
 import { talkRank } from "./notice-policy.ts";
+import { noticeService } from "./notice-services.ts";
+import { currentText } from "./translation.ts";
 
 const internalId = /\b[UWDCGB][A-Z0-9]{8,}\b/g;
 const readable = (value: string) =>
@@ -8,12 +12,15 @@ const readable = (value: string) =>
     .replace(/\s*·\s*$/, "")
     .trim();
 
-function slackTitle(title: string, sender?: string) {
+function messageTitle(service: string, title: string, sender?: string) {
   if (!/\b[UWDCGB][A-Z0-9]{8,}\b/.test(title)) return title;
-  return sender ? `${sender} 메시지` : "Slack 새 메시지";
+  const t = currentText();
+  return sender
+    ? t("Message from {sender}", "{sender} 메시지", { sender })
+    : t("New {service} message", "{service} 새 메시지", { service });
 }
 
-function slackContext(context: Notice["context"]) {
+function messageContext(context: Notice["context"]) {
   if (!context) return undefined;
   return {
     ...context,
@@ -23,33 +30,40 @@ function slackContext(context: Notice["context"]) {
 }
 
 export function noticeDisplay(notice: Notice) {
-  if (notice.service !== "slack")
+  const t = currentText();
+  const service = noticeService(notice.service);
+  if (!service?.channelMessages)
     return { title: notice.title, body: notice.body, context: notice.context };
-  const context = slackContext(notice.context);
-  const title = slackTitle(notice.title, context?.sender);
+  const context = messageContext(notice.context);
+  const title = messageTitle(service.names[displayLanguage()], notice.title, context?.sender);
   const body = notice.body
     .replace(/<@[UW][A-Z0-9]{8,}(?:\|([^>]+))?>/g, (_match, name: string | undefined) =>
       name ? ` @${name} ` : "",
     )
     .replace(/<#[CGB][A-Z0-9]{8,}(?:\|([^>]+))?>/g, (_match, name: string | undefined) =>
-      name ? `#${name}` : "대화방",
+      name ? `#${name}` : t("Channel", "대화방"),
     );
   return {
     title,
-    body: body.trim() || "메시지 내용을 가져오지 못했어요. 원문 보기에서 확인해 주세요.",
+    body:
+      body.trim() ||
+      t(
+        "Open the original message to read the content that couldn't be loaded.",
+        "메시지 내용을 가져오지 못했어요. 원문 보기에서 확인해 주세요.",
+      ),
     context,
   };
 }
 
-export function noticeCardDisplay(notice: Notice) {
+export function noticeCardDisplay(notice: Notice, t: Text) {
   const display = noticeDisplay(notice);
-  if (notice.service === "google-calendar")
+  if (noticeService(notice.service)?.calendar)
     return { ...display, action: null, summaryState: "calendar" as const };
   if (notice.classification && ["promotion", "spam"].includes(notice.classification.label))
     return {
       ...display,
       title: "",
-      body: "광고·스팸은 자동 요약하지 않아요.",
+      body: t("Ads and spam aren't summarized automatically.", "광고·스팸은 자동 요약하지 않아요."),
       action: null,
       summaryState: "skipped" as const,
     };
@@ -57,7 +71,10 @@ export function noticeCardDisplay(notice: Notice) {
     return {
       ...display,
       title: "",
-      body: "보관한 알림은 원문에서 확인해 주세요.",
+      body: t(
+        "Check archived notifications in the original.",
+        "보관한 알림은 원문에서 확인해 주세요.",
+      ),
       action: null,
       summaryState: "skipped" as const,
     };
@@ -66,7 +83,9 @@ export function noticeCardDisplay(notice: Notice) {
     return {
       ...display,
       title: notice.summary.request,
-      body: notice.summary.evidence ? `근거 · ${notice.summary.evidence}` : "",
+      body: notice.summary.evidence
+        ? t("Basis · {evidence}", "근거 · {evidence}", { evidence: notice.summary.evidence })
+        : "",
       action: notice.summary.action,
       summaryState: "ready" as const,
     };
@@ -75,8 +94,11 @@ export function noticeCardDisplay(notice: Notice) {
     title: "",
     body:
       notice.summary.status === "failed"
-        ? "AI 요약을 불러오지 못했어요. 원문에서 확인해 주세요."
-        : "AI 요약을 준비하고 있어요.",
+        ? t(
+            "Couldn't load the AI summary. Check the original.",
+            "AI 요약을 불러오지 못했어요. 원문에서 확인해 주세요.",
+          )
+        : t("Preparing the AI summary…", "AI 요약을 준비하고 있어요."),
     action: null,
     summaryState: notice.summary.status === "failed" ? ("failed" as const) : ("pending" as const),
   };

@@ -1,28 +1,12 @@
+import type { Text } from "@/features/organizations/language";
 import { z } from "zod";
 import type { StatusTone } from "../components/ui/status-badge";
 
-export type ConfirmState = "pending" | "running" | "done" | "failed" | "cancelled" | "expired";
-export type ConfirmRow = { label: string; value: string };
-export type ConfirmTicket = {
-  ticket: string;
-  kind: string;
-  generationKey?: import("../features/organizations/connector-policy").BindingContext;
-  title: string;
-  summary?: string;
-  rows: ConfirmRow[];
-  warnings?: string[];
-  confirmLabel: string;
-  danger: boolean;
-  expires: number;
-  state: ConfirmState;
-  message?: string;
-  error?: string;
-};
-export type ConfirmOutcome = {
-  state: ConfirmState;
-  message?: string;
-  error?: string;
-};
+import type { TicketOutcome, TicketReview, TicketState } from "./ipc.generated";
+
+export type ConfirmState = TicketState;
+export type ConfirmTicket = TicketReview;
+export type ConfirmOutcome = TicketOutcome;
 
 export const confirmTicketSchema = z.strictObject({ ticket: z.string().min(1).max(100) });
 export function confirmTicketId(source: string): string | null {
@@ -34,20 +18,18 @@ export function confirmTicketId(source: string): string | null {
   }
 }
 
-export const CONFIRM_STATES: Record<ConfirmState, { tone: StatusTone; label: string }> = {
-  pending: { tone: "warning", label: "확인 대기" },
-  running: { tone: "info", label: "실행 중" },
-  done: { tone: "success", label: "완료" },
-  failed: { tone: "error", label: "실패" },
-  cancelled: { tone: "neutral", label: "취소됨" },
-  expired: { tone: "neutral", label: "만료됨" },
-};
+export function confirmStates(t: Text): Record<ConfirmState, { tone: StatusTone; label: string }> {
+  return {
+    pending: { tone: "warning", label: t("Waiting for review", "확인 대기") },
+    running: { tone: "info", label: t("Running", "실행 중") },
+    done: { tone: "success", label: t("Done", "완료") },
+    failed: { tone: "error", label: t("Failed", "실패") },
+    cancelled: { tone: "neutral", label: t("Canceled", "취소됨") },
+    expired: { tone: "neutral", label: t("Expired", "만료됨") },
+  };
+}
 
 export function applyTicketOutcome(review: ConfirmTicket, outcome: ConfirmOutcome): ConfirmTicket {
-  return {
-    ...review,
-    state: outcome.state,
-    message: outcome.message,
-    error: outcome.error,
-  };
+  const { message: previousMessage, error: previousError, ...fields } = review;
+  return { ...fields, ...outcome };
 }

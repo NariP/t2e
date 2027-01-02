@@ -1,25 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bundleScreen, countRenders, mountScreen } from "./render-harness.mjs";
+import { bundleScreen, countRenders, mountScreen, sessionFixture } from "./render-harness.mjs";
 
 const at = (minute) => new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString();
-const session = (p, i) => ({
-  id: `s${p}-${i}`,
-  projectId: `p${p}`,
-  provider: "claude",
-  title: `Thread ${p}-${i}`,
-  kind: "",
-  status: "idle",
-  archived: false,
-  reviewOnly: false,
-  model: null,
-  effort: null,
-  remoteId: null,
-  settingsHistory: [],
-  activities: [],
-  messages: [],
-  updatedAt: at(p * 4 + i),
-});
+const session = (p, i) =>
+  sessionFixture({
+    id: `s${p}-${i}`,
+    projectId: `p${p}`,
+    provider: "claude",
+    title: `Thread ${p}-${i}`,
+    updatedAt: at(p * 4 + i),
+  });
 const workspace = () => ({
   projects: Array.from({ length: 10 }, (_, p) => ({
     id: `p${p}`,
@@ -107,7 +98,7 @@ test("a new message in one of 40 listed conversations re-renders no other conver
 
 test("typing a project search that keeps every conversation listed re-renders zero rows", async (t) => {
   const { view, rows } = await navigator(t);
-  const input = view.doc.querySelector('input[aria-label="프로젝트·대화 검색"]');
+  const input = view.doc.querySelector('input[aria-label="Search projects and chats"]');
   assert.ok(view.renders.groupId > 0, "grouping is observed");
   view.reset();
   for (const value of ["t", "th", "thr", "thre", "threa", "thread"]) await view.type(input, value);

@@ -13,7 +13,12 @@ use std::{
 pub const GATE_FLAG: &str = "--t2e-heavy-gate";
 pub const HELD: &str = "T2E_HEAVY_HELD";
 pub const THREAD: &str = "T2E_HEAVY_THREAD";
-pub const WAITING_ACTIVITY: &str = "다른 무거운 작업이 끝나길 기다리는 중";
+pub fn waiting_activity(language: crate::language::Language) -> &'static str {
+    language.text(
+        "Waiting for another heavy task to finish…",
+        "다른 무거운 작업이 끝나길 기다리는 중",
+    )
+}
 const DECLARATION: &str = include_str!("../declarations/heavy-commands.json");
 const MAX_SLOTS: usize = 8;
 const MARKER: &str = ".t2e-heavy-gate";
@@ -53,13 +58,13 @@ fn pattern(text: &str) -> bool {
 
 pub fn parse_rule(text: &str) -> Result<Rule, String> {
     let mut words = text.split_whitespace();
-    let program = words.next().ok_or("규칙이 비어 있어요.")?;
+    let program = words.next().ok_or("The rule is empty.")?;
     if !word(program, true) {
-        return Err(format!("프로그램 이름을 확인해 주세요: {program}"));
+        return Err(format!("Check the program name: {program}"));
     }
     let patterns: Vec<String> = words.map(str::to_owned).collect();
     if let Some(bad) = patterns.iter().find(|p| !pattern(p)) {
-        return Err(format!("하위 명령이나 옵션을 확인해 주세요: {bad}"));
+        return Err(format!("Check the subcommand or option: {bad}"));
     }
     Ok(Rule {
         program: program.to_owned(),
@@ -74,7 +79,7 @@ pub fn parse_rules(text: &str) -> Result<Vec<Rule>, String> {
         .map(parse_rule)
         .collect::<Result<Vec<_>, _>>()?;
     if rules.is_empty() || rules.len() > 40 {
-        return Err("규칙은 1개에서 40개까지 알려 주세요.".into());
+        return Err("Give between 1 and 40 rules.".into());
     }
     Ok(rules)
 }
@@ -149,25 +154,6 @@ impl Rules {
             }
         }
         programs
-    }
-
-    pub fn is_heavy(&self, program: &str, args: &[impl AsRef<OsStr>]) -> bool {
-        let programs = self.programs();
-        let Some(patterns) = programs.get(program) else {
-            return false;
-        };
-        let Some(patterns) = patterns else {
-            return true;
-        };
-        args.iter()
-            .map(|arg| arg.as_ref().to_string_lossy())
-            .take_while(|arg| arg != "--")
-            .any(|arg| {
-                patterns.iter().any(|p| match p.strip_suffix('*') {
-                    Some(prefix) => arg.starts_with(prefix),
-                    None => arg == *p,
-                })
-            })
     }
 }
 
@@ -309,7 +295,7 @@ pub fn apply(cmd: &mut Command, root: &Path, thread: &str) {
 }
 
 pub struct Slot {
-    _file: File,
+    _file: crate::file_lock::FileLock,
 }
 
 fn slot_file(dir: &Path, index: usize) -> io::Result<File> {
@@ -324,12 +310,11 @@ fn slot_file(dir: &Path, index: usize) -> io::Result<File> {
 pub fn try_acquire(dir: &Path, slots: usize) -> io::Result<Option<Slot>> {
     fs::create_dir_all(dir)?;
     for index in 0..slots.min(MAX_SLOTS) {
-        let mut file = slot_file(dir, index)?;
-        match file.try_lock() {
-            Ok(()) => {
-                file.set_len(0)?;
-                write!(file, "{}", std::process::id())?;
-                return Ok(Some(Slot { _file: file }));
+        match crate::file_lock::FileLock::try_exclusive(slot_file(dir, index)?) {
+            Ok(held) => {
+                held.set_len(0)?;
+                write!(&*held, "{}", std::process::id())?;
+                return Ok(Some(Slot { _file: held }));
             }
             Err(TryLockError::WouldBlock) => continue,
             Err(TryLockError::Error(error)) => return Err(error),
@@ -342,7 +327,8 @@ pub fn busy(dir: &Path, slots: usize) -> usize {
     (0..slots.min(MAX_SLOTS))
         .filter(|index| {
             slot_file(dir, *index)
-                .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+                .and_then(|file| crate::file_lock::is_held(&file))
+                .unwrap_or(false)
         })
         .count()
 }
@@ -362,12 +348,13 @@ pub fn acquire(
             return Ok(slot);
         }
         if marker.is_none() {
+            let busy_when_it_started_waiting = busy(dir, slots);
             let waiting = dir.join("waiting");
             fs::create_dir_all(&waiting)?;
             let path = waiting.join(std::process::id().to_string());
             fs::write(&path, thread.unwrap_or(""))?;
             marker = Some(path);
-            on_wait(busy(dir, slots));
+            on_wait(busy_when_it_started_waiting);
         }
         std::thread::sleep(POLL);
     }
@@ -452,12 +439,13 @@ pub fn run(dir: &Path, slots: usize, real: &Path, args: &[OsString], thread: Opt
     let held = if std::env::var_os(HELD).is_some() || slots == 0 {
         None
     } else {
+        let waiting = waiting_activity(crate::language::Language::English);
         match acquire(dir, slots, thread, |busy| {
-            eprintln!("{WAITING_ACTIVITY} ({busy}/{slots})")
+            eprintln!("{waiting} ({busy}/{slots})")
         }) {
             Ok(slot) => Some(slot),
             Err(reason) => {
-                eprintln!("{WAITING_ACTIVITY}: {reason}");
+                eprintln!("{waiting}: {reason}");
                 None
             }
         }

@@ -2,7 +2,7 @@ pub mod billing;
 mod control;
 mod links;
 pub use control::{session, session_with, Session, OUTDATED};
-pub use links::{link_settings, open_links, open_links_with, set_link_default};
+pub use links::{link_settings, open_links, open_links_with, set_link_default, UNKNOWN_PROFILE};
 mod open;
 mod relay;
 mod review;

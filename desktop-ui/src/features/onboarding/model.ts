@@ -1,11 +1,11 @@
 import type { RunnerProfilesStatus } from "@/lib/runner-profiles";
+import { type Provider, runnerDefinitions } from "./runner-definitions.ts";
 
-export const runnerChoices = [
-  { id: "claude", name: "Claude Code" },
-  { id: "codex", name: "Codex" },
-  { id: "gemini", name: "Gemini (Antigravity)" },
-] as const;
-export type RunnerId = (typeof runnerChoices)[number]["id"];
+export const runnerChoices = runnerDefinitions.map(({ id, onboardingName }) => ({
+  id,
+  name: onboardingName,
+}));
+export type RunnerId = Provider;
 export type Language = "en" | "ko";
 export type ChromeProfile = { id: string; name: string; account?: string };
 export type PairStatus = "paired" | "waiting" | "paused" | "disconnected";
@@ -37,6 +37,7 @@ export type EngineStatus = {
 };
 export type EnginesStatus = {
   nodeFound: boolean;
+  nodeNotice?: string | null;
   claude: EngineStatus;
   codex: EngineStatus;
   gemini: EngineStatus;
@@ -44,6 +45,7 @@ export type EnginesStatus = {
 export type GuideState = {
   runner: RunnerId | null;
   language: Language | null;
+  languagePack?: string;
   guideFinished: boolean;
   chrome: Record<string, ChromeProfile[]>;
 };
@@ -112,7 +114,8 @@ export function createGuide(host: GuideHost) {
     language(language: Language) {
       return update((state) => {
         if (!state.runner) throw new Error("Connect an AI subscription first.");
-        return { ...state, language };
+        const { languagePack: _pack, ...base } = state;
+        return { ...base, language };
       });
     },
     finish() {

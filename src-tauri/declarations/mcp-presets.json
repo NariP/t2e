@@ -1,0 +1,12 @@
+[
+  {
+    "id": "figma",
+    "names": { "en": "Figma", "ko": "Figma" },
+    "url": "https://mcp.figma.com/mcp",
+    "runners": ["claude", "codex"],
+    "unsupportedRunner": {
+      "en": "Use Claude Code or Codex to sign in.",
+      "ko": "Figma MCP 로그인은 Claude Code와 Codex에서 지원합니다."
+    }
+  }
+]

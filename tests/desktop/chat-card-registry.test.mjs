@@ -1,59 +1,40 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import test from "node:test";
-import { buildUi as build } from "../support/ui.mjs";
+import { bundleUi } from "../support/ui.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
-const fixture = build({
-  stdin: {
-    contents: `
+const fixture = bundleUi(
+  `
     import { flushSync } from "react-dom";
     import { createRoot } from "react-dom/client";
-    import { ChatMarkdown } from "./desktop-ui/src/components/chat-blocks/markdown";
-    import { CHAT_CARDS } from "./desktop-ui/src/components/chat-blocks/cards";
-    import { publishRemoteWorkspace } from "./desktop-ui/src/lib/bots";
+    import { ChatMarkdown } from "./components/chat-blocks/markdown";
+    import { CHAT_CARDS } from "./components/chat-blocks/cards";
+    import { publishRemoteWorkspace } from "./lib/bots";
     window.publishWorkspace = publishRemoteWorkspace;
-    import { signals } from "./desktop-ui/src/lib/signals";
+    import { signals } from "./lib/signals";
     window.signals = signals;
+    import { PanelOpener } from "./components/workbench";
+    window.opened = [];
     const root = createRoot(document.getElementById("root"));
     window.cardLanguages = CHAT_CARDS.map((card) => card.language);
     window.renderReply = (text, assistant = true) =>
       flushSync(() =>
         root.render(
-          <ChatMarkdown
-            key={Math.random()}
-            text={text}
-            projectId="today"
-            sessionId="session-1"
-            messageId="message-1"
-            canExecute
-            assistant={assistant}
-          />,
+          <PanelOpener open={(id) => window.opened.push(id)}>
+            <ChatMarkdown
+              key={Math.random()}
+              text={text}
+              projectId="today"
+              sessionId="session-1"
+              messageId="message-1"
+              canExecute
+              assistant={assistant}
+            />
+          </PanelOpener>,
         ),
       );
   `,
-    loader: "tsx",
-    resolveDir: process.cwd(),
-  },
-  alias: { "@": resolve("desktop-ui/src") },
-  bundle: true,
-  write: false,
-  format: "iife",
-  jsx: "automatic",
-  logLevel: "error",
-  loader: {
-    ".css": "empty",
-    ".md": "text",
-    ".png": "dataurl",
-    ".svg": "dataurl",
-    ".webp": "dataurl",
-  },
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    "import.meta.env.MODE": '"test"',
-    "import.meta.env.DEV": "false",
-  },
-}).then((result) => result.outputFiles[0].text);
+);
 
 const json = (value) => JSON.stringify(value);
 const id = (value) => json({ id: value });
@@ -87,10 +68,6 @@ const SAMPLES = {
     valid: json({ org: "personal" }),
     invalid: [json({ org: "nobody" }), "unreadable"],
   },
-  "t2e-plan": {
-    valid: json({ botId: "bot-1", planId: "plan-1" }),
-    invalid: [json({ botId: "bot-1" }), "unreadable"],
-  },
   "t2e-handoff": { valid: json({ botId: "bot-1" }), invalid: ["{}", "unreadable"] },
   "t2e-git": {
     valid: json({ op: "status", result: "ok", state: { branch: "main", base: "main" } }),
@@ -113,6 +90,10 @@ const SAMPLES = {
   "t2e-addon-draft": {
     valid: id("draft-1"),
     invalid: [json({ id: "draft-1", name: "x" }), "code"],
+  },
+  "t2e-permission": {
+    valid: json({ permission: "accessibility" }),
+    invalid: [json({ permission: "camera" }), "unreadable"],
   },
 };
 
@@ -168,7 +149,18 @@ const task = (label, sessionId) => ({
   projectId: "p",
   sessionId,
 });
-async function nextCard(t, block, storage = {}, respond = () => ({}), path = "/remote") {
+function nextCard(t, block, storage, respond, path) {
+  return actionCard(t, "t2e-next", block, storage, respond, path);
+}
+
+async function actionCard(
+  t,
+  language,
+  block,
+  storage = {},
+  respond = () => ({}),
+  path = "/remote",
+) {
   const ui = mountDesktop(await fixture, { invoke: async () => ({}) }, { path, storage });
   t.after(ui.close);
   const w = ui.doc.defaultView;
@@ -200,7 +192,7 @@ async function nextCard(t, block, storage = {}, respond = () => ({}), path = "/r
       },
     ],
   });
-  const render = () => w.renderReply(fence("t2e-next", json(block)));
+  const render = () => w.renderReply(fence(language, json(block)));
   render();
   const get = (label) =>
     [...ui.doc.querySelectorAll(".chat-next button")].find((el) => el.textContent.trim() === label);
@@ -261,15 +253,16 @@ test("F01-20 only exclusive questions send immediately and open leaves pending c
   assert.equal(opened, 1);
   assert.ok(ui.get("보내기"));
   assert.equal(ui.w.localStorage.getItem(nextKey), null);
-  const phone = await nextCard(t, [reply("go"), { type: "open", panel: "memory", label: "open" }]);
-  let page = "";
-  phone.w.signals.openRemotePage.on((name) => {
-    page = name;
-  });
+  const phone = await nextCard(t, [
+    reply("go"),
+    { type: "open", panel: "memory", label: "open" },
+    { type: "open", panel: "settings", label: "mac only" },
+  ]);
   await phone.click("go");
   await phone.click("보내기");
   await phone.click("open");
-  assert.equal(page, "memory");
+  await phone.click("mac only");
+  assert.deepEqual([...phone.w.opened], ["memory", "settings"]);
   assert.deepEqual(
     phone.calls.map(([, args]) => args.prompt),
     ["go"],
@@ -332,4 +325,53 @@ test("F01-20 independent assignments stay separate and only failures can be retr
     ["one", "two", "reply", "two"],
   );
   assert.ok(ui.get("two").disabled);
+});
+
+for (const [verdict, state, label, decision] of [
+  ["fix", "decide", "남은 것도 반영해서 진행", "apply_rest"],
+  ["fix", "decide", "이번엔 빼고 진행", "omit_rest"],
+  ["unclear", "unclear", "점검 없이 진행", "without_review"],
+  ["fix", "decide", "여기서 멈추기", "stop"],
+  ["unclear", "unclear", "여기서 멈추기", "stop"],
+]) {
+  test(`review ${state} sends ${decision} for the design`, async (t) => {
+    const card = { verdict, state, design: "d42", review: "r1" };
+    const ui = await actionCard(t, "t2e-review", card);
+    await ui.click(label);
+    assert.equal(ui.calls[0][0], "submit_followup");
+    const payload = JSON.stringify({ design: "d42", decision });
+    assert.equal(ui.calls[0][1].prompt, `\`\`\`t2e-review-decision\n${payload}\n\`\`\``);
+  });
+}
+
+test("a permission card opens the Accessibility settings in the Mac app and only explains on the phone", async (t) => {
+  const block = fence("t2e-permission", json({ permission: "accessibility" }));
+  const opens = [];
+  let refuse = false;
+  const mac = mountDesktop(await fixture, {
+    invoke: async (command) => {
+      if (command !== "open_accessibility_settings") return {};
+      opens.push(command);
+      if (refuse) throw Error("System Settings is disabled in isolated profiles");
+      return null;
+    },
+  });
+  t.after(mac.close);
+  mac.doc.defaultView.renderReply(block);
+  const says = (ui, text) => ui.doc.getElementById("root").textContent.includes(text);
+  await mac.find(() => says(mac, "손쉬운 사용 권한이 필요해요"), "card title");
+  assert.ok(says(mac, "시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 티투이를 켜면"));
+  await mac.click("손쉬운 사용 설정 열기");
+  await mac.find(() => opens.length === 1, "settings opened");
+  assert.ok(!mac.doc.querySelector('[role="alert"]'));
+  refuse = true;
+  await mac.click("손쉬운 사용 설정 열기");
+  await mac.find(() => says(mac, "손쉬운 사용 설정을 열지 못했어요."), "failure shown");
+
+  const phone = mountDesktop(await fixture, { invoke: async () => ({}) }, { path: "/remote" });
+  t.after(phone.close);
+  phone.doc.defaultView.renderReply(block);
+  await phone.find(() => says(phone, "손쉬운 사용 권한이 필요해요"), "card title on the phone");
+  assert.ok(says(phone, "이 설정은 Mac 앱에서 열 수 있어요."));
+  assert.equal(phone.doc.getElementById("root").querySelectorAll("button").length, 0);
 });

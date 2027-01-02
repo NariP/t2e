@@ -52,6 +52,14 @@ fn draft(f: &Fixture, args: Value) -> Result<Value> {
     call_with(&ctx, &scope, &args, Some(&shipped))
 }
 
+fn peers(f: &Fixture) -> Value {
+    crate::artifacts::handle(
+        f.profile.path(),
+        json!({"op":"listPeers","orgs":["personal"],"projectId":f.space}),
+    )
+    .unwrap()
+}
+
 fn installed(f: &Fixture) -> usize {
     crate::artifacts::handle(
         f.profile.path(),
@@ -75,6 +83,12 @@ fn a_template_draft_registers_once_with_its_account_only_when_the_user_presses_r
     assert_eq!(made["draft"]["actions"][0]["operation"], "read");
     assert_eq!(installed(&f), 0);
     let shown = review(f.profile.path(), &id).unwrap();
+    let reply: ConnectorDraftReply = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        shown,
+        "connector_draft_review"
+    );
     assert_eq!(shown["state"], "draft");
     assert_eq!(shown["requiresAuth"], true);
     assert_eq!(shown["region"], "eu");
@@ -96,6 +110,12 @@ fn a_template_draft_registers_once_with_its_account_only_when_the_user_presses_r
     assert!(decide(f.profile.path(), &id, "register", Some("key-3"), &context).is_err());
     assert_eq!(installed(&f), 0);
     let done = decide(f.profile.path(), &id, "register", Some("key-1"), &context).unwrap();
+    let reply: ConnectorDraftReply = serde_json::from_value(done.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        done,
+        "connector_draft_decide"
+    );
     assert_eq!(done["state"], "registered");
     let artifact = done["artifactId"].as_str().unwrap().to_owned();
     let again = decide(f.profile.path(), &id, "register", Some("key-1"), &context).unwrap();
@@ -108,8 +128,51 @@ fn a_template_draft_registers_once_with_its_account_only_when_the_user_presses_r
         .unwrap();
     assert_eq!(
         settings["connectorBindings"],
-        json!([{"connectorId":artifact,"organization":"personal","origin":"https://data-eu.mixpanel.com","service":"analytics","keyId":"key-1"}])
+        json!([{"connectorId":artifact,"org":"personal","origin":"https://data-eu.mixpanel.com","service":"analytics","keyId":"key-1"}])
     );
+}
+
+#[test]
+fn an_outside_agent_started_as_a_local_command_is_listed_once_registered_with_an_account() {
+    let f = fixture();
+    let made = draft(
+        &f,
+        json!({"manifest":{"schemaVersion":1,"packageId":"local-agent","name":"Local agent","names":{"en":"Local agent"},"version":"1.0.0","kind":"connector",
+            "baseUrl":"stdio://local","requiresAuth":true,
+            "transport":{"driver":"acp-stdio","command":"local-agent","args":[],"trust":"external_untrusted","capabilities":{"canJoinMeeting":true,"supportsStreaming":true}},
+            "actions":[{"id":"ask","title":"Ask peer","operation":"create","path":"/ask"}]}}),
+    )
+    .unwrap();
+    let id = made["draft"]["id"].as_str().unwrap().to_owned();
+    let context = json!({"organization":"personal","project":f.space});
+    assert_eq!(peers(&f), json!([]));
+    decide(f.profile.path(), &id, "register", Some("key-1"), &context).unwrap();
+    assert_eq!(peers(&f)[0]["packageId"], "local-agent");
+}
+
+#[test]
+fn the_shipped_outside_agent_templates_register_without_an_account() {
+    let f = fixture();
+    let context = json!({"organization":"personal","project":f.space});
+    for template in ["openpickle-peer", "muse-peer"] {
+        let made = draft(&f, json!({"template":template})).unwrap();
+        let id = made["draft"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            review(f.profile.path(), &id).unwrap()["requiresAuth"],
+            false,
+            "{template}"
+        );
+        decide(f.profile.path(), &id, "register", None, &context).unwrap();
+    }
+    let listed = peers(&f);
+    let mut ids: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|peer| peer["packageId"].as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["muse-peer", "openpickle-peer"]);
 }
 
 #[test]
@@ -154,6 +217,13 @@ fn without_arguments_it_lists_the_templates_the_model_can_start_from() {
     assert_eq!(templates[0]["regions"], json!(["us", "eu", "in"]));
     assert_eq!(templates[1]["actions"][0]["operation"], "read");
     assert!(templates[0].get("manifest").is_none());
+    assert!(templates[0].get("peer").is_none());
+    let agent = templates
+        .iter()
+        .find(|template| template["id"] == "openpickle-peer")
+        .unwrap();
+    assert_eq!(agent["peer"], true);
+    assert_eq!(agent["names"]["ko"], "피클");
 }
 
 #[test]

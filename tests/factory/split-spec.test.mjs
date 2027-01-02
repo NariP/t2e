@@ -61,6 +61,7 @@ test("a spec is split at top-level headings into numbered shards that join back 
     ["01-sample-spec.md", "02-new-things.md", "03-대화-목록.md", "04-section.md"],
   );
   assert.equal(shards.map((shard) => shard.text).join(""), spec);
+  assert.ok(index.startsWith("# Functional specification"));
   assert.ok(shards[0].text.startsWith("Front matter line"));
   assert.ok(shards[1].text.includes("## not a heading"));
   assert.match(

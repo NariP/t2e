@@ -1,3 +1,6 @@
+import deployment from "../../../src-tauri/declarations/deployment-services.json" with {
+  type: "json",
+};
 import { optionalSync } from "./error-text.ts";
 import type { Project, Session } from "./workspace";
 
@@ -6,17 +9,23 @@ type Link = {
   id: string;
   label: string;
   host: string;
-  github?: null | { repo: string };
   server?: string | null;
 };
 type Snapshot = { account: { id: string }; target: string; rows: Row[]; deploymentLinks?: Link[] };
 export type DeploymentContext = { project?: Project; session?: Session };
 
+function repository(link: Link) {
+  const target: unknown = Reflect.get(link, deployment.ui.linkKey);
+  if (target && typeof target === "object" && "repo" in target && typeof target.repo === "string")
+    return target.repo;
+  return undefined;
+}
+
 export function scopeDeployments<T extends Snapshot>(items: T[], context?: DeploymentContext): T[] {
   if (!context) return items;
   const { project, session } = context;
   const names = new Set(
-    [project?.name, project?.path.split("/").filter(Boolean).at(-1)].filter(
+    [project?.name, project?.path?.split("/").filter(Boolean).at(-1)].filter(
       (v): v is string => !!v,
     ),
   );
@@ -64,7 +73,7 @@ export function scopeDeployments<T extends Snapshot>(items: T[], context?: Deplo
     const scoped = !!item.target && matches(item.target, item.target);
     const rows = scoped ? item.rows : item.rows.filter((r) => matches(r.id, r.name));
     const deploymentLinks = item.deploymentLinks?.filter(
-      (l) => matches(l.github?.repo || l.server || l.id, l.label) || mentioned(l.host),
+      (l) => matches(repository(l) || l.server || l.id, l.label) || mentioned(l.host),
     );
     return rows.length || deploymentLinks?.length || scoped
       ? [{ ...item, rows, deploymentLinks }]

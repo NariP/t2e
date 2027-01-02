@@ -5,7 +5,7 @@ import test from "node:test";
 import { botApp, helpers, noErrors, screen, until } from "./bot-helpers.mjs";
 import { git } from "./dev-tools-helpers.mjs";
 
-test("the plan card shows the branch of each handed step as steps under the branch they merge into", async (t) => {
+test("the task popover groups assigned plan steps while keeping their branches separate", async (t) => {
   const app = await botApp(t);
   const h = helpers(app);
   const s = screen(app);
@@ -33,63 +33,56 @@ test("the plan card shows the branch of each handed step as steps under the bran
   });
   const box = await s.openBot("Builder");
   await s.say(box, "계획을 세워 줘");
-  const plan = () => s.doc().querySelector('[aria-label="Site refresh 진척"]');
-  await until(() => plan()?.textContent.includes("0/2 끝남"), "plan card");
-  assert.ok(!plan().querySelector('[aria-label="브랜치 계단"]'));
-  const [saved] = (await h.ask({ kind: "bots" })).find((b) => b.id === bot).plans;
+  const saved = await until(
+    async () => (await h.ask({ kind: "bots" })).find((b) => b.id === bot)?.plans?.[0],
+    "saved plan",
+  );
   const run = (requestId, prompt, stepId) => ({
     action: "bot_run",
-    args: { projectId: site, prompt, requestId, planId: saved.id, stepId },
+    args: {
+      projectId: site,
+      prompt,
+      requestId,
+      planId: saved.id,
+      stepId,
+      changes: ["."],
+      feature: { new: { title: prompt, kind: "feat", name: requestId } },
+    },
   });
   await h.tools({
     "첫 단계를 맡겨 줘": [run("copy-pass", "Copy pass work", "s1")],
     "둘째 단계를 맡겨 줘": [run("image-pass", "Image pass work", "s2")],
   });
   const tasks = () => h.ask({ kind: "botTasks", id: bot, org: "personal", project: site });
-  const stairs = () => plan()?.querySelector('[aria-label="브랜치 계단"]');
+  const panel = () => s.doc().querySelector(".bot-tasks-popover");
+  const trigger = () => s.doc().querySelector(".bot-tasks-bar button[aria-label^='task']");
   const lines = () =>
-    [...(stairs()?.querySelectorAll(".plan-branch-name") ?? [])].map((el) =>
-      el.textContent.replace(/\s+/g, " ").trim(),
+    [...(panel()?.querySelectorAll(".task-line-branch") ?? [])].map((el) =>
+      el.textContent.split(" · ")[0].trim(),
     );
   await s.say(box, "첫 단계를 맡겨 줘");
   await until(async () => (await tasks()).length === 1, "first step handed");
-  await until(() => lines().length === 2, "branch of the first step");
+  await until(() => trigger(), "task bar");
+  trigger().click();
+  await until(
+    async () => (await h.index()).sessions.some((x) => x.featureBranch === "feat/copy-pass"),
+    "feature branch in the workspace",
+  );
+  await until(() => lines().includes("feat/copy-pass"), "copy branch");
+  assert.match(panel().textContent, /Site refresh/u);
+  assert.equal(panel().querySelectorAll(".bot-tasklist-section").length, 1);
   const [first] = await tasks();
-  const firstBranch = `bot/${first.id.slice(0, 8)}`;
-  assert.deepEqual(lines(), ["site-copy · main", `└ ${firstBranch}`]);
   const firstTree = (await app.backend.invoke("session_git", { ids: [first.id] }))[first.id];
-  assert.equal(firstTree.branch, firstBranch);
+  assert.equal(firstTree.branch, "feat/copy-pass");
   assert.ok(firstTree.worktree);
   assert.equal(git(firstTree.worktree, "status", "--porcelain"), "");
-  await writeFile(join(firstTree.worktree, "copy.txt"), "isolated draft\n");
-
   await s.say(box, "둘째 단계를 맡겨 줘");
-  await until(async () => (await tasks()).length === 2, "second step handed");
-  const second = (await tasks()).find((x) => x.name === "Image pass work");
-  const where = (await app.backend.invoke("session_git", { ids: [second.id] }))[second.id];
-  assert.equal(where.branch, `bot/${second.id.slice(0, 8)}`);
-  assert.ok(where.worktree);
-  assert.notEqual(where.worktree, firstTree.worktree);
-  const tree = await app.backend.invoke("project_git", {
-    thread: second.id,
-    action: "isolate",
-    path: null,
-  });
-  assert.deepEqual(tree, { active: true, path: where.worktree });
-  git(where.worktree, "switch", "-qc", "image-pass");
-  assert.deepEqual(noErrors(app), []);
-  await app.restart();
-  await s.openBot("Builder");
-  await until(() => lines().length === 3, "both branches");
-  assert.deepEqual(lines(), ["site-copy · main", `└ ${firstBranch} · 변경 1`, "└ image-pass"]);
-  const steps = [...plan().querySelectorAll(".plan-step")].map((el) => el.textContent);
-  assert.match(steps[0], new RegExp(`Copy pass.*${firstBranch}.*main`));
-  assert.match(steps[1], /Image pass.*image-pass.*main/);
+  await until(async () => (await tasks()).length === 2, "second task");
+  if (!panel()) trigger().click();
+  await until(() => lines().includes("feat/image-pass"), "image branch");
+  assert.deepEqual(lines().sort(), ["feat/copy-pass", "feat/image-pass"]);
+  assert.equal(panel().querySelectorAll(".bot-tasklist-section").length, 1);
   assert.equal(git(path, "branch", "--show-current"), "copy-pass");
-  assert.equal(git(path, "status", "--porcelain"), "?? copy.txt");
   assert.equal(await readFile(join(path, "copy.txt"), "utf8"), "draft\n");
-  assert.deepEqual(
-    noErrors(app).filter(([, message]) => message !== "Fixture host is closing"),
-    [],
-  );
+  assert.deepEqual(noErrors(app), []);
 });

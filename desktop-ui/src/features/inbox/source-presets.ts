@@ -1,25 +1,20 @@
+import {
+  loopbackService,
+  loopbackServices,
+  notificationIds,
+  notifications,
+} from "#notification-declarations";
+import type { Text } from "../../lib/translation.ts";
 import { type Artifact, type ServiceId, serviceBundle } from "../artifacts/author.ts";
 import type { Account } from "../organizations/policy.ts";
 
-export const notificationServices = [
-  "slack",
-  "googleGmail",
-  "googleCalendar",
-  "telegram",
-  "notion",
-  "figma",
-] as const satisfies readonly ServiceId[];
+export const notificationServices = [...notificationIds] as const satisfies readonly ServiceId[];
 
 type Provider = (typeof notificationServices)[number];
 
-export const providerServices: Record<string, string> = {
-  googleCalendar: "calendar",
-  googleGmail: "gmail",
-  slack: "slack",
-  notion: "notion",
-  figma: "figma",
-  telegram: "telegram",
-};
+export const providerServices: Record<string, string> = Object.fromEntries(
+  notifications.map((d) => [d.id, d.inboxService]),
+);
 
 export const PRESET_ID_PREFIX = "preset:";
 export type PresetArtifact = Pick<Artifact, "bundle"> & {
@@ -32,14 +27,21 @@ export function presetServiceId(id: string) {
   return notificationServices.find((provider) => id === PRESET_ID_PREFIX + provider);
 }
 
+function connectorId(item: SourceConnectorOption) {
+  const m = item.bundle.manifest;
+  return m.service ?? loopbackService(m.provider)?.id ?? m.provider;
+}
+
 export function buildNotificationConnectorOptions(installed: Artifact[]): SourceConnectorOption[] {
-  const connectors = installed.filter(({ bundle: { manifest } }) => {
+  const connectors = installed.filter((item) => {
+    const { manifest } = item.bundle;
     if (manifest.kind !== "connector") return false;
-    return !manifest.provider || Object.hasOwn(providerServices, manifest.provider);
+    const id = connectorId(item);
+    return !id || Object.hasOwn(providerServices, id);
   });
   const options: SourceConnectorOption[] = [];
   for (const provider of notificationServices) {
-    const matches = connectors.filter((item) => item.bundle.manifest.provider === provider);
+    const matches = connectors.filter((item) => connectorId(item) === provider);
     if (matches.length) options.push(...matches);
     else
       options.push({
@@ -48,13 +50,18 @@ export function buildNotificationConnectorOptions(installed: Artifact[]): Source
         bundle: serviceBundle(provider),
       } satisfies PresetArtifact);
   }
-  return options.concat(connectors.filter((item) => !item.bundle.manifest.provider));
+  return options.concat(connectors.filter((item) => !connectorId(item)));
 }
 
 export function selectedConnector(options: SourceConnectorOption[], id: string) {
   const provider = presetServiceId(id);
-  if (provider) return options.find((item) => item.bundle.manifest.provider === provider);
-  return options.find((item) => item.id === id);
+  const item = options.find((option) =>
+    provider ? connectorId(option) === provider : option.id === id,
+  );
+  if (!item?.bundle.manifest.service) return item;
+  const manifest = { ...item.bundle.manifest };
+  Object.defineProperty(manifest, "provider", { value: manifest.service, enumerable: false });
+  return { ...item, bundle: { ...item.bundle, manifest } };
 }
 
 export const serviceOptions = ["generic", ...Object.values(providerServices)].map((value) => ({
@@ -70,39 +77,26 @@ export function sourceActions(item: SourceConnectorOption | undefined) {
 }
 
 const targets: Record<string, { placeholder: string; ko: string; en: string }> = {
-  slack: {
-    placeholder: "C01234567",
-    ko: "채널 ID를 입력하거나 비워 두면 멘션과 DM을 모아요.",
-    en: "Enter a channel ID or leave it blank for mentions and direct messages.",
-  },
-  notion: {
-    placeholder: "8288c24c-fb91-44bb-a637-c055110f74b5",
-    ko: "댓글을 가져올 Notion 페이지 또는 블록 ID를 입력해 주세요.",
-    en: "Enter the Notion page or block ID for comments.",
-  },
-  figma: {
-    placeholder: "AbCdEf123456",
-    ko: "댓글을 가져올 Figma 파일 키를 입력해 주세요.",
-    en: "Enter the Figma file key for comments.",
-  },
+  ...Object.fromEntries(
+    notifications.flatMap((d) =>
+      d.ask
+        .filter((field) => field.key === "target")
+        .map((field) => [d.inboxService, { placeholder: field.placeholder, ...field.guide }]),
+    ),
+  ),
 };
-
-export function serviceRequiresTarget(service: string) {
-  return Object.hasOwn(targets, service);
-}
 
 export function targetGuide(service: string) {
-  return serviceRequiresTarget(service) ? targets[service] : undefined;
+  return Object.hasOwn(targets, service) ? targets[service] : undefined;
 }
 
-const aliases: Record<string, string[]> = {
-  gmail: ["gmail", "google-gmail"],
-  calendar: ["calendar", "google-calendar"],
-};
+const aliases: Record<string, string[]> = Object.fromEntries(
+  loopbackServices.map((d) => [d.inboxService, [d.inboxService, d.id]]),
+);
 
 function matchesService(account: Account, org: string, provider: string) {
   if (account.archived || !account.scope.includes(org)) return false;
-  const service = providerServices[provider] ?? provider;
+  const service = providerServices[provider] ?? loopbackService(provider)?.inboxService ?? provider;
   return aliases[service]?.includes(account.service) ?? account.service === service;
 }
 
@@ -126,20 +120,16 @@ export function sourceAccounts(
   });
 }
 
-export function accountGuide(
-  accounts: Account[],
-  org: string,
-  service: string,
-  language: "en" | "ko",
-) {
-  if (!serviceRequiresTarget(service) || hasActiveAccountForService(accounts, org, service))
-    return "";
+export function accountGuide(accounts: Account[], org: string, service: string, t: Text) {
+  if (!targetGuide(service) || hasActiveAccountForService(accounts, org, service)) return "";
   if (hasReconnectAccountForService(accounts, org, service)) {
-    return language === "ko"
-      ? "이관된 계정이 있어요. 계정·금고에서 키를 다시 입력하면 바로 연결할 수 있어요."
-      : "Re-enter the migrated account key in Accounts & Vault to reconnect.";
+    return t(
+      "Re-enter the migrated account key in Accounts & Vault to reconnect.",
+      "이관된 계정이 있어요. 계정·금고에서 키를 다시 입력하면 바로 연결할 수 있어요.",
+    );
   }
-  return language === "ko"
-    ? "계정·금고에 이 서비스의 API 키를 등록해 주세요."
-    : "Add an API key for this service in Accounts & Vault.";
+  return t(
+    "Add an API key for this service in Accounts & Vault.",
+    "계정·금고에 이 서비스의 API 키를 등록해 주세요.",
+  );
 }

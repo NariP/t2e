@@ -1,0 +1,10 @@
+{
+  "claim_verbs": {
+    "ko": ["발송", "전송", "삭제", "게시", "배포", "저장"],
+    "en": ["sent", "wrote", "published", "deployed", "deleted", "pushed", "committed"]
+  },
+  "claim_endings": {
+    "ko": ["했", "하였", " 완료"],
+    "en": []
+  }
+}

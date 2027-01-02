@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
+import { type Text, textFor } from "@/lib/translation";
 import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -36,50 +37,44 @@ type Preview = {
     upstream: string;
   };
 };
-const names = {
-  rebase: "리베이스",
-  amend: "커밋 수정",
-  reset: "복구 지점으로 재설정",
-  continue: "리베이스 계속",
-  abort: "리베이스 취소",
-  push: "푸시",
-  pull: "풀",
-  restack: "스택 재정렬",
-};
-const gitLabels: Record<Language, { conflict: string; push: string; base: string }> = {
-  ko: {
-    conflict: "충돌이 발생했어요. 파일을 해결하고 계속하거나 작업을 취소하세요.",
-    push: "현재 원격 커밋이 다음 값이면 교체",
-    base: "이전 기준 커밋",
-  },
-  en: {
-    conflict: "Resolve conflicting files and continue, or abort the rebase.",
-    push: "Replace remote head only if it still equals",
-    base: "Prior base commit",
-  },
-};
+const names = (t: Text): Record<Operation, string> => ({
+  rebase: t("rebase", "리베이스"),
+  amend: t("amend", "커밋 수정"),
+  reset: t("reset", "복구 지점으로 재설정"),
+  continue: t("continue", "리베이스 계속"),
+  abort: t("abort", "리베이스 취소"),
+  push: t("push", "푸시"),
+  pull: t("pull", "풀"),
+  restack: t("restack", "스택 재정렬"),
+});
 function receiptText(language: Language, operation: Operation, conflict: boolean) {
-  if (conflict) return gitLabels[language].conflict;
-  return language === "ko" ? `${names[operation]} 완료` : `Completed ${operation}`;
+  const t = textFor(language);
+  if (conflict)
+    return t(
+      "Resolve conflicting files and continue, or abort the rebase.",
+      "충돌이 발생했어요. 파일을 해결하고 계속하거나 작업을 취소하세요.",
+    );
+  return t("Completed {name}", "{name} 완료", { name: names(t)[operation] });
 }
 function invokeGit<T>(thread: string, action: Record<string, unknown>) {
   return invoke<T>("project_git_action", { thread, action });
 }
 
 export function GitCards({ thread, language }: { thread: string; language: Language }) {
-  const ko = language === "ko";
+  const t = textFor(language);
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button variant="outline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        {ko ? "Git 작업" : "Git actions"}
+        {t("Git actions", "Git 작업")}
       </Button>
       {open && <Operations key={thread} thread={thread} language={language} />}
     </>
   );
 }
 function Operations({ thread, language }: { thread: string; language: Language }) {
-  const ko = language === "ko";
+  const t = textFor(language);
+  const operationNames = names(t);
   const [state, update] = useState<GitState | null>(null);
   const [target, setTarget] = useState("");
   const [message, setMessage] = useState("");
@@ -145,18 +140,18 @@ function Operations({ thread, language }: { thread: string; language: Language }
         {state && (
           <>
             <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {state.branch || (ko ? "분리된 HEAD" : "Detached HEAD")}
+              {state.branch || t("Detached HEAD", "분리된 HEAD")}
             </p>
             {!state.rebasing && (
               <>
                 <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-                  {ko ? "기준 브랜치" : "Base branch"}
+                  {t("Base branch", "기준 브랜치")}
                   <Select
-                    label={ko ? "기준 브랜치" : "Base branch"}
+                    label={t("Base branch", "기준 브랜치")}
                     value={target}
                     onValueChange={setTarget}
                     options={[
-                      { value: "", label: ko ? "브랜치 선택" : "Choose branch" },
+                      { value: "", label: t("Choose branch", "브랜치 선택") },
                       ...state.branches
                         .filter((b) => b !== state.branch)
                         .map((b) => ({ value: b, label: b })),
@@ -164,7 +159,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
                   />
                 </Label>
                 <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-                  {ko ? "커밋 메시지" : "Commit message"}
+                  {t("Commit message", "커밋 메시지")}
                   <Input value={message} onChange={(e) => setMessage(e.target.value)} />
                 </Label>
               </>
@@ -180,16 +175,16 @@ function Operations({ thread, language }: { thread: string; language: Language }
                 }
                 onClick={() => void preview(op)}
               >
-                {ko ? `${names[op]} 검토` : `Review ${op}`}
+                {t("Review {name}", "{name} 검토", { name: operationNames[op] })}
               </Button>
             ))}
           </>
         )}
-        {state && <PullStack state={state} ko={ko} done={done} review={preview} />}
+        {state && <PullStack state={state} language={language} done={done} review={preview} />}
         {card && (
           <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
             <legend className="px-1 text-[13px] font-medium">
-              {ko ? "Git 작업 확인" : "Review Git action"}
+              {t("Review Git action", "Git 작업 확인")}
             </legend>
             <p className="text-[13px] leading-relaxed text-muted-foreground">
               {card.subject.repository}
@@ -209,8 +204,13 @@ function Operations({ thread, language }: { thread: string; language: Language }
             )}
             {card.subject.upstream && (
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                {gitLabels[language][card.subject.operation === "push" ? "push" : "base"]} ·{" "}
-                {card.subject.upstream}
+                {card.subject.operation === "push"
+                  ? t(
+                      "Replace remote head only if it still equals",
+                      "현재 원격 커밋이 다음 값이면 교체",
+                    )
+                  : t("Prior base commit", "이전 기준 커밋")}{" "}
+                · {card.subject.upstream}
               </p>
             )}
             {card.subject.message && (
@@ -219,10 +219,12 @@ function Operations({ thread, language }: { thread: string; language: Language }
               </p>
             )}
             <Button disabled={busy} onClick={() => void apply()}>
-              {ko ? `${names[card.subject.operation]} 적용` : `Apply ${card.subject.operation}`}
+              {t("Apply {name}", "{name} 적용", {
+                name: operationNames[card.subject.operation],
+              })}
             </Button>
             <Button variant="ghost" onClick={() => setCard(null)}>
-              {ko ? "Git 작업 취소" : "Cancel Git action"}
+              {t("Cancel Git action", "Git 작업 취소")}
             </Button>
           </fieldset>
         )}

@@ -206,6 +206,30 @@ fn preview_share_and_remove_require_single_use_matching_approval_and_refuse_read
         .unwrap()
         .to_owned();
     assert!(host.shared.borrow().is_empty());
+    let title = ask_share["approvalRequired"]["title"].as_str().unwrap();
+    assert!(title.starts_with("Share preview · "), "{title}");
+    let details = ask_share["approvalRequired"]["details"].as_str().unwrap();
+    assert!(
+        details.starts_with("Organization: ") && details.ends_with("\nValid for: 10 min"),
+        "{details}"
+    );
+    crate::language::pretend_system_language(crate::language::Language::Korean);
+    let korean = run(
+        &f,
+        &f.thread,
+        false,
+        json!({"action":"share","id":id,"minutes":10}),
+        &host,
+    )
+    .unwrap();
+    let title = korean["approvalRequired"]["title"].as_str().unwrap();
+    assert!(title.starts_with("미리보기 공유 · "), "{title}");
+    let details = korean["approvalRequired"]["details"].as_str().unwrap();
+    assert!(
+        details.starts_with("조직: ") && details.ends_with("\n유효 시간: 10분"),
+        "{details}"
+    );
+    crate::language::pretend_system_language(crate::language::Language::English);
 
     assert!(run(
         &f,
@@ -280,6 +304,8 @@ fn preview_share_and_remove_require_single_use_matching_approval_and_refuse_read
         &host,
     )
     .unwrap();
+    let title = ask_remove["approvalRequired"]["title"].as_str().unwrap();
+    assert!(title.starts_with("Delete preview · "), "{title}");
     let remove_token = ask_remove["approvalRequired"]["token"]
         .as_str()
         .unwrap()

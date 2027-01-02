@@ -1,13 +1,16 @@
 import { attempt } from "@/lib/attempt";
 import { optionalRead } from "@/lib/error-text";
 import type { Signal } from "@/lib/signals";
+import { currentText } from "@/lib/translation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { StatusTone } from "../ui/status-badge";
 
 export type ReviewBadge = { tone: StatusTone; label: string };
 
 export function reviewBadge(failed: boolean, state: ReviewBadge | null): ReviewBadge | null {
-  return failed ? { tone: "error", label: "다시 확인 필요" } : state;
+  if (!failed) return state;
+  const t = currentText();
+  return { tone: "error", label: t("Needs checking again", "다시 확인 필요") };
 }
 
 type Failure<A extends string> = { action: A; error: unknown };

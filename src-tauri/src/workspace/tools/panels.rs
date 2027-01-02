@@ -2,7 +2,7 @@ use super::{Context, Result, Scope};
 use crate::renderer::terminals::Terminals;
 use serde_json::{json, Value};
 
-pub(super) const PANELS: [&str; 28] = [
+pub(super) const PANELS: [&str; 27] = [
     "deployments",
     "terminal",
     "chrome",
@@ -14,7 +14,6 @@ pub(super) const PANELS: [&str; 28] = [
     "figma-login",
     "browser",
     "usage",
-    "polish",
     "skills",
     "review",
     "weather",

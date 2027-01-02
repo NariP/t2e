@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { useStored } from "@/lib/stored";
 import { ChevronsLeft, ChevronsRight } from "lucide-react";
 import { type ReactNode, useId } from "react";
@@ -19,6 +20,7 @@ export function SideNavigator({
   children: ReactNode;
   after?: ReactNode;
 }) {
+  const t = useText();
   const [saved, setSaved] = useStored(storageKey);
   const collapsed = saved === "true";
   const contentId = useId();
@@ -39,7 +41,11 @@ export function SideNavigator({
           className="project-nav-toggle"
           aria-expanded={!collapsed}
           aria-controls={contentId}
-          aria-label={collapsed ? `${title} 목록 펼치기` : `${title} 목록 접기`}
+          aria-label={
+            collapsed
+              ? t("Expand {title} list", "{title} 목록 펼치기", { title })
+              : t("Collapse {title} list", "{title} 목록 접기", { title })
+          }
           onClick={() => setSaved(String(!collapsed))}
         >
           {collapsed ? <ChevronsRight /> : <ChevronsLeft />}

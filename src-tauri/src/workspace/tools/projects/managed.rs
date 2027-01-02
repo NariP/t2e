@@ -84,10 +84,18 @@ pub(super) fn create(
     let path = target.to_str().ok_or("Unsupported folder name.")?;
     let key =
         json!({"action":"create","org":org,"name":name,"targetPath":path,"botId":null}).to_string();
-    let mut details = format!("조직: {}\n경로: {path}", org.replace(char::is_control, " "));
-    let title = format!(
-        "작업용 프로젝트 만들기 · {}",
-        name.replace(char::is_control, " ")
+    let language = crate::language::Language::read(ctx.root);
+    let shown_org = org.replace(char::is_control, " ");
+    let mut details = language.fill(
+        "Organization: {shown_org}\nPath: {path}",
+        "조직: {shown_org}\n경로: {path}",
+        &[("shown_org", &shown_org), ("path", &path)],
+    );
+    let shown_name = name.replace(char::is_control, " ");
+    let title = language.fill(
+        "Create work project · {shown_name}",
+        "작업용 프로젝트 만들기 · {shown_name}",
+        &[("shown_name", &shown_name)],
     );
     if args.get("confirmToken").is_none_or(Value::is_null) {
         let files = transfer::inspect(&root, ctx.db, ctx.thread)?;
@@ -99,10 +107,20 @@ pub(super) fn create(
                 .map(|s| s.replace(char::is_control, " "))
                 .collect::<Vec<_>>()
                 .join(", ");
-            details.push_str(&format!(
-                "\n현재 파일: {names} · {}개 · {} B",
-                files.count, files.bytes
-            ));
+            let (count, bytes) = (files.count, files.bytes);
+            details.push_str(&if count == 1 {
+                language.fill(
+                    "\nCurrent files: {names} · {count} item · {bytes} B",
+                    "\n현재 파일: {names} · {count}개 · {bytes} B",
+                    &[("names", &names), ("count", &count), ("bytes", &bytes)],
+                )
+            } else {
+                language.fill(
+                    "\nCurrent files: {names} · {count} items · {bytes} B",
+                    "\n현재 파일: {names} · {count}개 · {bytes} B",
+                    &[("names", &names), ("count", &count), ("bytes", &bytes)],
+                )
+            });
         }
         if let Some(reason) = files.warning {
             details.push_str(&format!("\n{reason}"))
@@ -111,6 +129,7 @@ pub(super) fn create(
         let mut card =
             approval(ctx, args, &key, title, details, "create")?.ok_or("Missing approval")?;
         card["approvalRequired"]["projectDecision"] = json!(decision);
+        card["approvalRequired"]["purpose"] = json!(super::CREATE_PROJECT_PURPOSE);
         ctx.db
             .execute(
                 "INSERT INTO project_folder_cards(token,decision,target,stamp) VALUES(?,?,?,?)",
@@ -141,7 +160,7 @@ pub(super) fn create(
     folders::check(&root, ctx.db, &org, parent)?;
     let project = available_slug(ctx.db, parent, name)?;
     if parent.join(&project) != target {
-        return Err("만들 위치가 바뀌었어요. 다시 승인해 주세요.".into());
+        return Err("The target folder changed. Ask for approval again.".into());
     }
     build(
         ctx,
@@ -203,7 +222,7 @@ fn direct(
 
 fn earlier(db: &Connection, thread: &str, request: &str, org: &str) -> Result<Option<Value>> {
     db.query_row(
-        "SELECT s.id,s.name,s.path FROM project_creations c JOIN spaces s ON s.id=c.project WHERE c.thread=? AND c.request=? AND s.org=? AND s.kind='project' AND s.connected=1",
+        "SELECT s.id,s.name,s.path FROM project_creations c JOIN spaces s ON s.id=c.project_id WHERE c.thread_id=? AND c.request=? AND s.org=? AND s.kind='project' AND s.connected=1",
         params![thread, request, org],
         |r| {
             Ok(json!({
@@ -284,7 +303,7 @@ fn build(
         )
         .map_err(error)?;
         let connected =
-            crate::workspace::model::imported_folders::connect_folder(&tx, org, &canonical, None)?;
+            crate::workspace::model::project_folders::connect_folder(&tx, org, &canonical)?;
         let id = connected["id"]
             .as_str()
             .ok_or("Failed to connect project.")?;
@@ -302,7 +321,7 @@ fn build(
         }
         if let Some(request) = request {
             tx.execute(
-                "INSERT INTO project_creations(thread,request,project) VALUES(?,?,?) ON CONFLICT(thread,request) DO UPDATE SET project=excluded.project",
+                "INSERT INTO project_creations(thread_id,request,project_id) VALUES(?,?,?) ON CONFLICT(thread_id,request) DO UPDATE SET project_id=excluded.project_id",
                 params![ctx.thread, request, id],
             )
             .map_err(error)?;

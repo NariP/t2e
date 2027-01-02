@@ -9,12 +9,11 @@ mod bot_calls;
 mod bot_consult;
 mod bot_handoff;
 mod bots;
-mod write_paths;
-pub(super) use bots::install_profiles;
 mod briefing;
 mod browser;
 mod browser_control;
 mod chrome;
+mod code_graph;
 pub mod connector_drafts;
 mod connectors;
 mod conversations;
@@ -32,13 +31,14 @@ mod journal;
 pub(crate) mod login_code;
 pub(super) mod memory;
 mod mobile;
+mod overlay;
 mod panels;
 mod pet;
 mod polish;
+pub use polish::call_with as polish_text_with;
 mod previews;
 pub mod projects;
 mod reads;
-mod reconnect;
 mod releases;
 mod review;
 mod routines;
@@ -47,6 +47,7 @@ mod settings;
 mod skills;
 mod storage;
 mod swarm;
+mod task_changes;
 mod terminals;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
@@ -55,6 +56,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub mod workflows;
+mod write_paths;
 pub(super) type Result<T> = std::result::Result<T, String>;
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -62,7 +64,7 @@ pub enum Effect<'a> {
         thread: &'a str,
         request: &'a str,
         text: &'a str,
-        options: super::Options,
+        options: Box<super::Options>,
     },
     Routines,
     Workflows,
@@ -86,7 +88,7 @@ pub(super) struct Scope {
 }
 fn scope(db: &Connection, thread: &str) -> Result<Scope> {
     db.query_row(
-        "SELECT s.id,s.name,s.org,s.kind='project' FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+        "SELECT s.id,s.name,s.org,s.kind='project' FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
         [thread],
         |r| {
             Ok(Scope {
@@ -153,6 +155,7 @@ pub fn script_context(db: &Connection, thread: &str) -> Result<String> {
 }
 #[derive(serde::Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Declaration {
     pub name: String,
     pub description: String,
@@ -185,6 +188,8 @@ pub fn is_available(name: &str) -> bool {
         .any(|t| t.name == name)
 }
 pub const IN_BRIDGE: [&str; 5] = ["help", "wait", "task_result", "ui_catalog", "approval_plan"];
+pub(crate) const OVERLAY_ACTIONS: &[&str] = &["desktop", "wait", "help"];
+
 pub fn offered() -> Vec<&'static str> {
     let mut names = available();
     names.extend(IN_BRIDGE);
@@ -232,8 +237,10 @@ macro_rules! dispatch {
 }
 dispatch! { ctx, scope, action, args;
     "codemode_batch" => codemode_batch(ctx, args),
-    "sessions" => conversations::sessions(ctx.db, scope, args),
-    "conversation_history" | "session_messages" => conversations::history(ctx.db, scope, ctx.thread, args),
+    "code_map" | "symbol_impact" => code_graph::call(ctx, scope, action, args),
+    "sessions" => conversations::sessions(ctx, scope, args),
+    "message_search" => conversations::message_search(ctx,scope,args),
+    "conversation_history" | "session_messages" => conversations::history(ctx, scope, args),
     "memory_list" => memory::memory_list(ctx, scope, args),
     "memory_save" => memory::memory_save(ctx, scope, args),
     "memory_delete" => memory::memory_delete(ctx, scope, args),
@@ -249,14 +256,17 @@ dispatch! { ctx, scope, action, args;
     "bot_consult" => bot_consult::call(ctx, scope, args),
     "bot_handoff" => bot_handoff::handoff(ctx, scope, args),
     "bot_run" => bot_calls::run_step(ctx, args),
+    "task_changes" => task_changes::call(ctx, scope, args),
     "bot_log" => bot_calls::log(ctx, args),
     "bot_propose" | "bot_remember" | "bot_memory_reset" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
     "swarm_board" => swarm::call(ctx, scope, args),
     "ask_lead" => ask_lead::call(ctx, scope, args),
     "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
     "bot_stop" => bots::stop(ctx, args),
-    "routines" => routines::list(ctx, scope),
+    "bot_settle" => bots::settle(ctx, args),
+    "routines" => routines::list(ctx, scope, args),
     "routine_save" => routines::save(ctx, scope, args),
+    "routine_set_timezone" => routines::set_timezone(ctx, scope, args),
     "routine_manage" => routines::manage(ctx, scope, args),
     "send_session" => conversations::send_session(ctx, scope, args),
     "settings" => settings::call(ctx, args),
@@ -289,7 +299,6 @@ dispatch! { ctx, scope, action, args;
     "open_panel" => panels::open(ctx, scope, args, crate::renderer::terminals::Terminals::shared()),
     "terminal" => terminals::call(ctx, scope, args),
     "session_inquiry" => inquiries::call(ctx, scope, args),
-    "project_reconnect" => reconnect::call(ctx, scope, args),
     "browser" => browser::call(ctx, scope, args),
     "github_connection" => github_connection::call(ctx,scope,args),
     "ask_secret" => login_code::call(ctx,scope,args),
@@ -300,16 +309,53 @@ dispatch! { ctx, scope, action, args;
     "preview_share" => previews::call(ctx, scope, args),
     "project_outputs" => deliverables::call(ctx, scope, args),
     "mutual_review" => review::call(ctx, scope, args),
-    "polish_text" => polish::call(ctx, scope, args),
+    "polish_text" => polish::call(ctx, args),
     "app_update" => releases::call(ctx, args),
     "desktop_pet" => pet::call(ctx, args),
+    "overlay_settings" => overlay::call(ctx, args),
     "start_project" => projects::call(ctx, scope, args),
     "external_sessions" => external::call(ctx, scope, args),
     "inbox_mark" | "inbox_todo" => inbox_manage::call(ctx, scope, action, args),
-    "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, ctx.thread, ctx.read_only, args),
+    "desktop" => desktop(ctx, scope, args),
+}
+fn desktop(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if scope.space == super::model::OVERLAY_SPACE {
+        let said = crate::command_bar::latest_requests(ctx.db, ctx.thread)?;
+        let result = crate::agent_desktop::run_for(
+            ctx.root,
+            &scope.org,
+            ctx.thread,
+            ctx.read_only,
+            args,
+            Some(&said),
+        );
+        crate::command_bar::offer::observe(&scope.org, ctx.thread, &result);
+        crate::command_bar::permission::observe(ctx.thread, &result);
+        crate::command_bar::shortcuts::observe(ctx.thread, args, &result);
+        return result;
+    }
+    crate::agent_desktop::run(ctx.root, &scope.org, ctx.thread, ctx.read_only, args)
+        .map(with_permission_card)
+}
+
+const PERMISSION_CARD: &str = "```t2e-permission\n{\"permission\":\"accessibility\"}\n```";
+const PERMISSION_CARD_INSTRUCTION: &str = "Put the card block in your reply exactly as given.\nThe user opens the Accessibility settings from the card.\nSay what you could not do.\nDo not retry until the user says the permission is on.";
+
+fn with_permission_card(mut result: Value) -> Value {
+    if crate::agent_desktop::permission_denied(&result) {
+        result["card"] = json!(PERMISSION_CARD);
+        result["instruction"] = json!(PERMISSION_CARD_INSTRUCTION);
+    }
+    result
 }
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     let outcome = scope(ctx.db, ctx.thread).and_then(|scope| {
+        if scope.space == super::model::OVERLAY_SPACE && !OVERLAY_ACTIONS.contains(&action) {
+            return Err(format!(
+                "{action} is not available in the Tii Overlay. Actions that work there: {}.",
+                OVERLAY_ACTIONS.join(", ")
+            ));
+        }
         route(ctx, &scope, action, args).unwrap_or_else(|| {
             Err(format!(
                 "{action} is not connected in t2e yet. Actions that work now: {}.",

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { showIn } from "../../integrations/agent-bridge/language.ts";
 import { createOutcomeVerifier } from "../../integrations/agent-bridge/outcome-verifier.ts";
 import { taskOutcome } from "../../integrations/agent-bridge/task-outcome.ts";
 import { launch } from "./fixtures/scripted-run.mjs";
@@ -48,7 +49,7 @@ test("botChat zero-tool direct completion downgrades to inferred without blockin
   const checked = botVerifier.verify(taskOutcome(validCompleted));
   assert.equal(checked.ok, true);
   assert.equal(checked.outcome.evidenceKind, "inferred");
-  assert.match(checked.outcome.caveats[0], /직접 조회 도구/);
+  assert.match(checked.outcome.caveats[0], /no lookup tool was called this turn/);
 
   const projectVerifier = createOutcomeVerifier();
   projectVerifier.configure({ botChat: false, prompt: "Summarize" });
@@ -68,7 +69,7 @@ test("dev server without visual inspection nudges once then passes unconditional
 
   const second = verifier.verify(taskOutcome(validCompleted));
   assert.equal(second.ok, true);
-  assert.deepEqual(second.outcome.caveats, ["브라우저 실화면 미검증"]);
+  assert.deepEqual(second.outcome.caveats, ["The live page was not checked in a browser."]);
 });
 
 test("prompt scope exclusions and rate-limits bypass nudges without hurting usability", () => {
@@ -95,7 +96,9 @@ test("prompt scope exclusions and rate-limits bypass nudges without hurting usab
   limited.observeToolResult({ error: "API rate limit 429" });
   const pass = limited.verify(taskOutcome(validCompleted));
   assert.equal(pass.ok, true);
-  assert.deepEqual(pass.outcome.caveats, ["호출 한도로 변경 후 재조회 생략"]);
+  assert.deepEqual(pass.outcome.caveats, [
+    "Skipped the recheck after the change because of a rate limit.",
+  ]);
 });
 
 test("audio cut truncation in sentence_timing + timeline triggers one nudge then passes with caveat", (t) => {
@@ -138,7 +141,35 @@ test("agent bridge enforces one verification nudge and records caveat on retry",
   const done = await run.done();
   assert.equal(done.status, "completed");
   assert.equal(done.outcome.status, "completed");
-  assert.deepEqual(done.outcome.caveats, ["브라우저 실화면 미검증"]);
+  assert.deepEqual(done.outcome.caveats, ["The live page was not checked in a browser."]);
   const taskCalls = run.records().filter((row) => row.app === "task_result");
   assert.equal(taskCalls.length, 2);
+});
+
+test("English display still honors Korean scope and quota notices", (t) => {
+  t.after(() => showIn(undefined));
+  showIn("en");
+  for (const prompt of ["렌더 금지", "## Do not\n브라우저", "do not render"]) {
+    const check = createOutcomeVerifier();
+    check.configure({ botTask: true, prompt });
+    check.observeEvent({ type: "app_tool", action: "dev_servers", args: { action: "start" } });
+    assert.equal(check.verify(taskOutcome(validCompleted)).ok, true);
+  }
+  for (const prompt of ["재조회 생략", "## Do not\n확인 호출", "skip recheck"]) {
+    const check = createOutcomeVerifier();
+    check.configure({ botTask: true, prompt });
+    check.observeEvent({ type: "app_tool", action: "git", args: { operation: "push" } });
+    assert.equal(check.verify(taskOutcome(validCompleted)).ok, true);
+  }
+  for (const error of ["호출 한도", "quota"]) {
+    const check = createOutcomeVerifier();
+    check.configure({ botTask: true, prompt: "Deploy" });
+    check.observeEvent({ type: "app_tool", action: "deployments", args: { action: "request" } });
+    check.observeToolResult({ error });
+    const result = check.verify(taskOutcome(validCompleted));
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.outcome.caveats, [
+      "Skipped the recheck after the change because of a rate limit.",
+    ]);
+  }
 });

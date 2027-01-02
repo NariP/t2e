@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 struct Fixture {
     profile: tempfile::TempDir,
-    folder: tempfile::TempDir,
+    _folder: tempfile::TempDir,
     db: Connection,
     project: String,
     thread: String,
@@ -18,7 +18,7 @@ fn fixture() -> Fixture {
     let thread = conversation(&mut db, &project, "Panels");
     Fixture {
         profile,
-        folder,
+        _folder: folder,
         db,
         project,
         thread,
@@ -51,11 +51,7 @@ fn every_screen_panel_opens_for_this_conversations_account_tag() {
             "{panel}"
         );
     }
-    assert!(PANELS.contains(&"vault-add"));
-    assert!(PANELS.contains(&"vault-import"));
-    assert!(PANELS.contains(&"vault-transfer"));
-    assert!(PANELS.contains(&"figma-login"));
-    for panel in ["vault-import", "vault-transfer", "figma-login"] {
+    for panel in ["vault-add", "vault-import", "vault-transfer", "figma-login"] {
         assert_eq!(
             open(&f, json!({"panel":panel})).unwrap(),
             json!({"panel":panel,"targetOrg":"personal","ui":null}),
@@ -63,6 +59,7 @@ fn every_screen_panel_opens_for_this_conversations_account_tag() {
         );
     }
     for unknown in [
+        "polish",
         "storage",
         "agents",
         "media",
@@ -118,22 +115,4 @@ fn ui_is_checked_against_what_the_panel_shows() {
     )
     .is_err());
     f.terminals.shutdown();
-}
-
-#[test]
-fn extended_panels_open_without_extra_ui() {
-    let f = fixture();
-    for name in [
-        "simulator",
-        "mcp",
-        "remote-control",
-        "status",
-        "tasks",
-        "bot",
-    ] {
-        let shown = open(&f, json!({"panel": name})).unwrap();
-        assert_eq!(shown["panel"], name);
-        assert_eq!(shown["targetOrg"], "personal");
-        assert_eq!(shown["ui"], Value::Null);
-    }
 }

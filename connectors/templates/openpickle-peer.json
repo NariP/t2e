@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "packageId": "openpickle-peer",
+  "name": "Pickle",
+  "names": {
+    "en": "Pickle",
+    "ko": "피클"
+  },
+  "version": "1.0.0",
+  "kind": "connector",
+  "baseUrl": "stdio://local",
+  "requiresAuth": false,
+  "transport": {
+    "driver": "acp-stdio",
+    "command": "openpickle-acp",
+    "args": [],
+    "trust": "external_untrusted",
+    "capabilities": {
+      "canJoinMeeting": true,
+      "supportsStreaming": true
+    }
+  },
+  "actions": [
+    {
+      "id": "ask",
+      "title": "Ask peer",
+      "operation": "create",
+      "path": "/ask"
+    }
+  ]
+}

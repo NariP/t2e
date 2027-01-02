@@ -1,19 +1,10 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { openApp } from "./app.mjs";
-import { act, dom, folder, models, until } from "./conversation-helpers.mjs";
-import { cleanup } from "./fixture-host.mjs";
+import { act, conversationApp, dom, folder, personalOnly, until } from "./conversation-helpers.mjs";
 
-const organizations = {
-  organizations: [{ id: "personal", name: "Personal", color: "#487b69" }],
-  current: "personal",
-  accounts: [],
-  defaults: [],
-};
 const pixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
   "base64",
@@ -23,26 +14,18 @@ const url = `https://sample-mac.tailnet.invalid/api/preview/${previewId}`;
 
 async function artifacts(t, share) {
   const calls = [];
-  const root = await mkdtemp(join(tmpdir(), "t2e-preview-"));
-  cleanup(t, () => rm(root, { recursive: true, force: true }));
-  const ready = { installed: true, subscription: true };
-  await writeFile(join(root, "fixture-models.json"), JSON.stringify(models));
-  await writeFile(
-    join(root, "fixture-engines.json"),
-    JSON.stringify({ nodeFound: true, claude: ready, codex: ready, gemini: ready }),
-  );
-  const app = await openApp(t, {
-    root,
-    language: "ko",
-    visible: true,
-    sections: { organizations },
-    commands: {
-      preview_create: (args) => {
-        calls.push(["preview_create", { ...args }]);
-        return share(args);
+  const app = await conversationApp(
+    t,
+    { organizations: personalOnly },
+    {
+      commands: {
+        preview_create: (args) => {
+          calls.push(["preview_create", { ...args }]);
+          return share(args);
+        },
       },
     },
-  });
+  );
   const path = await folder(app, "sample-app");
   await writeFile(join(path, "summary.png"), pixel);
   const { id: projectId } = await act(app, { kind: "connectProject", org: "personal", path });

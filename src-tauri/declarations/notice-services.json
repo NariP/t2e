@@ -1,0 +1,42 @@
+[
+  {
+    "id": "slack",
+    "names": { "en": "Slack", "ko": "Slack" },
+    "homeUrl": "https://app.slack.com/",
+    "brandIcon": "slack.png",
+    "channelMessages": true
+  },
+  {
+    "id": "gmail",
+    "names": { "en": "Gmail", "ko": "Gmail" },
+    "homeUrl": "https://mail.google.com/",
+    "noticeLinkPrefix": "https://mail.google.com/mail/u/0/#inbox/",
+    "displayKind": "mail"
+  },
+  {
+    "id": "notion",
+    "names": { "en": "Notion", "ko": "Notion" },
+    "homeUrl": "https://www.notion.so/",
+    "noticeLinkPrefix": "https://www.notion.so/",
+    "brandIcon": "notion.svg"
+  },
+  {
+    "id": "figma",
+    "names": { "en": "Figma", "ko": "Figma" },
+    "homeUrl": "https://www.figma.com/files/",
+    "noticeLinkPrefix": "https://www.figma.com/file/",
+    "brandIcon": "figma.svg"
+  },
+  {
+    "id": "telegram",
+    "names": { "en": "Telegram", "ko": "Telegram" },
+    "homeUrl": "https://web.telegram.org/"
+  },
+  {
+    "id": "calendar",
+    "aliases": ["google-calendar"],
+    "names": { "en": "Calendar", "ko": "캘린더" },
+    "homeUrl": "https://calendar.google.com/",
+    "calendar": true
+  }
+]

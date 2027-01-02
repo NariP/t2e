@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { buildUi as build } from "../../tests/support/ui.mjs";
+import { bundleUi } from "../../tests/support/ui.mjs";
 import { codePlaces } from "../src/lib/code-places.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 
 const task = (id: string, updatedAt: string, projectId = "web") => ({
@@ -31,11 +31,11 @@ const data = {
 } as unknown as Workspace;
 
 test("a project opens its own code and a bot or Today chat offers its own folder, then its newest task, then its projects", () => {
-  assert.deepEqual(codePlaces(data, "web", "direct"), {
+  assert.deepEqual(codePlaces(data, "web", "direct", textFor("ko")), {
     direct: { projectId: "web", sessionId: "direct" },
     places: [],
   });
-  const bot = codePlaces(data, "bot", "chat");
+  const bot = codePlaces(data, "bot", "chat", textFor("ko"));
   assert.equal(bot.direct, null);
   assert.deepEqual(
     bot.places.map((p) => [p.value, p.label]),
@@ -46,30 +46,29 @@ test("a project opens its own code and a bot or Today chat offers its own folder
       ["project:web", "Web"],
     ],
   );
-  assert.equal(codePlaces(data, "bot", "old").places[0]?.value, "session:old");
+  assert.equal(codePlaces(data, "bot", "old", textFor("ko")).places[0]?.value, "session:old");
   assert.deepEqual(
-    codePlaces(data, "today", undefined).places.map((p) => p.projectId),
+    codePlaces(data, "today", undefined, textFor("ko")).places.map((p) => p.projectId),
     ["web", "api", "other"],
   );
   const today = {
     ...data,
     sessions: [{ id: "day", projectId: "today", title: "Day", kind: "", updatedAt: "4" }],
   } as unknown as Workspace;
-  assert.deepEqual(codePlaces(today, "today", "day").places[0], {
+  assert.deepEqual(codePlaces(today, "today", "day", textFor("ko")).places[0], {
     value: "session:day",
     label: "이 대화 폴더",
     sessionId: "day",
     projectId: "today",
   });
+  assert.equal(
+    codePlaces(today, "today", "day", textFor("en")).places[0]?.label,
+    "This chat's folder",
+  );
 });
-
-const src = resolve(import.meta.dirname, "../src");
 async function panelBundle() {
-  return build({
-    stdin: {
-      resolveDir: src,
-      loader: "tsx",
-      contents: `
+  return bundleUi(
+    `
         import { createRoot } from "react-dom/client";
         import { CodeViewPanel } from "./components/code-view/panel";
         import { setCodeViewSession } from "./lib/code-view";
@@ -77,38 +76,36 @@ async function panelBundle() {
         const root = createRoot(document.getElementById("root"));
         window.open = (id) => root.render(<CodeViewPanel projectId={id} />);
       `,
-    },
-    plugins: [
-      {
-        name: "fixture",
-        setup(builder) {
-          builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
-            contents: `
+    {
+      plugins: [
+        {
+          name: "fixture",
+          setup(builder) {
+            builder.onLoad({ filter: /\/lib\/workspace\.ts$/ }, () => ({
+              contents: `
               export const nativeWorkspace = true, remoteWorkspace = false;
               export const call = (name, args) => window.answer(name, args);
             `,
-          }));
-          builder.onLoad({ filter: /\/lib\/bots\.ts$/ }, () => ({
-            contents: "export const useWorkspaceSelect = (select) => select(window.data);",
-          }));
-          builder.onLoad({ filter: /code-view\/editor\.tsx$/ }, () => ({
-            contents: "export default ({ after }) => after;",
-          }));
+            }));
+            builder.onLoad({ filter: /\/lib\/bots\.ts$/ }, () => ({
+              contents: "export const useWorkspaceSelect = (select) => select(window.data);",
+            }));
+            builder.onLoad({ filter: /code-view\/editor\.tsx$/ }, () => ({
+              contents: "export default ({ after }) => after;",
+            }));
+            builder.onLoad({ filter: /code-view\/markdown-view\.tsx$/ }, () => ({
+              contents: "export const MarkdownView = ({ text }) => text;",
+            }));
+          },
         },
-      },
-    ],
-    alias: { "@": src },
-    bundle: true,
-    write: false,
-    jsx: "automatic",
-    loader: { ".css": "empty" },
-    define: { "process.env.NODE_ENV": '"production"' },
-  });
+      ],
+    },
+  );
 }
 
 test("the code panel of a bot chat loads its own folder and stops saying loading after a failure", async (t) => {
   const bundle = await panelBundle();
-  const view = mountDesktop(bundle.outputFiles[0]?.text ?? "", { invoke: async () => null });
+  const view = mountDesktop(bundle, { invoke: async () => null });
   t.after(() => view.close());
   const w = view.doc.defaultView;
   view.doc.documentElement.lang = "ko";
@@ -140,7 +137,7 @@ test("the code panel of a bot chat loads its own folder and stops saying loading
 
 test("a plain folder hides changes, notes truncation and offers Finder for binary files", async (t) => {
   const bundle = await panelBundle();
-  const view = mountDesktop(bundle.outputFiles[0]?.text ?? "", { invoke: async () => null });
+  const view = mountDesktop(bundle, { invoke: async () => null });
   t.after(() => view.close());
   const w = view.doc.defaultView;
   view.doc.documentElement.lang = "ko";
@@ -179,4 +176,24 @@ test("a plain folder hides changes, notes truncation and offers Finder for binar
   button("Finder에서 보기")?.click();
   await view.find(() => revealed.length > 0, "reveal");
   assert.deepEqual(revealed, [["chat", "blob.bin"]]);
+});
+
+test("feature folders prefer the current task or the newest task before the limit", () => {
+  const rows = Array.from({ length: 10 }, (_, i) => ({
+    ...task(`a${i}`, String(i)),
+    featureId: "one",
+    featureBranch: "feat/share",
+  }));
+  const snapshot = { ...data, sessions: [...rows, task("legacy", "0")] } as unknown as Workspace;
+  const places = (id: string) =>
+    codePlaces(snapshot, "bot", id, textFor("en")).places.filter((p) => p.sessionId);
+  assert.deepEqual(
+    places("missing").map((p) => p.sessionId),
+    ["a9", "legacy"],
+  );
+  assert.equal(places("a0")[0]?.label, "Task a0 · feat/share · Web");
+  assert.deepEqual(
+    places("a0").map((p) => p.sessionId),
+    ["a0", "legacy"],
+  );
 });

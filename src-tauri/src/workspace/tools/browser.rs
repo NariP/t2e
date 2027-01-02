@@ -134,22 +134,15 @@ pub(super) fn call_with(
     if matches!(action, "publish" | "choosefile" | "attach" | "upload") {
         return Err("Use connected Chrome for attachments and publication.".into());
     }
-    let read_only_allowed = matches!(
-        action,
-        "list" | "inspect" | "snapshot" | "receipts" | "login_accounts"
-    );
+    let read_only_allowed = matches!(action, "list" | "inspect" | "snapshot" | "login_accounts");
     if ctx.read_only && !read_only_allowed {
         return Err(
-            "This conversation is read-only; it can only list tabs, inspect pages, view receipts, or read saved login labels."
+            "This conversation is read-only; it can only list tabs, inspect pages, or read saved login labels."
                 .into(),
         );
     }
     match action {
         "list" => Ok(json!({"org": org, "tabs": host.list(&org)?})),
-        "receipts" => Ok(json!({
-            "org": org,
-            "receipts": browser::page::receipts(ctx.db, &org)?,
-        })),
         "open" => {
             let raw_url = require_str(args, "url", "Enter url to open in the in-app browser.")?;
             let parsed = browser::web_url(&raw_url)?;
@@ -312,7 +305,7 @@ pub(super) fn call_with(
             Ok(out)
         }
         _ => Err(
-            "Choose action list, open, show, navigate, back, forward, reload, close, inspect, snapshot, receipts, link, button, scroll, search, login_accounts, login_fill, or autofill."
+            "Choose action list, open, show, navigate, back, forward, reload, close, inspect, snapshot, link, button, scroll, search, login_accounts, login_fill, or autofill."
                 .into(),
         ),
     }

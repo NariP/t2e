@@ -2,13 +2,23 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BotAskKind, BotRow } from "./bots";
 import { classifiedPrompt } from "./connector-actions";
 import { type DecisionRow, decisionQuestions } from "./decision-format";
+import { currentText, textError } from "./translation.ts";
 
 import { ORGS, currentOrg, subscribeOrganizations } from "./orgs";
 import type { Provider } from "./providers";
 import type { DecisionRecord, Project, Session } from "./workspace";
 import type { SyncRequest, SyncResponse } from "./workspace-sync";
 
-type Thread = {
+type Thread = Pick<
+  Session,
+  | "featureId"
+  | "featureBranch"
+  | "waitingForFeature"
+  | "leftover"
+  | "settled"
+  | "planId"
+  | "planTitle"
+> & {
   taskParent?: string | null;
   taskRequest?: string | null;
   detailKey?: string;
@@ -60,6 +70,7 @@ type PendingDecision = DecisionRow & {
   options?: {
     repository?: string;
     operation?: unknown;
+    purpose?: unknown;
     presentation?: Session["approvals"][number]["presentation"];
     code?: Session["approvals"][number]["code"];
   } | null;
@@ -83,6 +94,7 @@ type Page = {
     run?: string | null;
     model?: string | null;
     internal?: boolean;
+    notices?: number[] | null;
     reports?: Message["reports"];
     attachments?: Session["messages"][number]["attachments"];
   }[];
@@ -116,6 +128,10 @@ subscribeOrganizations(() => {
   fingerprint = undefined;
 });
 const query = <T>(request: Record<string, unknown>) => invoke<T>("workspace_query", { request });
+function todayName() {
+  const t = currentText();
+  return t("Today", "오늘");
+}
 export function setHiddenBots(rows: string[]) {
   const next = new Set(rows);
   if (next.size === hiddenBots.size && [...next].every((id) => hiddenBots.has(id))) return;
@@ -177,6 +193,13 @@ function session(
   return {
     id: row.id,
     projectId: row.projectId,
+    featureId: row.featureId,
+    featureBranch: row.featureBranch,
+    waitingForFeature: row.waitingForFeature,
+    leftover: row.leftover,
+    settled: row.settled,
+    planId: row.planId,
+    planTitle: row.planTitle,
     title: row.title,
     archived: row.archived,
     provider: row.runner ?? "claude",
@@ -282,6 +305,7 @@ function toApproval(d: PendingDecision): Session["approvals"][number] {
     kind: d.kind,
     ...(classified?.operation ? classified : approvalText(d.kind, d.prompt)),
     ...(d.options?.presentation ? { presentation: d.options.presentation } : {}),
+    ...(d.options?.purpose === "createProject" ? { purpose: "createProject" as const } : {}),
     ...(questions ? { questions } : {}),
   };
 }
@@ -384,11 +408,13 @@ async function readDetail(
       const old = history.messages[index];
       const attachments = row.attachments?.length ? row.attachments : undefined;
       const request = row.request ?? undefined;
+      const notices = row.notices?.length ? row.notices.map(String) : undefined;
       if (
         old?.text === row.text &&
         old.role === row.role &&
         old.request === request &&
         old.internal === row.internal &&
+        JSON.stringify(old.notices) === JSON.stringify(notices) &&
         JSON.stringify(old.reports) === JSON.stringify(row.reports ?? undefined) &&
         JSON.stringify(old.attachments) === JSON.stringify(attachments)
       )
@@ -398,6 +424,7 @@ async function readDetail(
         role: row.role,
         text: row.text,
         internal: row.internal,
+        notices,
         reports: row.reports ?? undefined,
         ...(row.run ? { run: row.run, model: row.model } : {}),
         request,
@@ -504,7 +531,7 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
               t.projectId,
               {
                 id: t.projectId,
-                name: "오늘",
+                name: todayName(),
                 org: t.org || (t.spaceKind === "today" ? "all" : ""),
                 path: "",
                 assistant: t.spaceKind === "today",
@@ -587,6 +614,9 @@ function spaceOwner(space: string) {
 
 export function botOwner(space: string) {
   const owner = spaceOwner(space);
-  if (!owner || !ORGS.some((org) => org.id === owner)) throw Error("이 조직의 봇을 열 수 없어요.");
+  if (!owner || !ORGS.some((org) => org.id === owner))
+    throw textError((t) =>
+      t("This organization's bot can't be opened.", "이 조직의 봇을 열 수 없어요."),
+    );
   return owner;
 }

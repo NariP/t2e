@@ -60,7 +60,7 @@ fn setup(org: &str) -> (tempfile::TempDir, rusqlite::Connection, Scope) {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title,archived) VALUES('th','sp','Main',0)",
+        "INSERT INTO threads(id,space_id,title,archived) VALUES('th','sp','Main',0)",
         [],
     )
     .unwrap();

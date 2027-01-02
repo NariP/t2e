@@ -1,33 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type ListReply, readOnce, readSummaries } from "./message-feed";
 
-export type Project = { id: string; name: string; org: string; path: string };
-export type Bot = {
-  id: string;
-  name: string;
-  org: string;
-  memory: string;
-  motion?: boolean;
-  runner?: "claude" | "codex" | "gemini" | null;
-  ask?: string[];
-  status?: string;
-  line?: string;
-  gated?: number;
-};
-export type Conversation = {
-  id: string;
-  title: string;
-  provider?: "claude" | "codex" | "gemini";
-  botId?: string | null;
-  status?: string;
-};
+export type { Bot, Project, ThreadListItem as Conversation } from "@/lib/ipc.generated";
+import type { Bot, Project, ThreadListItem } from "@/lib/ipc.generated";
 export type { Message } from "./message-feed";
 type Request = { kind: string } & Record<string, unknown>;
 const queryReader = () =>
   readOnce((key: string) => invoke("workspace_query", { request: JSON.parse(key) }));
 let reads = queryReader();
 const summaries = readSummaries((key: string, known) =>
-  invoke<ListReply<Conversation | Bot | Project>>("workspace_query", {
+  invoke<ListReply<ThreadListItem | Bot | Project>>("workspace_query", {
     request: JSON.parse(key),
     summary: true,
     known,

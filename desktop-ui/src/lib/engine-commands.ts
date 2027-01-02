@@ -7,13 +7,38 @@ export type EngineCommand = {
 };
 const compact = (s: string) => s.toLowerCase().replace(/[\s_:-]+/g, "");
 const bareInsert = (insert: string) => insert.trim().replace(/^[/\$]/, "");
-function aliases(c: EngineCommand, all: EngineCommand[]) {
-  const short = c.name.split(":").at(-1) ?? c.name;
-  const full = bareInsert(c.insert);
-  const names = [c.name, ...(full ? [full] : [])];
-  if (all.filter((x) => x.enabled && x.name.split(":").at(-1) === short).length === 1)
-    names.push(short);
-  return [...new Set(names.flatMap((n) => [n, n.replace(/-/g, " ")]))];
+const indexes = new WeakMap<
+  readonly EngineCommand[],
+  { aliases: Map<string, EngineCommand>; longest: number }
+>();
+const shortName = (name: string) => name.split(":").at(-1) ?? name;
+function aliasIndex(all: readonly EngineCommand[]) {
+  const cached = indexes.get(all);
+  if (cached) return cached;
+  const counts = new Map<string, number>();
+  for (const c of all) {
+    if (!c.enabled) continue;
+    const short = shortName(c.name);
+    counts.set(short, (counts.get(short) ?? 0) + 1);
+  }
+  const aliases = new Map<string, EngineCommand>();
+  let longest = 0;
+  for (const c of all) {
+    if (!c.enabled) continue;
+    const short = shortName(c.name);
+    const names = [c.name, bareInsert(c.insert)];
+    if (counts.get(short) === 1) names.push(short);
+    for (const name of names) {
+      for (const alias of [name.toLowerCase(), name.toLowerCase().replace(/-/g, " ")])
+        if (alias && !aliases.has(alias)) {
+          aliases.set(alias, c);
+          longest = Math.max(longest, alias.length);
+        }
+    }
+  }
+  const index = { aliases, longest };
+  indexes.set(all, index);
+  return index;
 }
 export function mergeEngineCommands(
   commands: EngineCommand[],
@@ -60,18 +85,16 @@ export function resolveEngineCommand(text: string, all: EngineCommand[]) {
   if (!/^[/\$]/.test(value)) return null;
   const body = value.slice(1);
   const lower = body.toLowerCase();
-  const found = all
-    .filter((c) => c.enabled)
-    .flatMap((c) => aliases(c, all).map((alias) => ({ command: c, alias })))
-    .filter(
-      ({ alias }) => lower === alias.toLowerCase() || lower.startsWith(`${alias.toLowerCase()} `),
-    )
-    .sort((a, b) => b.alias.length - a.alias.length)[0];
-  if (!found) return null;
-  const args = body.slice(found.alias.length).trimStart();
-  return {
-    command: found.command,
-    args,
-    text: found.command.insert.trimEnd() + (args ? ` ${args}` : ""),
-  };
+  const { aliases, longest } = aliasIndex(all);
+  let end = lower.length;
+  if (end > longest) end = lower.lastIndexOf(" ", longest);
+  while (end > 0) {
+    const command = aliases.get(lower.slice(0, end));
+    if (command) {
+      const args = body.slice(end).trimStart();
+      return { command, args, text: command.insert.trimEnd() + (args ? ` ${args}` : "") };
+    }
+    end = lower.lastIndexOf(" ", end - 1);
+  }
+  return null;
 }

@@ -1,0 +1,10 @@
+{
+  "detail_buttons": {
+    "ko": ["자세히", "다음"],
+    "en": ["Show details", "Next", "More details"]
+  },
+  "publish_buttons": {
+    "ko": ["게시"],
+    "en": ["Publish", "Post"]
+  }
+}

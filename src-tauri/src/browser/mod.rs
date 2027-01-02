@@ -76,6 +76,9 @@ pub fn shell_navigation(url: &url::Url, development: bool) -> bool {
             && url.port().is_none())
         || (development && url.origin().ascii_serialization() == "http://127.0.0.1:1431")
 }
+pub fn window_navigation(url: &url::Url, development: bool) -> bool {
+    shell_navigation(url, development) || crate::organizations::pages::is_address(url)
+}
 fn safari_version() -> Option<String> {
     plist::Value::from_file("/Applications/Safari.app/Contents/Info.plist")
         .ok()?

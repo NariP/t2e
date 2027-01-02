@@ -31,12 +31,16 @@ export function cacheRate(usage: unknown): number | null {
   const input = number(source.inputTokens);
   return cached !== null && input ? Math.min(100, Math.round((cached / input) * 100)) : null;
 }
-export function isCompacting(session?: Session) {
-  if (!session || !["running", "waiting", "queued"].includes(session.status)) return false;
-  return (
-    [...session.activities]
-      .reverse()
-      .find((a) => a.detail === "t2e:compaction:start" || a.detail === "t2e:compaction:end")
-      ?.detail === "t2e:compaction:start"
-  );
+export function isCompacting(
+  session?: Partial<Pick<Session, "activities" | "status">> & { compacting?: boolean },
+) {
+  if (session?.compacting !== undefined) return session.compacting;
+  if (!session?.activities || !["running", "waiting", "queued"].includes(session.status ?? ""))
+    return false;
+  for (let i = session.activities.length - 1; i >= 0; i--) {
+    const detail = session.activities[i]?.detail;
+    if (detail === "t2e:compaction:start") return true;
+    if (detail === "t2e:compaction:end") return false;
+  }
+  return false;
 }

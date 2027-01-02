@@ -1,9 +1,22 @@
+import profiles from "../../../src-tauri/declarations/inbox-profiles.json" with { type: "json" };
 import type { Notice, NotificationSource } from "./inbox-store";
+import { noticeService } from "./notice-services.ts";
+
+export const inboxProfiles = Object.values(profiles);
+
+type InboxProfile = (typeof inboxProfiles)[number] & { requiredReadAction?: string };
+
+export function inboxProfile(service: string): InboxProfile {
+  const id = Object.hasOwn(profiles, service) ? service : noticeService(service)?.id;
+  return id && Object.hasOwn(profiles, id)
+    ? profiles[id as keyof typeof profiles]
+    : profiles.generic;
+}
 
 export type TalkBucket = "reply_important" | "reply" | "fyi" | "low";
 export function talkBucket(n: Pick<Notice, "service" | "classification">): TalkBucket | undefined {
   const c = n.classification;
-  return n.service === "slack" &&
+  return inboxProfile(n.service).mode === "talk" &&
     c &&
     typeof c.score === "number" &&
     ["reply_important", "reply", "fyi", "low"].includes(c.label)
@@ -17,11 +30,14 @@ export function isTodayUnread(n: Notice, sources: NotificationSource[]) {
   if (n.classification?.rule) return n.classification.label === "important";
   const bucket = talkBucket(n);
   if (bucket) return bucket !== "low";
-  if (n.service !== "gmail") return n.important;
+  if (inboxProfile(n.service).mode !== "mail") return n.important;
   const label = n.classification?.label;
   if (label === "promotion" || label === "spam") return false;
   const official = sources.some(
-    (s) => s.id === n.sourceId && s.service === "gmail" && s.keepClassifiedMail === true,
+    (s) =>
+      s.id === n.sourceId &&
+      inboxProfile(s.service).mode === "mail" &&
+      s.keepClassifiedMail === true,
   );
   if (official) return label === "important" || label === "normal" || label === "service_impact";
   if (label === "service_impact") return n.summary?.status === "ready";

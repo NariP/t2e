@@ -1,15 +1,64 @@
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
-    io::Read,
+    cell::RefCell,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
-static SNAPSHOTS: Mutex<Option<HashMap<String, HashSet<String>>>> = Mutex::new(None);
+mod act;
+mod action;
+mod daemon;
+mod files;
+mod held;
+mod observation;
+mod request;
+mod script;
+mod send_check;
+mod session;
+mod words;
+
+use action::Action;
+use request::Request;
+use session::NamespaceData;
+
+const MAX_STDOUT_BYTES: usize = 4_194_304;
+const PROCESS_TIMEOUT: Duration = Duration::from_secs(35);
+pub const ACCESSIBILITY_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+const ACCESSIBILITY_GUIDANCE: &str =
+    "Enable T2E in System Settings -> Privacy & Security -> Accessibility.";
+const TOOL_MISSING: &str = "The Mac app control tool is missing from the app. Rebuild the app.";
 static BINARY: OnceLock<PathBuf> = OnceLock::new();
+static ACTING: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
+
+struct Acting;
+
+impl Acting {
+    fn begin() -> Self {
+        if let Ok(mut acting) = ACTING.lock() {
+            acting.0 += 1;
+        }
+        Self
+    }
+}
+
+impl Drop for Acting {
+    fn drop(&mut self) {
+        if let Ok(mut acting) = ACTING.lock() {
+            *acting = (acting.0.saturating_sub(1), Some(Instant::now()));
+        }
+    }
+}
+
+pub(crate) fn acted_within(limit: Duration) -> bool {
+    ACTING
+        .lock()
+        .is_ok_and(|acting| acting.0 > 0 || acting.1.is_some_and(|end| end.elapsed() <= limit))
+}
+
+type Call<'a> = dyn Fn(&[String]) -> Value + 'a;
 
 pub fn use_binary(path: PathBuf) {
     let _ = BINARY.set(path);
@@ -19,228 +68,22 @@ fn binary() -> Result<&'static Path, String> {
         .get()
         .map(PathBuf::as_path)
         .filter(|path| path.is_file())
-        .ok_or_else(|| "Mac 앱 제어 도구가 앱에 없어요. 앱을 다시 빌드해 주세요.".into())
+        .ok_or_else(|| TOOL_MISSING.into())
 }
 
-fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
-    v[key]
-        .as_str()
-        .filter(|s| !s.is_empty() && !s.contains('\0'))
-        .ok_or_else(|| format!("{key} 값이 필요해요."))
-}
-fn observe(action: &str) -> bool {
-    ["status", "list_apps", "list_windows", "snapshot", "get"].contains(&action)
-}
-fn app_name(v: &Value) -> Result<&str, String> {
-    let name = field(v, "app")?;
-    if name.len() > 160
-        || name.starts_with('-')
-        || name.contains('/')
-        || name.chars().any(char::is_control)
-    {
-        return Err("앱 이름을 확인해 주세요.".into());
-    }
-    let lowered = name.to_lowercase();
-    if [
-        "securityagent",
-        "keychain access",
-        "passwords",
-        "system settings",
-        "system preferences",
-        "키체인 접근",
-        "암호",
-        "시스템 설정",
-        "t2e",
-        "티투이",
-        "app.t2e.desktop",
-        "t2e.dev",
-        "app.t2e.desktop.dev",
-    ]
-    .contains(&lowered.as_str())
-    {
-        return Err("보안 설정과 비밀번호 승인은 직접 처리해 주세요.".into());
-    }
-    Ok(name)
-}
-fn reference(v: &Value, refs: &HashSet<String>) -> Result<String, String> {
-    let r = field(v, "ref")?;
-    if !refs.contains(r) {
-        return Err("이 대화에서 새 snapshot을 읽고 반환된 ref를 사용해 주세요.".into());
-    }
-    Ok(r.into())
-}
-fn arguments(v: &Value, readonly: bool, refs: &HashSet<String>) -> Result<Vec<String>, String> {
-    let action = v["action"].as_str().unwrap_or("status");
-    if v.as_object().is_none_or(|o| {
-        o.keys().any(|k| {
-            ![
-                "action",
-                "app",
-                "windowId",
-                "ref",
-                "text",
-                "property",
-                "direction",
-                "amount",
-                "surface",
-                "depth",
-                "skeleton",
-            ]
-            .contains(&k.as_str())
-        })
-    }) {
-        return Err("지원하지 않는 앱 제어 옵션입니다.".into());
-    }
-    if readonly && !observe(action) {
-        return Err("읽기 전용 대화에서는 Mac 앱을 조작할 수 없어요.".into());
-    }
-    let mut out = Vec::new();
-    match action {
-        "status" => out.push("status".into()),
-        "list_apps" => out.push("list-apps".into()),
-        "list_windows" => out.extend(["list-windows".into(), format!("--app={}", app_name(v)?)]),
-        "snapshot" => {
-            out.extend([
-                "snapshot".into(),
-                format!("--app={}", app_name(v)?),
-                "--compact".into(),
-                "--timeout-ms=8000".into(),
-            ]);
-            if let Some(id) = v["windowId"].as_str() {
-                if !id
-                    .strip_prefix("w-")
-                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                {
-                    return Err("list_windows에서 반환된 windowId를 사용하세요.".into());
-                }
-                out.push(format!("--window-id={id}"));
-            }
-            let depth = v["depth"].as_u64().unwrap_or(12);
-            if !(1..=25).contains(&depth) {
-                return Err("depth는 1~25입니다.".into());
-            }
-            out.push(format!("--max-depth={depth}"));
-            let surface = v["surface"].as_str().unwrap_or("window");
-            if !["window", "menu", "menubar", "sheet", "popover", "alert"].contains(&surface) {
-                return Err("지원하지 않는 화면 종류입니다.".into());
-            }
-            out.push(format!("--surface={surface}"));
-            if v["skeleton"].as_bool().unwrap_or(false) {
-                if surface != "window" {
-                    return Err("메뉴와 대화상자는 skeleton을 사용하지 마세요.".into());
-                }
-                out.push("--skeleton".into());
-            }
-        }
-        "get" => {
-            let property = v["property"].as_str().unwrap_or("text");
-            if !["text", "value", "title", "bounds", "role", "states"].contains(&property) {
-                return Err("지원하지 않는 속성입니다.".into());
-            }
-            out.extend([
-                "get".into(),
-                reference(v, refs)?,
-                format!("--property={property}"),
-            ]);
-        }
-        "click" | "check" | "uncheck" | "expand" | "collapse" => out.extend([
-            action.into(),
-            reference(v, refs)?,
-            "--timeout-ms=5000".into(),
-        ]),
-        "set_value" | "type" | "select" => {
-            let text = field(v, "text")?;
-            if text.len() > 6000 {
-                return Err("입력은 6000바이트 이하로 제한돼요.".into());
-            }
-            out.extend([
-                if action == "set_value" {
-                    "set-value"
-                } else {
-                    action
-                }
-                .into(),
-                "--timeout-ms=5000".into(),
-                "--".into(),
-                reference(v, refs)?,
-                text.into(),
-            ]);
-        }
-        "scroll" => {
-            let direction = v["direction"].as_str().unwrap_or("down");
-            if !["up", "down", "left", "right"].contains(&direction) {
-                return Err("스크롤 방향 오류".into());
-            }
-            let amount = v["amount"].as_u64().unwrap_or(3);
-            if !(1..=20).contains(&amount) {
-                return Err("스크롤 양은 1~20입니다.".into());
-            }
-            out.extend([
-                "scroll".into(),
-                reference(v, refs)?,
-                format!("--direction={direction}"),
-                format!("--amount={amount}"),
-                "--timeout-ms=5000".into(),
-            ]);
-        }
-        _ => return Err("지원하지 않는 Mac 앱 제어 동작입니다.".into()),
-    }
-    Ok(out)
-}
-fn collect_refs(v: &Value, refs: &mut HashSet<String>) {
-    match v {
-        Value::Object(o) => {
-            if let Some(r) = o.get("ref_id").and_then(Value::as_str) {
-                if r.starts_with('@') && r.len() < 100 {
-                    refs.insert(r.into());
-                }
-            }
-            for value in o.values() {
-                collect_refs(value, refs)
-            }
-        }
-        Value::Array(a) => {
-            for value in a {
-                collect_refs(value, refs)
-            }
-        }
-        _ => {}
-    }
-}
-fn annotate_snapshot(value: &mut Value) {
-    if value["ok"] != true {
-        return;
-    }
-    let data = &mut value["data"];
-    let root_only = data["tree"]["role"] == "window"
-        && data["tree"]["children"]
-            .as_array()
-            .is_none_or(Vec::is_empty)
-        && data["ref_count"].as_u64() == Some(0);
-    if root_only {
-        data["complete"] = json!(false);
-        data["observation"] = json!({"status":"root_only","guidance":"창 제목만 읽혔어요. 앱에 버튼이 없거나 조작할 수 없다는 뜻은 아니에요. list_windows로 대상 창을 확인하고, 실제로 열린 sheet·popover·menu가 있으면 그 surface를 읽으세요. 같은 창을 반복 조회하거나 depth만 늘리지 마세요. 읽기 실패가 계속되면 확인한 제한을 설명하고 가능한 다른 작업 경로를 사용하세요. 포커스를 빼앗는 입력으로 자동 전환하지 마세요."});
-    } else if data["complete"] == false {
-        data["observation"] = json!({"status":"partial","guidance":"화면 일부만 읽었어요. 반환되지 않은 대상이 없다고 단정하지 말고 필요한 창이나 surface를 좁혀 확인하세요."});
-    }
-}
-pub(crate) fn invoke(
-    binary: &Path,
-    root: &Path,
-    namespace: &str,
-    args: &[String],
-) -> Result<Value, String> {
+fn desktop_command(binary: &Path, root: &Path, namespace: &str) -> Result<Command, String> {
     use std::os::unix::fs::PermissionsExt;
     let dir = root.join("agent-desktop");
     if dir
         .symlink_metadata()
         .is_ok_and(|m| m.file_type().is_symlink())
     {
-        return Err("앱 제어 저장 경로 오류".into());
+        return Err("The app control storage path is a symbolic link.".into());
     }
-    std::fs::create_dir_all(&dir).map_err(|_| "앱 제어 저장 폴더 오류")?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|_| "The app control storage folder couldn't be created.")?;
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|_| "앱 제어 저장 권한 오류")?;
+        .map_err(|_| "The app control storage folder permissions couldn't be set.")?;
     let mut command = Command::new(binary);
     for key in [
         "AGENT_DESKTOP_SESSION",
@@ -249,43 +92,176 @@ pub(crate) fn invoke(
     ] {
         command.env_remove(key);
     }
-    let mut child = command
+    command
         .env("AGENT_DESKTOP_HOME", &dir)
         .arg("--session")
-        .arg(namespace)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Mac 앱 제어 도구를 실행하지 못했어요.")?;
-    let stdout = child.stdout.take().unwrap();
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.take(1_048_577).read_to_end(&mut bytes);
-        bytes
-    });
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let timed_out = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break false,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break true;
+        .arg(namespace);
+    Ok(command)
+}
+
+fn invoke(
+    binary: &Path,
+    root: &Path,
+    namespace: &str,
+    args: &[String],
+    deadline: Instant,
+) -> Result<Value, String> {
+    if Instant::now() >= deadline {
+        return Ok(unknown_result());
+    }
+    let mut command = desktop_command(binary, root, namespace)?;
+    let ran = crate::process_guard::run_until(command.args(args), MAX_STDOUT_BYTES + 1, &|| {
+        Instant::now() >= deadline
+    })
+    .map_err(|_| "The Mac app control tool couldn't run.")?;
+    if ran.status.is_none() || ran.stdout.len() > MAX_STDOUT_BYTES {
+        return Ok(unknown_result());
+    }
+    Ok(serde_json::from_slice::<Value>(&ran.stdout)
+        .ok()
+        .filter(|value| value["ok"].is_boolean())
+        .unwrap_or_else(unknown_result))
+}
+
+fn unknown_result() -> Value {
+    json!({"ok":false,"error":{
+        "code":"UNKNOWN_RESULT",
+        "message":"The app control result is unknown.\nRead the current state again to check.\nDo not retry automatically.",
+        "disposition":{"delivery":"unknown","retry":"unsafe"}
+    }})
+}
+
+fn is_denied(value: &Value) -> bool {
+    value["ok"] == false && value["error"]["code"] == "PERM_DENIED"
+}
+
+pub(crate) fn permission_denied(value: &Value) -> bool {
+    is_denied(value) || value.get("postObservation").is_some_and(permission_denied)
+}
+
+fn enrich_permission_error(value: &mut Value) {
+    if is_denied(value) {
+        if let Some(error) = value.get_mut("error").and_then(Value::as_object_mut) {
+            error.insert("settingsUrl".into(), json!(ACCESSIBILITY_SETTINGS_URL));
+            error.insert("guidance".into(), json!(ACCESSIBILITY_GUIDANCE));
+        }
+    }
+    if let Some(post) = value.get_mut("postObservation") {
+        enrich_permission_error(post);
+    }
+}
+
+fn open_accessibility_with(
+    isolated: bool,
+    open: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    if isolated {
+        return Err("System Settings is disabled in isolated profiles".into());
+    }
+    if !open(ACCESSIBILITY_SETTINGS_URL)? {
+        return Err("Could not open Accessibility settings".into());
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn open_accessibility_settings() -> Result<(), String> {
+    let isolated = crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some();
+    open_accessibility_with(isolated, |url| {
+        Command::new("/usr/bin/open")
+            .arg(url)
+            .status()
+            .map(|status| status.success())
+            .map_err(|e| e.to_string())
+    })
+}
+
+fn execute(
+    args: &Value,
+    read_only: bool,
+    state: &mut NamespaceData,
+    now: i64,
+    call: &Call<'_>,
+) -> Result<Value, String> {
+    let mut result = match request::parse(args, read_only, state)? {
+        Request::Read(argv) => {
+            let value = observation::validate_app_response(call(&argv));
+            if observation::lists_no_windows(&argv, &value) {
+                let apps = observation::validate_app_response(call(&["list-apps".to_owned()]));
+                observation::running_without_windows(&argv, &apps).unwrap_or(value)
+            } else {
+                value
             }
         }
+        Request::Get(argv, offset, max_chars) => {
+            let mut value = observation::validate_app_response(call(&argv));
+            observation::paginate_get(&mut value, offset, max_chars);
+            value
+        }
+        Request::Snapshot(snapshot, scope) => {
+            let value = observation::prepare_snapshot(call(&snapshot.argv()));
+            if value["ok"] == true {
+                state.register(&value["data"]["tree"], scope.observed(&value["data"]));
+            }
+            value
+        }
+        Request::Launch {
+            argv,
+            snapshot,
+            mut scope,
+        } => {
+            let since = now - 1;
+            let raw = call(&argv);
+            let delivered = raw["ok"] == true;
+            let mut launched = observation::validate_app_response(raw);
+            launched["actionExecuted"] = json!(delivered);
+            if !launched["data"]["window"].is_object() {
+                let apps = observation::validate_app_response(call(&["list-apps".to_owned()]));
+                let started = observation::started_since(&apps, since);
+                if !started.is_empty() {
+                    launched["startedApps"] = json!(started);
+                    launched["guidance"] = json!(observation::STARTED_GUIDANCE);
+                }
+            }
+            if delivered {
+                state.clear();
+            }
+            let opened = launched["ok"] == true && launched["data"]["window"].is_object();
+            if let Some(snapshot) = snapshot.filter(|_| opened) {
+                scope.window_id = launched["data"]["window"]["id"]
+                    .as_str()
+                    .filter(|id| request::valid_window(id))
+                    .map(str::to_owned);
+                let snapshot = if scope.window_id.is_some() {
+                    request::Snapshot::new(&scope, args, None)?
+                } else {
+                    snapshot
+                };
+                let (observed, actual_scope) =
+                    act::observation_result(call(&snapshot.argv()), &scope, &snapshot, None);
+                if let Some(actual_scope) = actual_scope {
+                    state.register(&observed["tree"], actual_scope);
+                }
+                launched["postObservation"] = observed;
+            }
+            launched
+        }
+        Request::Change(change) => {
+            let action = args["action"].as_str().expect("mutation has an action");
+            let outcome = act::run_action(action, change, args, call)?;
+            if outcome.invalidate_refs {
+                state.clear();
+            }
+            if let Some(scope) = outcome.observed_scope {
+                state.register(&outcome.response["postObservation"]["tree"], scope);
+            }
+            outcome.response
+        }
     };
-    let bytes = reader.join().map_err(|_| "앱 제어 응답 읽기 오류")?;
-    if timed_out || bytes.len() > 1_048_576 {
-        return Ok(
-            json!({"ok":false,"error":{"code":"UNKNOWN_RESULT","message":"시간 또는 출력 한도를 초과했어요. 상태를 새로 읽고 확인하세요. 자동 재시도하지 않습니다.","disposition":{"delivery":"unknown","retry":"unsafe"}}}),
-        );
-    }
-    serde_json::from_slice(&bytes)
-        .map_err(|_| "앱 제어 응답 형식 오류. 자동 재시도하지 마세요.".into())
+    enrich_permission_error(&mut result);
+    Ok(result)
 }
+
 pub fn run(
     root: &Path,
     org: &str,
@@ -293,115 +269,208 @@ pub fn run(
     read_only: bool,
     args: &Value,
 ) -> Result<Value, String> {
+    run_for(root, org, thread, read_only, args, None)
+}
+
+pub(crate) fn run_for(
+    root: &Path,
+    org: &str,
+    thread: &str,
+    read_only: bool,
+    args: &Value,
+    said: Option<&[String]>,
+) -> Result<Value, String> {
+    let _acting = Acting::begin();
+    let action = Action::of(args);
+    if matches!(action, Some(Action::Find | Action::Open)) {
+        let request = said.map(|said| said.first().map_or("", String::as_str));
+        return files::run(read_only, args, request);
+    }
+    if action == Some(Action::Run) {
+        let script = script::parse(read_only, args)?;
+        if let Some(said) = said.filter(|_| words::reach(script.text).is_some()) {
+            let asked = connected(root, org, thread, &Value::Null, &mut |state, call| {
+                Ok(send_check::script(args, said, state, call)?.unwrap_or_else(|| json!({})))
+            })?;
+            if asked["command"].is_string() {
+                return Ok(asked);
+            }
+        }
+        return script::run(read_only, args);
+    }
+    let now = crate::clock::now();
+    connected(root, org, thread, args, &mut |state, call| {
+        checked(args, read_only, said, state, now, call)
+    })
+}
+
+fn checked(
+    args: &Value,
+    read_only: bool,
+    said: Option<&[String]>,
+    state: &mut NamespaceData,
+    now: i64,
+    call: &Call<'_>,
+) -> Result<Value, String> {
+    let Some(said) = said else {
+        return execute(args, read_only, state, now, call);
+    };
+    request::parse(args, read_only, state)?;
+    if let Some(asked) = send_check::guard(args, said, state, call)? {
+        return Ok(asked);
+    }
+    let typing = send_check::typing(args, state);
+    let result = execute(args, read_only, state, now, call)?;
+    if let Some(draft) = typing {
+        state.sending.typed(draft, args, &result, said);
+    }
+    Ok(result)
+}
+
+fn send_held(root: &Path, org: &str, thread: &str, body: &str) -> Result<(), NotRun> {
+    let _acting = Acting::begin();
+    let now = crate::clock::now();
+    let mut sent = Err(NotRun::Changed);
+    connected(root, org, thread, &Value::Null, &mut |state, call| {
+        sent = release(body, state, now, call, &|args| script::run(false, args));
+        Ok(json!({}))
+    })
+    .map_err(|error| NotRun::Failed(Snag::of_error(&error)))?;
+    sent
+}
+
+type RunScript<'a> = dyn Fn(&Value) -> Result<Value, String> + 'a;
+
+fn release(
+    body: &str,
+    state: &mut NamespaceData,
+    now: i64,
+    call: &Call<'_>,
+    run_script: &RunScript<'_>,
+) -> Result<(), NotRun> {
+    let mut sending = std::mem::take(&mut state.sending);
+    let held = sending.release(body, call);
+    state.sending = sending;
+    let held = held?;
+    if Action::of(&held) == Some(Action::Run) {
+        let done = run_script(&held).map_err(|error| NotRun::Failed(Snag::of_error(&error)))?;
+        if done["ok"] == true {
+            return Ok(());
+        }
+        return Err(NotRun::Failed(Snag::Unexplained));
+    }
+    let result = execute(&held, false, state, now, call).map_err(|_| NotRun::Changed)?;
+    if result["actionExecuted"] == true {
+        return Ok(());
+    }
+    Err(NotRun::Failed(Snag::of_code(
+        result["error"]["code"].as_str().unwrap_or_default(),
+    )))
+}
+
+type Work<'a> = dyn FnMut(&mut NamespaceData, &Call<'_>) -> Result<Value, String> + 'a;
+
+fn connected(
+    root: &Path,
+    org: &str,
+    thread: &str,
+    args: &Value,
+    work: &mut Work<'_>,
+) -> Result<Value, String> {
     let binary = binary()?;
-    let namespace = crate::sha256_hex(format!("{org}:{thread}").as_bytes());
-    let mut guard = SNAPSHOTS
-        .try_lock()
-        .map_err(|_| "다른 Mac 앱 제어 요청이 진행 중이에요.")?;
-    let refs = guard
-        .get_or_insert_with(HashMap::new)
-        .entry(namespace.clone())
-        .or_default();
-    let action = args["action"].as_str().unwrap_or("status");
-    let argv = arguments(args, read_only, refs)?;
-    if action == "snapshot" {
-        refs.clear();
-    }
-    let mut result = invoke(binary, root, &namespace, &argv);
-    if action == "snapshot" {
-        if let Ok(value) = &mut result {
-            annotate_snapshot(value);
+    session::with_namespace(root, org, thread, |namespace, state| {
+        let deadline = Instant::now() + PROCESS_TIMEOUT;
+        let watch_app = args["ref"]
+            .as_str()
+            .and_then(|r| state.scope(r).ok())
+            .map(|scope| scope.app_target().to_owned());
+        let transport = RefCell::new((
+            state.daemon.take(),
+            std::mem::take(&mut state.pending_events),
+        ));
+        let mut result = work(state, &|argv| {
+            if argv
+                .first()
+                .is_some_and(|arg| arg == "launch" || arg == request::HEADED)
+            {
+                return invoke(binary, root, namespace, argv, deadline)
+                    .unwrap_or_else(|_| unknown_result());
+            }
+            let mut transport = transport.borrow_mut();
+            let (value, events) = daemon::Daemon::request(
+                &mut transport.0,
+                binary,
+                root,
+                namespace,
+                argv,
+                watch_app.as_deref(),
+                deadline,
+            );
+            session::append_events(&mut transport.1, events);
+            value
+        });
+        (state.daemon, state.pending_events) = transport.into_inner();
+        if let Ok(result) = &mut result {
+            result["eventsSinceLastCall"] = json!(std::mem::take(&mut state.pending_events));
         }
+        result
+    })
+}
+
+pub(crate) use action::Action as DesktopAction;
+pub(crate) use files::suggested;
+pub(crate) use held::{Held, NotRun, Snag};
+pub(crate) use request::{is_blocked_app, permit};
+pub(crate) use words::{composed, letters, spaceless};
+
+pub(crate) fn front_window_id(
+    root: &Path,
+    source: &crate::command_bar::FrontWindow,
+) -> Option<String> {
+    if source.window_title.is_empty() || is_blocked_app(&source.app_name, &source.bundle_id) {
+        return None;
     }
-    if !observe(action) {
-        refs.clear();
+    let app = if source.bundle_id.is_empty() {
+        &source.app_name
+    } else {
+        &source.bundle_id
+    };
+    let value = invoke(
+        binary().ok()?,
+        root,
+        "command-bar-capture",
+        &["list-windows".into(), format!("--app={app}")],
+        Instant::now() + Duration::from_secs(2),
+    )
+    .ok()?;
+    match_front_window(&value["data"], source)
+}
+
+fn match_front_window(windows: &Value, source: &crate::command_bar::FrontWindow) -> Option<String> {
+    let mut matches = windows.as_array()?.iter().filter(|window| {
+        window["pid"].as_i64() == Some(i64::from(source.pid))
+            && window["title"]
+                .as_str()
+                .is_some_and(|title| title.chars().take(160).eq(source.window_title.chars()))
+    });
+    let row = matches.next()?;
+    if matches.next().is_some() {
+        return None;
     }
-    if let Ok(value) = &result {
-        if action == "snapshot" && value["ok"] == true {
-            collect_refs(&value["data"], refs);
-        }
+    let id = row["id"].as_str()?;
+    id.strip_prefix("w-")
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))?;
+    Some(id.into())
+}
+
+pub(crate) fn clear_thread(db_path: Option<&str>, thread: &str) {
+    if let Some(root) = db_path.and_then(|file| Path::new(file).parent()) {
+        session::clear_thread(root, thread);
     }
-    result
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn refuses_unknown_refs_extra_flags_and_readonly_mutation() {
-        let empty = HashSet::new();
-        assert!(arguments(&json!({"action":"click","ref":"@a:e1"}), false, &empty).is_err());
-        let refs = HashSet::from(["@a:e1".into()]);
-        assert!(arguments(&json!({"action":"click","ref":"@a:e1"}), true, &refs).is_err());
-        assert!(arguments(&json!({"action":"status","headed":true}), false, &refs).is_err());
-        assert!(arguments(
-            &json!({"action":"snapshot","app":"SecurityAgent"}),
-            false,
-            &refs
-        )
-        .is_err());
-        assert!(arguments(&json!({"action":"snapshot","app":"--headed"}), false, &refs).is_err());
-        for blocked in [
-            "t2e",
-            "T2E",
-            "티투이",
-            "app.t2e.desktop",
-            "t2e.dev",
-            "t2e.Dev",
-            "app.t2e.desktop.dev",
-        ] {
-            assert!(
-                arguments(&json!({"action":"snapshot","app":blocked}), false, &refs).is_err(),
-                "{blocked}"
-            );
-            assert!(
-                arguments(
-                    &json!({"action":"list_windows","app":blocked}),
-                    false,
-                    &refs
-                )
-                .is_err(),
-                "{blocked}"
-            );
-        }
-    }
-    #[test]
-    fn text_stays_a_single_literal_argument() {
-        let refs = HashSet::from(["@a:e1".into()]);
-        let text = "--headed $(touch /tmp/never) `no`";
-        let args = arguments(
-            &json!({"action":"set_value","ref":"@a:e1","text":text}),
-            false,
-            &refs,
-        )
-        .unwrap();
-        assert_eq!(&args[2..], &["--", "@a:e1", text]);
-    }
-    #[test]
-    fn only_refs_from_snapshot_are_registered() {
-        let mut refs = HashSet::new();
-        collect_refs(
-            &json!({"nodes":[{"ref_id":"@s123:e2","text":"@fake:e1"},{"ref_id":"bad"}]}),
-            &mut refs,
-        );
-        assert_eq!(refs, HashSet::from(["@s123:e2".into()]));
-    }
-    #[test]
-    fn root_only_is_unknown_but_static_content_and_native_errors_are_preserved() {
-        let mut root = json!({"ok":true,"data":{"complete":true,"ref_count":0,"tree":{"role":"window","name":"Any app"}}});
-        annotate_snapshot(&mut root);
-        assert_eq!(root["data"]["complete"], false);
-        assert_eq!(root["data"]["observation"]["status"], "root_only");
-        let mut content = json!({"ok":true,"data":{"complete":true,"ref_count":0,"tree":{"role":"window","children":[{"role":"text","name":"Read only content"}]}}});
-        let original = content.clone();
-        annotate_snapshot(&mut content);
-        assert_eq!(content, original);
-        let mut denied = json!({"ok":false,"error":{"code":"PERM_DENIED"}});
-        let original = denied.clone();
-        annotate_snapshot(&mut denied);
-        assert_eq!(denied, original);
-        let mut partial = json!({"ok":true,"data":{"complete":false,"ref_count":1,"tree":{"role":"window","children":[{"role":"button","ref_id":"@s:e1"}]}}});
-        annotate_snapshot(&mut partial);
-        assert_eq!(partial["data"]["observation"]["status"], "partial");
-    }
-}
+mod tests;
+
+#[cfg(test)]
+use std::process::Stdio;

@@ -1,41 +1,16 @@
-use rusqlite::{
-    params, params_from_iter, Connection, OptionalExtension, Params, ToSql, TransactionBehavior,
-};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
 pub const TTL: i64 = 30 * 24 * 60 * 60;
 use crate::err;
 pub fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
+    crate::clock::now()
 }
 pub(super) fn hash(secret: &str) -> String {
     crate::sha256_hex(secret.as_bytes())
-}
-pub(super) fn schema(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS remote_devices(id TEXT PRIMARY KEY,digest TEXT NOT NULL UNIQUE,name TEXT NOT NULL,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL);").map_err(err)?;
-    let migrated: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('remote_codes') WHERE name='attempts')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(err)?;
-    if !migrated {
-        db.execute(
-            "ALTER TABLE remote_codes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
-            [],
-        )
-        .map_err(err)?;
-    }
-    Ok(())
 }
 fn encode_orgs(orgs: &[String]) -> Result<String> {
     if orgs.is_empty()
@@ -73,27 +48,6 @@ pub(super) fn visible_orgs(db: &Connection, raw: &str) -> Vec<String> {
     orgs
 }
 
-pub(super) fn allows(db: &Connection, raw: &str, org: &str) -> bool {
-    decode_orgs(raw).iter().any(|id| id == org) && visible(db, org)
-}
-
-pub(super) fn placeholders(orgs: &[String], first: usize) -> String {
-    (first..first + orgs.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-pub(super) fn scoped_params<'a, const N: usize>(
-    args: [&'a dyn ToSql; N],
-    orgs: &'a [String],
-) -> impl Params + 'a {
-    params_from_iter(
-        args.into_iter()
-            .chain(orgs.iter().map(|org| org as &dyn ToSql)),
-    )
-}
-
 #[cfg(test)]
 pub fn issue(db: &mut Connection, org: &str, writable: bool, time: i64) -> Result<(String, i64)> {
     issue_many(db, &[org.to_owned()], writable, time)
@@ -106,7 +60,6 @@ pub(super) fn issue_many(
     time: i64,
 ) -> Result<(String, i64)> {
     let encoded = encode_orgs(orgs)?;
-    schema(db)?;
     let code = loop {
         let mut bytes = [0; 4];
         getrandom::getrandom(&mut bytes).map_err(err)?;
@@ -122,7 +75,7 @@ pub(super) fn issue_many(
     tx.execute("DELETE FROM remote_codes WHERE expires<=?1", [time])
         .map_err(err)?;
     let mut stmt = tx
-        .prepare("SELECT digest,org FROM remote_codes")
+        .prepare("SELECT digest,org_ids AS org FROM remote_codes")
         .map_err(err)?;
     let codes = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -137,7 +90,7 @@ pub(super) fn issue_many(
         }
     }
     tx.execute(
-        "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,?,?,?)",
+        "INSERT INTO remote_codes(digest,org_ids,writable,expires) VALUES(?,?,?,?)",
         params![hash(&code), encoded, writable, time + 300],
     )
     .map_err(err)?;
@@ -156,53 +109,30 @@ pub fn pair(db: &mut Connection, code: &str, name: &str, time: i64) -> Result<St
     {
         return Err("Invalid pairing request".into());
     }
-    schema(db)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let key = hash(&code);
-    let matched: Option<(String, bool)> = tx
-        .query_row(
-            "DELETE FROM remote_codes WHERE digest=? AND expires>? RETURNING org,writable",
-            params![key, time],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(err)?;
-    let Some((org, writable)) = matched else {
-        tx.execute(
-            "UPDATE remote_codes SET attempts=attempts+1 WHERE expires>?",
-            [time],
-        )
-        .map_err(err)?;
-        tx.execute(
-            "DELETE FROM remote_codes WHERE attempts>=5 OR expires<=?",
-            [time],
-        )
-        .map_err(err)?;
+    let Some((org, writable)) = take_code(&tx, &code, time)? else {
         tx.commit().map_err(err)?;
         return Err("Invalid or expired code".into());
     };
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    tx.execute(
-        "INSERT INTO remote_devices VALUES(?,?,?,?,?,?)",
-        params![
-            Uuid::new_v4().to_string(),
-            hash(&token),
-            name.trim(),
-            encode_orgs(&decode_orgs(&org))?,
-            writable,
-            time + TTL
-        ],
-    )
-    .map_err(err)?;
+    insert_device(
+        &tx,
+        &hash(&token),
+        name.trim(),
+        &encode_orgs(&decode_orgs(&org))?,
+        writable,
+        time,
+    )?;
     tx.commit().map_err(err)?;
     Ok(token)
 }
 pub fn devices(db: &Connection) -> Result<Value> {
-    schema(db)?;
     let mut stmt = db
-        .prepare("SELECT id,name,org,writable,expires FROM remote_devices ORDER BY name,id")
+        .prepare(
+            "SELECT id,name,org_ids AS org,writable,expires FROM remote_devices ORDER BY name,id",
+        )
         .map_err(err)?;
     let rows = stmt
         .query_map([], |r| {
@@ -219,13 +149,11 @@ pub fn devices(db: &Connection) -> Result<Value> {
     ))
 }
 pub fn revoke(db: &mut Connection, id: &str) -> Result<()> {
-    schema(db)?;
     db.execute("DELETE FROM remote_devices WHERE id=?", [id])
         .map_err(err)?;
     Ok(())
 }
 pub fn pending_code(db: &Connection, now: i64) -> Result<Option<String>> {
-    schema(db)?;
     db.query_row(
         "SELECT digest FROM remote_codes WHERE expires>? ORDER BY rowid DESC LIMIT 1",
         [now],
@@ -235,22 +163,14 @@ pub fn pending_code(db: &Connection, now: i64) -> Result<Option<String>> {
     .map_err(err)
 }
 pub fn invalidate_codes(db: &Connection) -> Result<()> {
-    schema(db)?;
     db.execute("DELETE FROM remote_codes", []).map_err(err)?;
     Ok(())
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
-    ClientRequest {
-        thread: String,
-        id: Uuid,
-        text: String,
-    },
-    ClientResult {
-        id: Uuid,
-    },
     Identity,
+    ScreenPack,
     Today {
         day: String,
     },
@@ -258,8 +178,10 @@ pub enum Command {
     Notices,
     Decisions,
     Answer {
-        thread: String,
-        id: String,
+        #[serde(rename = "sessionId", alias = "thread")]
+        thread_id: String,
+        #[serde(rename = "decisionId", alias = "id")]
+        decision_id: String,
         answer: String,
     },
     MarkRead {
@@ -267,33 +189,33 @@ pub enum Command {
     },
     Threads,
     Read {
-        id: String,
+        #[serde(rename = "sessionId", alias = "id")]
+        thread_id: String,
     },
     Draft {
-        id: String,
+        #[serde(rename = "sessionId", alias = "id")]
+        thread_id: String,
         text: String,
     },
 }
 pub(super) fn require_thread(db: &Connection, orgs: &[String], id: &str) -> Result<String> {
-    let sql = format!(
-        "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space
-        WHERE t.id=?1 AND s.org IN ({}) AND s.connected=1 AND t.archived=0",
-        placeholders(orgs, 2)
-    );
-    db.query_row(&sql, scoped_params([&id], orgs), |r| r.get(0))
+    db.query_row(
+        "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space_id
+        WHERE t.id=?1 AND s.org IN (SELECT value FROM json_each(?2)) AND s.connected=1 AND t.archived=0",
+        params![id, json!(orgs).to_string()],
+        |r| r.get(0),
+    )
         .optional()
         .map_err(err)?
         .ok_or_else(|| "Conversation outside device scope".into())
 }
 
 fn threads(db: &Connection, orgs: &[String]) -> Result<Vec<Value>> {
-    let sql = format!(
-        "SELECT t.id,t.title,s.kind,s.name,s.org FROM threads t JOIN spaces s ON s.id=t.space
-        WHERE s.org IN ({}) AND s.kind!='today' AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250",
-        placeholders(orgs, 1)
-    );
-    let mut stmt = db.prepare(&sql).map_err(err)?;
-    let rows=stmt.query_map(params_from_iter(orgs),|r|Ok(json!({
+    let mut stmt = db.prepare(
+        "SELECT t.id,t.title,s.kind,s.name,s.org FROM threads t JOIN spaces s ON s.id=t.space_id
+        WHERE s.org IN (SELECT value FROM json_each(?1)) AND s.kind!='today' AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250",
+    ).map_err(err)?;
+    let rows=stmt.query_map([json!(orgs).to_string()],|r|Ok(json!({
         "id":r.get::<_,String>(0)?, "title":r.get::<_,String>(1)?, "kind":r.get::<_,String>(2)?,
         "space":r.get::<_,String>(3)?, "organization":r.get::<_,String>(4)?
     }))).map_err(err)?;
@@ -310,9 +232,12 @@ pub(super) fn authenticate(db: &Connection, token: &str, time: i64) -> Result<De
     if token.len() != 64 {
         return Err("Device disconnected".into());
     }
+    authenticate_digest(db, &hash(token), time)
+}
+fn authenticate_digest(db: &Connection, digest: &str, time: i64) -> Result<Device> {
     let (raw,writable,id):(String,bool,String)=db.query_row(
-        "UPDATE remote_devices SET expires=? WHERE digest=? AND expires>? RETURNING org,writable,id",
-        params![time+TTL,hash(token),time],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        "UPDATE remote_devices SET expires=? WHERE digest=? AND expires>? RETURNING org_ids,writable,id",
+        params![time+TTL,digest,time],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional().map_err(err)?.ok_or("Device disconnected")?;
     let orgs = visible_orgs(db, &raw);
     if orgs.is_empty() {
@@ -321,46 +246,39 @@ pub(super) fn authenticate(db: &Connection, token: &str, time: i64) -> Result<De
     Ok(Device { id, orgs, writable })
 }
 pub(super) fn logout(db: &Connection, token: &str) -> Result<()> {
-    schema(db)?;
     db.execute("DELETE FROM remote_devices WHERE digest=?", [hash(token)])
         .map_err(err)?;
     Ok(())
 }
 pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> Result<Value> {
-    schema(db)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let Device {
-        id: device,
-        orgs,
-        writable,
-    } = authenticate(&tx, token, time)?;
-    if !writable && matches!(command, Command::ClientRequest { .. }) {
-        return Err("Read-only device".into());
-    }
+    let Device { orgs, writable, .. } = authenticate(&tx, token, time)?;
     let answered = matches!(&command, Command::Answer { .. });
     let res = match command {
-        Command::ClientResult { id } => super::clients::result(&tx, &orgs, &device, id, time)?,
-        Command::ClientRequest { thread, id, text } => {
-            super::clients::incoming(&tx, &orgs, &device, &thread, id, &text, time)?
-        }
+        Command::ScreenPack => crate::language::Language::for_database(&tx)
+            .phone_pack(true)
+            .unwrap_or(Value::Null),
         Command::Identity => {
-            json!({"organization":orgs.first(),"organizations":orgs,"writable":writable})
+            let language = crate::language::Language::for_database(&tx);
+            let mut row = json!({"organization":orgs.first(),"organizations":orgs,"writable":writable,"language":language.code()});
+            if let Some(pack) = language.phone_pack(false) {
+                row["pack"] = pack;
+            }
+            row
         }
         Command::Today { day } => {
             json!({"writable":writable,"items":super::dashboard::today(&tx,&orgs,&day)?})
         }
         Command::Board => json!({"writable":writable,"items":super::dashboard::board(&tx,&orgs)?}),
         Command::Notices => {
-            crate::inbox::model::setup(&tx)?;
             json!({"writable":writable,"items":super::dashboard::notices(&tx,&orgs)?})
         }
         Command::MarkRead { id } => {
             if !writable {
                 return Err("Read-only device".into());
             }
-            crate::inbox::model::setup(&tx)?;
             super::dashboard::mark_read(&tx, &orgs, id)?
         }
 
@@ -371,12 +289,21 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
             }
             json!({"writable":writable,"items":items})
         }
-        Command::Answer { thread, id, answer } => {
+        Command::Answer {
+            thread_id,
+            decision_id,
+            answer,
+        } => {
             if !writable {
                 return Err("Read-only device".into());
             }
-            require_thread(&tx, &orgs, &thread)?;
-            match crate::workspace::model::decisions::answer_in_tx(&tx, &thread, &id, &answer)? {
+            require_thread(&tx, &orgs, &thread_id)?;
+            match crate::workspace::model::decisions::answer_in_tx(
+                &tx,
+                &thread_id,
+                &decision_id,
+                &answer,
+            )? {
                 crate::workspace::model::decisions::Resolution::Done(value) => value,
                 crate::workspace::model::decisions::Resolution::Expired(message) => {
                     tx.commit().map_err(err)?;
@@ -387,31 +314,36 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         Command::Threads => {
             json!({"organization":orgs.first(),"organizations":orgs,"writable":writable,"threads":threads(&tx,&orgs)?})
         }
-        Command::Read { id } => {
-            require_thread(&tx, &orgs, &id)?;
-            let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE internal=0 AND thread=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
+        Command::Read { thread_id } => {
+            require_thread(&tx, &orgs, &thread_id)?;
+            let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE internal=0 AND thread_id=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
             let rows = stmt
-                .query_map([&id], |r| {
+                .query_map([&thread_id], |r| {
                     Ok(json!({"role":r.get::<_,String>(0)?,"text":r.get::<_,String>(1)?,"request":r.get::<_,Option<String>>(2)?}))
                 })
                 .map_err(err)?;
             let draft: String = tx
-                .query_row("SELECT draft FROM threads WHERE id=?", [&id], |r| r.get(0))
+                .query_row("SELECT draft FROM threads WHERE id=?", [&thread_id], |r| {
+                    r.get(0)
+                })
                 .map_err(err)?;
             let messages = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
-            let queue = crate::workspace::model::followups::visible(&tx, &id)?;
+            let queue = crate::workspace::model::followups::visible(&tx, &thread_id)?;
             json!({"messages":messages,"followUps":queue,"draft":draft,"writable":writable})
         }
-        Command::Draft { id, text } => {
+        Command::Draft { thread_id, text } => {
             if !writable {
                 return Err("Read-only device".into());
             }
             if text.len() > 32768 {
                 return Err("Draft is too long".into());
             }
-            require_thread(&tx, &orgs, &id)?;
-            tx.execute("UPDATE threads SET draft=? WHERE id=?", params![text, id])
-                .map_err(err)?;
+            require_thread(&tx, &orgs, &thread_id)?;
+            tx.execute(
+                "UPDATE threads SET draft=? WHERE id=?",
+                params![text, thread_id],
+            )
+            .map_err(err)?;
             json!({"saved":true})
         }
     };
@@ -422,4 +354,143 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         }
     }
     Ok(res)
+}
+
+fn take_code(tx: &Connection, code: &str, time: i64) -> Result<Option<(String, bool)>> {
+    let key = hash(code);
+    let matched: Option<(String, bool)> = tx
+        .query_row(
+            "DELETE FROM remote_codes WHERE digest=? AND expires>? RETURNING org_ids,writable",
+            params![key, time],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    if matched.is_none() {
+        tx.execute(
+            "UPDATE remote_codes SET attempts=attempts+1 WHERE expires>?",
+            [time],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "DELETE FROM remote_codes WHERE attempts>=5 OR expires<=?",
+            [time],
+        )
+        .map_err(err)?;
+    }
+    Ok(matched)
+}
+#[derive(Debug)]
+pub(super) struct ExternalDevice {
+    pub id: String,
+    pub orgs: Vec<String>,
+    pub writable: bool,
+}
+
+pub(super) fn consume_pairing_code(
+    db: &mut Connection,
+    code: &str,
+    now: i64,
+) -> Result<(Vec<String>, bool)> {
+    let normalized: String = code
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let valid = normalized.len() == 8 && normalized.bytes().all(|c| c.is_ascii_digit());
+    let result = take_code(&tx, if valid { &normalized } else { "" }, now)?;
+    tx.commit().map_err(err)?;
+    let (raw, writable) = result.ok_or("Invalid or expired code")?;
+    let orgs = decode_orgs(&raw);
+    encode_orgs(&orgs)?;
+    Ok((orgs, writable))
+}
+
+pub(super) fn random_secret() -> Result<String> {
+    use base64::Engine;
+    let mut bytes = [0; 32];
+    getrandom::getrandom(&mut bytes).map_err(err)?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn external_digest(secret: &str, issuer: Option<&str>) -> Result<String> {
+    match issuer {
+        Some(iss) if iss.is_empty() || iss.contains('\0') => Err("Invalid issuer".into()),
+        Some(iss) => Ok(hash(&format!("poppy\0{iss}\0{secret}"))),
+        None => Ok(hash(&format!("mcp\0{secret}"))),
+    }
+}
+
+pub(super) fn issue_external_device(
+    db: &mut Connection,
+    name: &str,
+    orgs: &[String],
+    writable: bool,
+    poppy_issuer: Option<&str>,
+    now: i64,
+) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err("Invalid label".into());
+    }
+    let secret = random_secret()?;
+    let prefix = if poppy_issuer.is_some() {
+        "t2e_p1_"
+    } else {
+        "t2e_m1_"
+    };
+    insert_device(
+        db,
+        &external_digest(&secret, poppy_issuer)?,
+        name,
+        &encode_orgs(orgs)?,
+        writable,
+        now,
+    )?;
+    Ok(format!("{prefix}{secret}"))
+}
+
+pub(super) fn verify_external_token(
+    db: &mut Connection,
+    raw_token: &str,
+    verified_poppy_issuer: Option<&str>,
+    now: i64,
+) -> Result<ExternalDevice> {
+    let digest = if let Some(secret) = raw_token.strip_prefix("t2e_p1_") {
+        external_digest(
+            secret,
+            Some(verified_poppy_issuer.ok_or("Missing session")?),
+        )?
+    } else if let Some(secret) = raw_token.strip_prefix("t2e_m1_") {
+        external_digest(secret, None)?
+    } else {
+        return Err("Invalid bearer".into());
+    };
+    let Device { id, orgs, writable } = authenticate_digest(db, &digest, now)?;
+    Ok(ExternalDevice { id, orgs, writable })
+}
+
+fn insert_device(
+    db: &Connection,
+    digest: &str,
+    name: &str,
+    encoded: &str,
+    writable: bool,
+    time: i64,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO remote_devices(id,digest,name,org_ids,writable,expires) VALUES(?,?,?,?,?,?)",
+        params![
+            Uuid::new_v4().to_string(),
+            digest,
+            name,
+            encoded,
+            writable,
+            time + TTL
+        ],
+    )
+    .map_err(err)?;
+    Ok(())
 }
