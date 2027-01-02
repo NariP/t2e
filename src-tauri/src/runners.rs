@@ -36,6 +36,14 @@ pub(crate) struct JobSeats {
     pub long: usize,
 }
 
+pub(crate) fn is_command(request: &str) -> bool {
+    request
+        .split_whitespace()
+        .next()
+        .and_then(|word| word.strip_prefix('/'))
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
 pub(crate) trait RunnerAdapter: Sync {
     fn id(&self) -> RunnerId;
     fn name(&self) -> &'static str {

@@ -1122,9 +1122,116 @@ fn an_upgrade_starts_as_soon_as_the_other_process_leaves() {
 }
 
 #[test]
-fn an_upgrade_waits_for_a_live_worker_that_holds_no_lock() {
+fn an_upgrade_outlasts_a_collector_that_needs_longer_than_the_usual_patience() {
+    let root = tempdir().unwrap();
+    drop(old(&root));
+    let collector = barrier::share(root.path()).unwrap().unwrap();
+    assert!(!upgrade_is_waiting(root.path()));
+    let usual_patience = open::WAIT_IN_THIS_TEST.get();
+    let rests_that_outlast_the_usual_patience =
+        usual_patience.as_millis() / barrier::RETRY.as_millis() + 2;
+    let (resting, rested) = std::sync::mpsc::channel();
+    let (reported, reports) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let opened = scope.spawn(|| {
+            open::WAIT_IN_THIS_TEST.set(usual_patience);
+            tell_before_each_rest(resting);
+            let _notice = super::progress::watch(move |event| {
+                let _ = reported.send(event);
+            });
+            model::database(root.path()).map(|db| version(&db).unwrap())
+        });
+        for _ in 0..rests_that_outlast_the_usual_patience {
+            rested.recv().expect("the upgrade still waits");
+        }
+        assert!(upgrade_is_waiting(root.path()), "the collector can tell");
+        assert_eq!(reports.recv().unwrap(), super::progress::Event::Waiting);
+        drop(collector);
+        assert_eq!(opened.join().unwrap().unwrap(), LATEST);
+    });
+    assert!(!upgrade_is_waiting(root.path()));
+}
+
+#[test]
+fn an_upgrade_or_a_restore_stops_a_collector_that_is_waiting_for_an_answer() {
+    use crate::inbox::collector::stop::tests::Collector;
+    for restoring in [false, true] {
+        let root = tempdir().unwrap();
+        let saved = root.path().join("saved.sqlite3");
+        write_backup(&old(&root), &saved).unwrap();
+        let scratch = tempfile::tempdir_in(root.path()).unwrap().keep();
+        let collector = Collector::waiting_for_an_answer(root.path(), "polite");
+        assert!(barrier::exclusive(root.path()).unwrap().is_none());
+        open::STOP_IN_THIS_TEST.set(Some(Box::new(collector.stopper())));
+        if restoring {
+            restore(root.path(), &saved).unwrap();
+        } else {
+            let db = model::database(root.path()).unwrap();
+            assert_eq!(version(&db).unwrap(), LATEST);
+        }
+        collector.ended_with_its_ai_call();
+        assert!(!scratch.exists());
+        open::STOP_IN_THIS_TEST.set(None);
+    }
+}
+
+#[test]
+fn an_upgrade_does_not_outwait_a_project_job_the_user_started() {
     let root = tempdir().unwrap();
     let db = old(&root);
+    let mut worker = running_job(&db);
+    let held_by_the_job = barrier::share(root.path()).unwrap().unwrap();
+    open::WAIT_IN_THIS_TEST.set(Duration::from_millis(1));
+    let rests = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = rests.clone();
+    barrier::TOLD_BEFORE_EACH_REST_IN_THIS_TEST.set(Some(Box::new(move || {
+        counted.set(counted.get() + 1);
+        assert!(
+            counted.get() < 5,
+            "keeps waiting for a job that can take hours"
+        );
+    })));
+    open::STOP_IN_THIS_TEST.set(Some(Box::new(|| {
+        panic!("stops something while the user's job runs")
+    })));
+    let reason = model::database(root.path()).unwrap_err();
+    assert!(reason.contains("background work"), "{reason}");
+    let saved = root.path().join("saved.sqlite3");
+    write_backup(&db, &saved).unwrap();
+    rests.set(0);
+    let reason = restore(root.path(), &saved).unwrap_err();
+    assert!(reason.contains("background work"), "{reason}");
+    drop(held_by_the_job);
+    worker.kill().unwrap();
+    worker.wait().unwrap();
+}
+
+#[test]
+fn restoring_a_backup_outlasts_a_collector_and_tells_it_to_leave() {
+    let root = tempdir().unwrap();
+    let saved = root.path().join("saved.sqlite3");
+    write_backup(&old(&root), &saved).unwrap();
+    let collector = barrier::share(root.path()).unwrap().unwrap();
+    let usual_patience = open::WAIT_IN_THIS_TEST.get();
+    let rests_that_outlast_the_usual_patience =
+        usual_patience.as_millis() / barrier::RETRY.as_millis() + 2;
+    let (resting, rested) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let restored = scope.spawn(|| {
+            open::WAIT_IN_THIS_TEST.set(usual_patience);
+            tell_before_each_rest(resting);
+            restore(root.path(), &saved)
+        });
+        for _ in 0..rests_that_outlast_the_usual_patience {
+            rested.recv().expect("the restore still waits");
+        }
+        assert!(upgrade_is_waiting(root.path()), "the collector can tell");
+        drop(collector);
+        restored.join().unwrap().unwrap();
+    });
+}
+
+fn running_job(db: &Connection) -> std::process::Child {
     db.execute_batch(
         crate::workspace::legacy_baseline::workspace::BACKGROUND_COMMANDS
             .split("CREATE TRIGGER")
@@ -1132,7 +1239,7 @@ fn an_upgrade_waits_for_a_live_worker_that_holds_no_lock() {
             .unwrap(),
     )
     .unwrap();
-    let mut worker = std::process::Command::new("/bin/sh")
+    let worker = std::process::Command::new("/bin/sh")
         .args(["-c", "read wait", "--t2e-project-job", "/profile", "job"])
         .stdin(std::process::Stdio::piped())
         .spawn()
@@ -1142,6 +1249,14 @@ fn an_upgrade_waits_for_a_live_worker_that_holds_no_lock() {
         [worker.id()],
     )
     .unwrap();
+    worker
+}
+
+#[test]
+fn an_upgrade_waits_for_a_live_worker_that_holds_no_lock() {
+    let root = tempdir().unwrap();
+    let db = old(&root);
+    let mut worker = running_job(&db);
     assert!(live_workers(&db).unwrap());
     db.execute_batch("UPDATE background_commands SET started=unixepoch()-3*3600")
         .unwrap();
@@ -1549,6 +1664,7 @@ fn a_start_held_back_by_background_work_only_asks_to_wait() {
     let root = tempdir().unwrap();
     written_since_backup(&root);
     let _other = barrier::share(root.path()).unwrap().unwrap();
+    open::WAIT_IN_THIS_TEST.set(Duration::ZERO);
     let failure = start_failure(&root);
     assert_eq!(
         failure.message,

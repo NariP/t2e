@@ -1248,7 +1248,9 @@ pub(crate) fn run_with_tool(
         let resume = resume(&db, request.thread, request.runner, &profile_id)?;
         (profile_id, resume)
     };
-    let accepts_context = !request.agent.message.trim_start().starts_with('/');
+    let command = crate::runners::is_command(&request.agent.message)
+        && !super::model::delegation::is_task(&db, request.thread, request.request)?;
+    let accepts_context = !command;
     let compacted = accepts_context
         && resume.is_some()
         && super::model::history::compacted(&db, request.thread)?;
@@ -1285,6 +1287,7 @@ pub(crate) fn run_with_tool(
         bot_task,
         &crate::organizations::vault::Keychain,
     )?;
+    payload["command"] = json!(command);
     if bot_task {
         payload["workDirs"] = json!(bot_folder(&db, request.root, request.thread)?);
         if let Some(envelope) = super::model::delegation::read_envelope(&db, request.thread)? {

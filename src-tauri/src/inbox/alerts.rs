@@ -301,6 +301,9 @@ pub(super) fn process(
         .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).map_err(error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(error)?;
     for (bot, org, service) in groups {
         for _ in 0..64 {
+            if crate::workspace::migrations::upgrade_is_waiting(&root.0) {
+                return Ok(());
+            }
             let visible = || {
                 crate::today::dialogue::privacy(&root.0, &org)
                     .is_ok_and(|hidden| !hidden.contains(&bot))

@@ -4641,7 +4641,9 @@
     "Close a terminal": [],
     "Close tabs": [],
     "Code to run": [],
-    "Codex /commands aren't supported here. Choose a $command from the skill list or use the model picker.": [],
+    "Codex can't run {command} here. Choose a $command from the skill list or use the model picker.": [
+      "command"
+    ],
     "Codex rate limit (429): the wait is long, so the task moves to another runner.": [],
     "Command to run": [],
     "Connection": [],
@@ -4684,7 +4686,9 @@
     "File changes in the work folder": [],
     "File contents": [],
     "Folder": [],
-    "Gemini can't run /commands or skills. Remove the slash, or switch to a runner that has the skill.": [],
+    "Gemini can't run {command}. Remove the slash, or switch to a runner that has the skill.": [
+      "command"
+    ],
     "Gemini couldn't run an action that needs approval. Switch to Claude or Codex and try again.": [],
     "Gemini stopped because it lacks the {tool} permission. Assign the task again with files inside the work folder, or switch to Claude or Codex.": [
       "tool"
@@ -4789,7 +4793,9 @@
     "Target chat": [],
     "Terminal": [],
     "The API address must use https. http works only for a server on this Mac.": [],
-    "The API provider doesn't support /commands here.": [],
+    "The API provider can't run {command} here.": [
+      "command"
+    ],
     "The API provider is not set up.": [],
     "The API request failed ({status}). {detail}": [
       "detail",

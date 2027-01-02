@@ -278,6 +278,45 @@ fn parity_switch_and_compact_retry_until_ack() {
 }
 
 #[test]
+fn a_request_that_starts_with_a_path_keeps_its_context_and_only_a_command_goes_without() {
+    for (message, command) in [
+        (
+            "/Users/someone/work and nearby folders: find the file",
+            false,
+        ),
+        ("  /tmp/report.txt", false),
+        ("/ is the root folder", false),
+        ("explain /cost", false),
+        ("/cost", true),
+        ("  /team:review the parser", true),
+        ("/review src/main.rs", true),
+    ] {
+        let f = fixture();
+        let start = capture(&f, RunnerId::Codex, "ask", message, RECEIVED);
+        assert_eq!(start["command"], command, "{message}");
+        assert_eq!(start["contextUpdate"].is_null(), command, "{message}");
+    }
+}
+
+#[test]
+fn a_delegated_instruction_is_never_a_command() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    scoped_threads(&db, &f);
+    db.execute(
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('handed','a',?,'brief')",
+        [&f.thread],
+    )
+    .unwrap();
+    let brief = "/tmp cleanup\n\n## Steps\n1. Look";
+    let handed = capture(&f, RunnerId::Claude, "handed", brief, RECEIVED);
+    assert_eq!(handed["command"], false);
+    assert!(!handed["contextUpdate"].is_null());
+    let typed = capture(&f, RunnerId::Claude, "typed", "/cost", RECEIVED);
+    assert_eq!(typed["command"], true);
+}
+
+#[test]
 fn parity_outcomes_and_diagnostics_reach_session() {
     let f = fixture();
     let db = database(f.profile.path()).unwrap();

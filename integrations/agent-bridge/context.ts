@@ -38,7 +38,7 @@ export function composeFullContext(config: RunConfig): string {
 const RULES_NOTICE='T2E working rules were updated. They replace the earlier working rules for the rest of this conversation, including earlier statements in it about what you cannot do. This notice is not a new request.\n';
 
 export function rulesUpdate(config: RunConfig, sent: string | undefined): {text: string; digest: string} | null {
-  if (!config.resume || !config.appTools || config.readOnly || (config.prompt ?? '').trim().startsWith('/')) return null;
+  if (!config.resume || !config.appTools || config.readOnly || config.command) return null;
   const rules = fixedRules(config);
   const digest = createHash('sha256').update(rules).digest('hex');
   return sent === digest ? null : {text: `${RULES_NOTICE}${rules}\n\n`, digest};
@@ -68,9 +68,13 @@ export function referenceNotes(config: Pick<RunConfig, 'untrustedContext' | 'fou
     : '';
   return desktopNote + filesNote;
 }
+export const commandWord = (config: RunConfig): string => (config.prompt ?? '').trim().split(/\s/u)[0];
+
+const plainRequest = (prompt: string): string => prompt.trimStart().startsWith('/') ? `User request:\n${prompt}` : prompt;
+
 export function contextPrompt(config: RunConfig, {toolNotice = false}: {toolNotice?: boolean} = {}): string {
-  const prompt = config.prompt ?? '';
-  if (prompt.trim().startsWith('/')) return prompt;
+  if (config.command) return config.prompt ?? '';
+  const prompt = plainRequest(config.prompt ?? '');
   const liveScope=config.allOrganizations ?
     'T2E is in the all-organizations Today. Check connections and permissions in the current connectors tool result, and set input.org to the target the request names.\n\n' : '';
   const liveTools=!config.overlay && toolNotice && config.appTools && !config.readOnly && isProvider(config.provider) && runners[config.provider].toolListFrozen && config.resume ? LEGACY_TOOL_NOTICE : '';

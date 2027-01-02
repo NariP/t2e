@@ -22,6 +22,27 @@ thread_local! {
     pub(super) static WAIT_IN_THIS_TEST: std::cell::Cell<Duration> =
         const { std::cell::Cell::new(Duration::from_millis(400)) };
 }
+#[cfg(test)]
+thread_local! {
+    pub(super) static STOP_IN_THIS_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+fn stop_what_can_start_over(root: &Path) {
+    #[cfg(test)]
+    STOP_IN_THIS_TEST.with(|stop| {
+        if let Some(stop) = stop.borrow().as_ref() {
+            stop();
+        }
+    });
+    if let Err(reason) = crate::inbox::collector::stop::stop_running(root) {
+        eprintln!("Could not stop the notification collector: {reason}");
+    }
+}
+fn clear_what_it_left(root: &Path) {
+    if let Err(reason) = crate::inbox::collector::stop::clear_scratch_left_in(root) {
+        eprintln!("Could not clear collector scratch folders: {reason}");
+    }
+}
 fn wait_for_others() -> Duration {
     #[cfg(test)]
     {
@@ -33,6 +54,13 @@ fn wait_for_others() -> Duration {
     }
 }
 const UPGRADE_LIMIT: Duration = Duration::from_secs(120);
+fn longest_wait_for_others() -> Duration {
+    #[cfg(test)]
+    if WAIT_IN_THIS_TEST.get().is_zero() {
+        return Duration::ZERO;
+    }
+    UPGRADE_LIMIT
+}
 fn behind(language: Language) -> String {
     language
         .text(
@@ -92,7 +120,9 @@ fn attach(
     };
     let limit = Instant::now() + UPGRADE_LIMIT;
     let mut deadline = Instant::now() + wait;
+    let mut waiting = None;
     loop {
+        let mut others_leave_soon = false;
         if let Some(presence) = barrier::share(root)? {
             let db = connect(path)?;
             match version(&db)? {
@@ -104,7 +134,7 @@ fn attach(
                 }
                 found if found > LATEST => return Err(newer(Language::read(root), found)),
                 _ if !may_upgrade => return Err(behind(Language::read(root))),
-                _ => (),
+                _ => others_leave_soon = !barrier::live_workers(&db)?,
             }
         } else {
             super::progress::report(super::progress::Event::Waiting);
@@ -114,12 +144,22 @@ fn attach(
         if let Some(_gate) = barrier::exclusive(root)? {
             let mut db = connect(path)?;
             if !barrier::live_workers(&db)? {
+                if waiting.is_some() {
+                    clear_what_it_left(root);
+                }
                 if !bootstrap_empty(&mut db, root)? {
                     apply(&mut db, root, MIGRATIONS)?;
                 }
                 deadline = Instant::now() + wait_for_others();
                 continue;
             }
+        } else if others_leave_soon {
+            if waiting.is_none() {
+                waiting = barrier::announce_waiting(root)?;
+                stop_what_can_start_over(root);
+            }
+            super::progress::report(super::progress::Event::Waiting);
+            deadline = (Instant::now() + wait).min(limit);
         }
         if Instant::now() >= deadline {
             profile.waited = true;
@@ -359,12 +399,31 @@ fn restore_with(
             .into());
     }
     profile.presence = None;
-    let _gate = barrier::until(&root, wait_for_others(), || {
-        let Some(gate) = barrier::exclusive(&root)? else {
-            return Ok(None);
+    let _waiting = barrier::announce_waiting(&root)?;
+    let patience_for_a_job = Instant::now() + wait_for_others();
+    let mut stopped = false;
+    let _gate = barrier::until(&root, longest_wait_for_others(), || {
+        let gate = barrier::exclusive(&root)?;
+        let shared = match &gate {
+            Some(_) => None,
+            None => barrier::share(&root)?,
         };
-        let busy = is_readable(&path) && barrier::live_workers(&connect(&path)?)?;
-        Ok((!busy).then_some(gate))
+        let may_look = gate.is_some() || shared.is_some();
+        if may_look && is_readable(&path) && barrier::live_workers(&connect(&path)?)? {
+            return if Instant::now() >= patience_for_a_job {
+                Err(barrier::busy(language).into())
+            } else {
+                Ok(None)
+            };
+        }
+        if gate.is_none() && may_look && !stopped {
+            stopped = true;
+            stop_what_can_start_over(&root);
+        }
+        if gate.is_some() && stopped {
+            clear_what_it_left(&root);
+        }
+        Ok(gate)
     })?;
     let readable = is_readable(&path);
     check_backup(saved, language)?;
