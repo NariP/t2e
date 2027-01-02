@@ -1,14 +1,1 @@
-{
-  "tests/desktop/inbox.test.mjs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "tests/desktop/usage.test.mjs": {
-    "waits": 0,
-    "clock": 2
-  },
-  "tests/desktop/worker-locations.test.mjs": {
-    "waits": 0,
-    "clock": 1
-  }
-}
+{}

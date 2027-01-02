@@ -7,6 +7,7 @@ import { serviceBundle } from "../../desktop-ui/src/features/artifacts/author.ts
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { ledger, problems } from "./conversation-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const org = "personal";
 const directory = (accounts, connectorBindings) => ({
@@ -48,7 +49,7 @@ const cards = (view) =>
   [...view.doc.querySelectorAll(".inbox-list .notice-chat-card")].map((el) => el.textContent);
 
 async function servicesApp(t, providers) {
-  const app = await openApp(t, { language: "ko" });
+  const app = await openApp(t, { language: "ko", clock: FIXED_NOW });
   const accounts = [];
   const bindings = [];
   const installed = {};
@@ -318,7 +319,7 @@ test("the inbox screen lists every source together, filters by service, importan
 });
 
 function slackSearch() {
-  const base = Math.floor(Date.now() / 1000) - 3600;
+  const base = FIXED_NOW - 3600;
   const ts = (n) => `${String(base + n)}.123456`;
   const message = (n, text, user = "U2", channel = "C1", thread = null) => ({
     ts: ts(n),

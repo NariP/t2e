@@ -7,4 +7,5 @@ mod integration {
     mod organization_vault;
     mod profile;
     mod simulator_bundle;
+    mod waiting;
 }

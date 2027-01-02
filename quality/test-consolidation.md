@@ -6,7 +6,7 @@
 | `toast-layout`의 CSS 정규식 3건 | 펼친 높이, 여백과 아이콘 정렬, 긴 진단 내용의 스크롤 범위 | 같은 파일의 계산 스타일 검사와 실제 `ErrorDetail` 렌더링 |
 | `ui-polish-regression`의 표·진행 표시·오늘 화면 CSS 정규식 | 표의 경계와 배경, 진행 표시 간격, 오늘 대화 열의 너비와 정렬 | 같은 파일에서 화면의 마크업에 스타일을 적용해 계산 결과 확인 |
 | `bot-tasks-popover`와 `today-briefing-popover`의 같은 서랍 CSS 정규식 | 공통 서랍 배경, 높이 제한과 스크롤, 입력창과 작업 버튼이 맞닿는 위치 | `bot-tasks-popover`에서 격리 Chromium으로 두 뷰포트 측정. 브리핑의 열기·닫기는 기존 브리핑 테스트에서 계속 확인 |
-| CSS 용량과 전체 스토어 구독 한도, 사이트 이름과 주소, 명령 노출 목록 | 파일과 구성 자체에 적용되는 규칙 | 기존 `desktop-ui-budgets`, `core-hosts`, `command-contract` 유지 |
+| CSS 용량과 전체 스토어 구독 한도, 사이트 이름과 주소, 명령 노출 목록 | 파일과 구성 자체에 적용되는 규칙 | `desktop-ui-guards`, `performance-guard`, `service-guard`와 기존 `command-contract` |
 | CSS 의사 요소, 화면 통합, 연결 가이드, 나머지 레이아웃 소스 검사 | 아직 실제 렌더링으로 옮기지 않은 각 검사의 요구 사항 | 기존 테스트 유지 |
 
 ## 전체 점검 (2026-12-30)
@@ -35,7 +35,34 @@
 - 화면·브리지에서 테스트만 쓰거나 아무도 쓰지 않던 export 3개와, 어떤 오류도 닿지 않던 손쉬운 사용 버튼(과 그 테스트)을 지웠다.
 - 검사 두 개를 더했다: 테스트만 쓰는 export(`test-only-guard`), 테스트 이름의 한국어(`korean-guard`).
 
-남긴 것: 실제 렌더링으로 옮기지 않은 CSS·소스 검사, 같은 준비 코드를 여러 파일이 되풀이하는 곳(화면 묶기 설정, 언어별 확인 틀, 프로필·대화 만들기), 검사가 못 보는 실제 대기. 한 번에 여러 파일을 고쳐야 해서 따로 작업한다.
+남긴 것: 실제 렌더링으로 옮기지 않은 CSS·소스 검사, 같은 준비 코드를 여러 파일이 되풀이하는 곳(화면 묶기 설정, 언어별 확인 틀, 프로필·대화 만들기), 검사가 못 보는 실제 대기. 한 번에 여러 파일을 고쳐야 해서 따로 작업했다(아래).
+
+## 이어서 정리 (2027-01-02)
+
+위에서 남긴 것을 영역별로 끝냈다.
+
+| 영역 | 묶은 테스트 (전 → 후) | 함께 한 것 |
+| --- | --- | --- |
+| Rust | 53 → 19 | 첫 기준선을 다시 돌리던 별칭과 테스트만 쓰던 함수 제거, 넓혀 둔 함수를 다시 비공개로, 조직별 오늘 공간 대신 공용 공간 |
+| 화면 | 37 → 12 | 테스트만 쓰던 속성·내보내기와 아무도 열 수 없던 옛 알림함 화면 제거, 소스 글자 대조를 렌더링으로 |
+| 데스크톱 | 14 → 7 | 실패할 수 없는 단언 34개 제거, 되풀이되던 조작을 공용 도우미로 |
+| 브리지·엔진·검사 | 27 → 11 | 소스를 읽던 테스트 5개를 `service-guard`·`performance-guard`로 |
+
+공용 도우미: 화면은 `tests/support/ui.mjs`의 `bundleUi`·`renderComponent`·`languageCases`, 데스크톱은 `conversation-helpers.mjs`·`addon-helpers.mjs`, 브리지는 `scripted-run.mjs`의 `launchFake`.
+
+### 시계
+
+`scripts/test-time-guard-baseline.json`이 비었다. 새로 더하지 않는다.
+
+| 어디 | 고정하는 법 |
+| --- | --- |
+| Rust 단위 테스트 | 처음부터 `test_support::NOW`에 멈춰 있다. `clock::now()`, `clock::moment()`, 제품이 연 DB의 `unixepoch()`에 모두 적용된다 |
+| 데스크톱 테스트 | `openApp(t, { clock: FIXED_NOW })`. 본체와 화면이 같은 시각에 선다 |
+| 가짜 본체만 | `makeWorkspaceHost(t, hostClock(FIXED_NOW))` |
+| 클라우드 서버 | `cloudServer(t, { clock })`, 나중 시각은 `worker.run(["tick"], "", at)` |
+| 화면 부품 | `freezeClock(now)`를 `configureWindow`로 넘긴다 |
+
+남은 것: `browser-contracts`는 실제 창 런타임에 묶여 있어 소스 글자를 읽는다. 브라우저 엔진 테스트에서 끝내 나타나지 않는 대상을 기다리는 단계는 0.1~0.3초의 실제 제한을 쓴다(결과는 속도와 무관하다).
 
 ## 느린 파일
 

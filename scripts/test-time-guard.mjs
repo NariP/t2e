@@ -10,13 +10,14 @@ const RUST_ROOTS = ["src-tauri/src", "src-tauri/tests", "integrations", "vendor"
 const SKIPPED = /(?:^|\/)(?:node_modules|target|dist|gen|build)\//u;
 const SCRIPT_TEST = /\.(?:mjs|cjs|js|ts|tsx)$/u;
 const SOURCE_TEST = /\.test\.(?:mjs|ts|tsx)$/u;
-const RUST_TEST_FILE = /(?:_tests\.rs|\/tests\.rs|\/tests\/[^/]+\.rs|\/test_support\.rs)$/u;
+const RUST_TEST_FILE = /(?:_tests\.rs|\/tests\.rs|\/tests\/.+\.rs|\/test_support\.rs)$/u;
 export const WAITERS = new Set([
   "tests/desktop/dom-fixture.mjs",
   "tests/support/ui.mjs",
   "tests/support/ui-clock.mjs",
   "tests/support/processes.mjs",
   "src-tauri/src/test_support.rs",
+  "src-tauri/tests/integration/waiting.rs",
 ]);
 
 export const ADVICE = {

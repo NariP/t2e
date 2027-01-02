@@ -5,14 +5,13 @@ import { connectCloudServer } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { helpers } from "./bot-helpers.mjs";
 import { waitFor } from "./dom-fixture.mjs";
-import { cloudServer } from "./fixture-host.mjs";
-import { waitScale } from "./wait-scale.mjs";
+import { FIXED_NOW, cloudServer } from "./fixture-host.mjs";
 
 const org = "personal";
-const LATER = Date.UTC(2100, 0, 1) / 1000;
+const LATER = FIXED_NOW + 86_400;
 
 async function server(t) {
-  const worker = await cloudServer(t);
+  const worker = await cloudServer(t, { clock: FIXED_NOW });
   const rpc = (input) => worker.run(["rpc"], JSON.stringify({ organization: org, ...input }));
   await waitFor(() => rpc({ kind: "describe" }).serviceRunning, "worker service starts", {
     interval: 100,
@@ -98,6 +97,7 @@ test("on a fresh profile without a cloud server no location choice appears in th
   const app = await openApp(t, {
     root: worker.root,
     language: "ko",
+    clock: FIXED_NOW,
     env: { T2E_FIXTURE_WORKER_BIN: worker.binary },
   });
   await app.backend.invoke("artifact_library", {
@@ -168,6 +168,7 @@ test("a routine and an always-on add-on placed on the cloud server run while the
   const app = await openApp(t, {
     root: worker.root,
     language: "ko",
+    clock: FIXED_NOW,
     env: { T2E_FIXTURE_WORKER_BIN: worker.binary },
   });
   const addon = await app.backend.invoke("artifact_library", {
@@ -218,7 +219,7 @@ test("a routine and an always-on add-on placed on the cloud server run while the
     "cloud server account required",
   );
   assert.deepEqual(radioNames(view, "실행할 위치"), []);
-  const at = Math.ceil(Date.now() / 1000) + 2 * waitScale;
+  const at = FIXED_NOW + 60;
   await routine(view, "Nightly report", at);
   assert.deepEqual(radioNames(view, "실행할 위치"), ["이 Mac", CLOUD]);
   assert.equal(checked(view, "실행할 위치"), "이 Mac");
@@ -244,11 +245,9 @@ test("a routine and an always-on add-on placed on the cloud server run while the
   };
   assert.equal(worker.rpc(event).replayed, false);
   assert.equal(worker.rpc(event).replayed, true);
-  const done = await until(() => {
-    const rows = worker.rpc({ kind: "state" }).results;
-    return rows.some((r) => r.value === "Nightly report") && rows;
-  }, "routine on the cloud server");
-  assert.ok(done.find((r) => r.value === "Nightly report").at >= at);
+  worker.run(["tick"], "", at);
+  const done = worker.rpc({ kind: "state" }).results;
+  assert.equal(done.find((r) => r.value === "Nightly report")?.at, at);
   assert.deepEqual(done.map((r) => r.value).sort(), ["Nightly report", "Received draft 7"]);
   view = secure(await app.restart());
   assert.deepEqual((await results(view, CLOUD)).sort(), ["Nightly report", "Received draft 7"]);

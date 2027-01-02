@@ -4,12 +4,17 @@ import { openConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { helpers } from "./bot-helpers.mjs";
 import { personalOnly } from "./conversation-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const org = "personal";
 const at = Math.floor(new Date("2031-03-04T09:00").getTime() / 1000);
 
 async function routineChat(t) {
-  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
+  const app = await openApp(t, {
+    language: "ko",
+    sections: { organizations: personalOnly },
+    clock: FIXED_NOW,
+  });
   const { act, project: connect } = helpers(app);
   const project = await connect("routine-project", org);
   const { id: thread } = await act({ kind: "newThread", space: project, title: "Routine check" });

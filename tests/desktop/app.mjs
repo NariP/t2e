@@ -1,8 +1,9 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { freezeClock } from "../support/ui-clock.mjs";
 import { buildDesktop, mountDesktop } from "./dom-fixture.mjs";
-import { buildFixtureBinary, cleanup, host } from "./fixture-host.mjs";
+import { buildFixtureBinary, cleanup, host, hostClock } from "./fixture-host.mjs";
 
 let bundle;
 export const desktopCode = () => {
@@ -23,6 +24,7 @@ export async function openApp(
     bundle,
     storage,
     configureWindow,
+    clock,
   } = {},
 ) {
   const profile = root ?? (await mkdtemp(join(tmpdir(), "t2e-app-")));
@@ -30,10 +32,17 @@ export async function openApp(
   const binary = buildFixtureBinary("workspace-fixture");
   const source = bundle ?? (await desktopCode());
   const errors = [];
+  const atFixedTime =
+    clock === undefined
+      ? configureWindow
+      : (window) => {
+          freezeClock(clock * 1000)(window);
+          configureWindow?.(window);
+        };
   let backend;
   let view;
   const start = async (seed) => {
-    backend = host(binary, profile, env);
+    backend = host(binary, profile, clock === undefined ? env : { ...env, ...hostClock(clock) });
     for (const [section, value] of Object.entries(seed))
       await backend.invoke("write_profile_section", { section, value });
     const current = backend;
@@ -51,7 +60,7 @@ export async function openApp(
             : forward();
         },
       },
-      { events: true, path, visible, storage, configureWindow },
+      { events: true, path, visible, storage, configureWindow: atFixedTime },
     );
   };
   const stop = async () => {

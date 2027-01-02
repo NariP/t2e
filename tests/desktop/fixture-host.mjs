@@ -9,6 +9,8 @@ import { cargoEnv } from "../../scripts/cargo-target.mjs";
 import { isolatedEnv } from "../support/isolated-env.mjs";
 import { stopChild } from "../support/processes.mjs";
 import { waitScale } from "./wait-scale.mjs";
+export const FIXED_NOW = Date.UTC(2026, 0, 5, 3) / 1000;
+export const hostClock = (at) => ({ T2E_FIXTURE_CLOCK: String(at) });
 const cleanups = new WeakMap();
 export function cleanup(t, task) {
   let tasks = cleanups.get(t);
@@ -155,12 +157,13 @@ async function workerEnv(data, docker) {
   return { T2E_WORKER_ROOT: data, T2E_WORKER_DOCKER: executable };
 }
 
-export async function cloudServer(t, { docker } = {}) {
+export async function cloudServer(t, { docker, clock } = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-cloud-server-"));
   const binary = buildWorkerBinary();
   const data = join(root, "server");
   await mkdir(data, { recursive: true });
-  const env = await workerEnv(data, docker);
+  const at = (now) => (now === undefined ? {} : { T2E_WORKER_CLOCK: String(now) });
+  const env = { ...(await workerEnv(data, docker)), ...at(clock) };
   const service = spawn(binary, ["serve"], { env, stdio: "ignore" });
   const stopped = new Promise((done) => service.once("close", done));
   cleanup(t, async () => {
@@ -169,8 +172,8 @@ export async function cloudServer(t, { docker } = {}) {
     await stopped;
     await rm(root, { recursive: true, force: true });
   });
-  const run = (args, input = "") => {
-    const out = spawnSync(binary, args, { env, input, encoding: "utf8" });
+  const run = (args, input = "", now = clock) => {
+    const out = spawnSync(binary, args, { env: { ...env, ...at(now) }, input, encoding: "utf8" });
     const reply = JSON.parse(out.stdout);
     if (!reply.ok) throw Error(reply.error);
     return reply.value;

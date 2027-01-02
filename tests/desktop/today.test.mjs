@@ -7,6 +7,7 @@ import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { helpers } from "./bot-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const organizations = {
   organizations: [
@@ -482,6 +483,7 @@ test("Today completes a single merged task in the journal and open threads witho
 test("Today opens with a closed drawer, shows the original and reads only the listed notices", async (t) => {
   const opened = [];
   const app = await openApp(t, {
+    clock: FIXED_NOW,
     language: "ko",
     visible: true,
     commands: { chrome_open_url: (args) => opened.push(args.url) },
@@ -506,9 +508,9 @@ test("Today opens with a closed drawer, shows the original and reads only the li
       "INSERT INTO inbox_sources(id,org,name,config) VALUES('fixture','personal','Fixture',?)",
     ).run(JSON.stringify(config));
     db.exec(`INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
-      ('fixture','n1','Sender','Action needed','Question','room','t1',1,1,1,unixepoch(),'https://fixture.invalid/1'),
-      ('fixture','n3','Sender','More work','Reminder','room','t3',1,1,1,unixepoch(),'https://fixture.invalid/3'),
-      ('fixture','n2','Sender','Other item','Update','room','',0,0,1,unixepoch(),'')`);
+      ('fixture','n1','Sender','Action needed','Question','room','t1',1,1,1,${FIXED_NOW},'https://fixture.invalid/1'),
+      ('fixture','n3','Sender','More work','Reminder','room','t3',1,1,1,${FIXED_NOW},'https://fixture.invalid/3'),
+      ('fixture','n2','Sender','Other item','Update','room','',0,0,1,${FIXED_NOW},'')`);
   } finally {
     db.close();
   }

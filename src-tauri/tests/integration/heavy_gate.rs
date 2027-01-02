@@ -1,14 +1,13 @@
+use super::waiting::until;
 use std::{
     fs,
     io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{Duration, Instant},
 };
 use t2e::heavy_gate::{install, parse_rules, Gate, Rules};
 
-const PATIENCE: Duration = Duration::from_secs(30);
 const WAITING_LINE_THE_GATE_PRINTS_FOR_THE_AI: &str = "Waiting for another heavy task to finish…";
 
 struct Lab {
@@ -92,14 +91,6 @@ impl Lab {
             .unwrap_or(0)
     }
 
-    fn until(&self, what: &str, ready: impl Fn() -> bool) {
-        let limit = Instant::now() + PATIENCE;
-        while !ready() {
-            assert!(Instant::now() < limit, "still waiting for {what}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
     fn waiting(&self) -> usize {
         fs::read_dir(self.dir.path().join("slots/waiting")).map_or(0, Iterator::count)
     }
@@ -117,16 +108,22 @@ impl Lab {
     }
 }
 
-fn finish(child: Child) -> std::process::Output {
-    let limit = Instant::now() + PATIENCE;
-    let mut child = child;
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() > limit {
+struct Running(Option<Child>);
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
             let _ = child.kill();
-            panic!("command did not finish within {PATIENCE:?}");
         }
-        std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn finish(child: Child) -> std::process::Output {
+    let mut running = Running(Some(child));
+    until("the command to finish", || {
+        let child = running.0.as_mut().unwrap();
+        child.try_wait().unwrap().is_some()
+    });
+    let child = running.0.take().unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -142,7 +139,7 @@ fn at_most_the_configured_number_of_heavy_commands_run_at_once() {
                 .unwrap()
         })
         .collect();
-    lab.until("both slots to fill and the rest to wait", || {
+    until("both slots to fill and the rest to wait", || {
         lab.started().len() == 2 && lab.waiting() == 3
     });
     lab.release();
@@ -191,7 +188,7 @@ fn a_slot_held_by_a_dead_gate_is_reclaimed() {
         .env("FAKE_HOLD", "1")
         .spawn()
         .unwrap();
-    lab.until("the holder to start its command", || {
+    until("the holder to start its command", || {
         !lab.started().is_empty()
     });
     let mut holder = holder;

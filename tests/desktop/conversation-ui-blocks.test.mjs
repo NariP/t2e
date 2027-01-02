@@ -11,6 +11,7 @@ import {
   runs,
   until,
 } from "./conversation-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const block = (spec) => `Here is the form.\n\n\`\`\`t2e-ui\n${JSON.stringify(spec)}\n\`\`\``;
 const form = {
@@ -238,7 +239,7 @@ const live = (ids) => ({
 });
 
 test("the remaining t2e-ui components draw in a reply: layout and text, tabs and choices that respond, and the todo, routine, bot and bot-task blocks read saved data", async (t) => {
-  const app = await conversationApp(t);
+  const app = await conversationApp(t, {}, { clock: FIXED_NOW });
   const { id: project } = await projectWith(app);
   const at = Math.floor(new Date("2031-03-04T09:00").getTime() / 1000);
   const [routine] = await app.backend.invoke("routines_control", {

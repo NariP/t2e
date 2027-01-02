@@ -13,6 +13,7 @@ import {
   projectWith,
   until,
 } from "./conversation-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const cards = (view) => [...view.doc.querySelectorAll('[aria-label="작업 확인"]')];
 const card = (view, index) =>
@@ -145,7 +146,7 @@ test("F01-09 cancelling a danger delete ticket keeps the archived conversation a
 });
 
 test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extra-field blocks render safely", async (t) => {
-  const app = await conversationApp(t);
+  const app = await conversationApp(t, {}, { clock: FIXED_NOW });
   const { id: project } = await projectWith(app);
   const target = await act(app, { kind: "newThread", space: project, title: "Target thread" });
   const main = await act(app, { kind: "newThread", space: project, title: "Control thread" });
@@ -190,7 +191,7 @@ test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extr
 
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   const insert = db.prepare(
-    "INSERT INTO tickets(ticket,thread_id,org,space_id,is_project,kind,payload,card,state,boot,expires,created_at) VALUES(?,?,?,?,?,'session.archive',?,?,?, ?, ?, unixepoch())",
+    "INSERT INTO tickets(ticket,thread_id,org,space_id,is_project,kind,payload,card,state,boot,expires,created_at) VALUES(?,?,?,?,?,'session.archive',?,?,?, ?, ?, ?)",
   );
   const sampleCard = JSON.stringify({
     title: "대화 1개 보관",
@@ -210,7 +211,8 @@ test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extr
     sampleCard,
     "pending",
     null,
-    1,
+    FIXED_NOW - 1,
+    FIXED_NOW,
   );
   insert.run(
     crashedId,
@@ -222,7 +224,8 @@ test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extr
     sampleCard,
     "running",
     "old-boot-id",
-    2_000_000_000,
+    FIXED_NOW + 3600,
+    FIXED_NOW,
   );
   db.close();
 

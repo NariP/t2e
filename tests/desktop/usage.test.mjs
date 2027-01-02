@@ -6,6 +6,7 @@ import test from "node:test";
 import { installDirect, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { ledger, personalOnly } from "./conversation-helpers.mjs";
+import { FIXED_NOW } from "./fixture-host.mjs";
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const asked = (app, command, op) =>
@@ -28,7 +29,7 @@ async function usagePage(app) {
   );
   return view.doc.body;
 }
-const iso = (hoursAgo) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+const iso = (hoursAgo) => new Date((FIXED_NOW - hoursAgo * 3600) * 1000).toISOString();
 
 async function writeRunnerLogs(root) {
   const home = join(root, "runner-home");
@@ -89,7 +90,7 @@ function recordAppRun(root) {
       "app-session:claude-sonnet-4-5",
       "app-session",
       "claude-sonnet-4-5",
-      Math.floor(Date.now() / 1000),
+      FIXED_NOW,
       1_100_000,
       4.5,
     );
@@ -99,7 +100,11 @@ function recordAppRun(root) {
 }
 
 test("the usage page shows the last seven days of Claude Code and Codex tokens from local logs, split into what T2E ran and what was used directly, with the API price conversion", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations: personalOnly } });
+  const app = await openApp(t, {
+    language: "ko",
+    sections: { organizations: personalOnly },
+    clock: FIXED_NOW,
+  });
   await writeRunnerLogs(app.root);
   recordAppRun(app.root);
   const page = await usagePage(app);

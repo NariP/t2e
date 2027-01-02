@@ -43,6 +43,10 @@ test("a turn of the event loop, a given time and a fake clock are not reported",
 test("Rust test code is a test file or the test module of a source file", () => {
   const body = "    std::thread::sleep(Duration::from_millis(10));\n    let at = Utc::now();\n";
   assert.deepEqual(rust("src/a_tests.rs", `fn check() {\n${body}}\n`), ["waits:2", "clock:3"]);
+  assert.deepEqual(rust("src-tauri/tests/group/a.rs", `fn check() {\n${body}}\n`), [
+    "waits:2",
+    "clock:3",
+  ]);
   assert.deepEqual(rust("src/a.rs", `fn work() {\n${body}}\n`), []);
   assert.deepEqual(
     rust("src/a.rs", `fn work() {\n${body}}\n#[cfg(test)]\nmod tests {\n${body}}\n`),
