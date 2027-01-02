@@ -5,7 +5,7 @@ import { validateSteps } from "../../integrations/browser-engine/src/executor.mj
 import { INSPECT } from "../../integrations/browser-engine/src/inspection.mjs";
 import { worldOf } from "../../integrations/browser-engine/src/isolated-world.mjs";
 import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
-import { limits } from "../../integrations/browser-engine/src/worker.mjs";
+import { limits } from "../../integrations/browser-engine/src/runtime.mjs";
 import { waitFor } from "../support/ui.mjs";
 import { HTML, browserTest, patchLimit, tracked } from "./fixture.mjs";
 

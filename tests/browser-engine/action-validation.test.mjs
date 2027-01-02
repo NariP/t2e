@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { publishOnce } from "../../integrations/browser-engine/src/publication.mjs";
-import { HTML, browserTest, debugEndpoint } from "./fixture.mjs";
+import { HTML, browserTest, debugEndpoint, patchLimit } from "./fixture.mjs";
 
 const call = (f, args) => f.service.handle({ ...f.req, args });
 const click = (f, snap, selector) => f.execute(snap, [{ op: "click", selector }]);
@@ -164,7 +164,9 @@ browserTest(
       f,
       `${review()}<div id="cover" style="position:fixed;inset:0;z-index:9"></div>`,
     );
-    await assert.rejects(publish(f, snap), /nothing was clicked/i);
+    await patchLimit("PUBLISH_CLICK_MS", 300, () =>
+      assert.rejects(publish(f, snap), /nothing was clicked/i),
+    );
     assert.equal(await count(f), 0);
     await f.page.locator("#cover").evaluate((e) => e.remove());
     await publish(f, await f.snapshot());

@@ -26,6 +26,14 @@ export class AssertionError extends Error {
   }
 }
 
+export const limits = {
+  CONNECT_WAIT_SECONDS: 8,
+  ACTION_TIMEOUT: 50,
+  TAB_ATTACH_ATTEMPTS: 200,
+  PUBLISH_SCROLL_MS: 3000,
+  PUBLISH_CLICK_MS: 2000,
+};
+
 export const sleep = (seconds) =>
   new Promise((resolve) => setTimeout(resolve, Math.max(0, seconds) * 1000));
 export const monotonic = () => performance.now() / 1000;
