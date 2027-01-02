@@ -4,7 +4,7 @@ import {archiveImagesAtCompaction, claudeContent} from './attachments.ts';
 import {toolContent} from './tool-content.ts';
 import type {ClaudePart} from './tool-content.ts';
 import {CompactionGate} from './context-budget.ts';
-import {contextPrompt} from './context.ts';
+import {commandWord, contextPrompt} from './context.ts';
 import type {Inbound, RunHost} from './run-host.ts';
 import type {ApiConfig, ApiProtocol, ApiUsage, BridgeEvent, Emit} from './types.ts';
 import {text as t} from './language.ts';
@@ -255,7 +255,7 @@ export async function runApi(host: RunHost): Promise<void> {
   const {config, emit, finish, appTool, fullContext, runAbort} = host;
   const {api} = config;
   if (!api) throw new Error(t('The API provider is not set up.', 'API 프로바이더 설정이 없어요.'));
-  if ((config.prompt ?? '').trim().startsWith('/')) throw new Error(t("The API provider doesn't support /commands here.", 'API 프로바이더는 여기서 /명령을 지원하지 않아요.'));
+  if (config.command) throw new Error(t("The API provider can't run {command} here.", 'API 프로바이더에서는 {command} 명령을 쓸 수 없어요.', {command: commandWord(config)}));
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
   const {name, description, inputSchema} = dynamicTool();
   const waiting: Inbound[] = [];
@@ -280,7 +280,7 @@ export async function runApi(host: RunHost): Promise<void> {
     signal: runAbort.signal,
     emit,
   });
-  if ((config.conversationHistory || config.contextUpdate) && result.status === 'completed' && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
+  if ((config.conversationHistory || config.contextUpdate) && result.status === 'completed' && !config.command) emit({type: 'context_received'});
   for (const message of waiting.splice(0)) host.steerAck(message.id, 'defer');
   finish(result.status, result.error);
 }

@@ -28,7 +28,18 @@ test("a request with nothing to add and a command stay as they were", () => {
   assert.equal(contextPrompt({ prompt }), prompt);
   assert.equal(contextPrompt({ prompt, foundFiles: [] }), prompt);
   for (const added of [{ foundFiles }, { contextUpdate: "x" }])
-    assert.equal(contextPrompt({ prompt: "/compact", ...added }), "/compact");
+    assert.equal(contextPrompt({ prompt: "/compact", command: true, ...added }), "/compact");
+});
+
+test("a request that starts with a path keeps its context and never reaches the runner slash first", () => {
+  const path = "/home/fixture/work and nearby: find the file";
+  const text = contextPrompt({
+    prompt: path,
+    command: false,
+    contextUpdate: "## Scripts\n- build",
+  });
+  assert.ok(text.startsWith(`User request:\n${path}`));
+  assert.ok(text.endsWith("## Scripts\n- build"));
 });
 
 test("a context update follows the user's request at the very end of the message", () => {

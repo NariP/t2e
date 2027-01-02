@@ -10,7 +10,7 @@ import {rateLimited, RATE_WAIT_MS} from './limit-detect.ts';
 import {runners} from './runners.ts';
 import {codexPermissions} from './codex-permissions.ts';
 import {codexStorage,openPrivateThread} from './codex-storage.ts';
-import {contextPrompt,toolNoticeNeeded} from "./context.ts";
+import {commandWord,contextPrompt,toolNoticeNeeded} from "./context.ts";
 import {createHash} from "node:crypto";
 import {dynamicTool} from './app-tools.ts';
 import {attachmentText, codexImages} from "./attachments.ts";
@@ -269,7 +269,7 @@ export async function runCodex(host: RunHost) {
   const prompt = config.prompt ?? "";
   const compact = prompt.trim() === "/compact";
   if (compact && !config.resume) throw new Error(t("Choose an existing chat to compact.", "압축할 기존 대화를 선택하세요."));
-  if (!compact && prompt.trim().startsWith("/")) throw new Error(t("Codex /commands aren't supported here. Choose a $command from the skill list or use the model picker.", "Codex의 /명령은 여기서 지원하지 않습니다. 스킬 목록에서 $명령을 선택하거나 모델 선택창을 이용해 주세요."));
+  if (!compact && config.command) throw new Error(t("Codex can't run {command} here. Choose a $command from the skill list or use the model picker.", "Codex에서는 {command} 명령을 실행할 수 없습니다. 스킬 목록에서 $명령을 선택하거나 모델 선택창을 이용해 주세요.", {command: commandWord(config)}));
   emit({type:"context_policy",revision:config.contextRevision,injectedChars:(config.contextUpdate||"").length});
   const permissions = codexPermissions(config);
   const params = {
@@ -321,5 +321,5 @@ export async function runCodex(host: RunHost) {
   });
   turnId = turn.turn.id;
   if (toolNotice) storage.update(threadId, {toolNotice: toolDigest});
-  if((config.conversationHistory || config.contextUpdate) && !prompt.trim().startsWith('/')) emit({type:"context_received"});
+  if((config.conversationHistory || config.contextUpdate) && !config.command) emit({type:"context_received"});
 }

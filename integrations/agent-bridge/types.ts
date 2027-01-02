@@ -26,6 +26,7 @@ export interface RunConfig {
   api?: ApiConfig;
   cwd?: string;
   prompt?: string;
+  command?: boolean;
   task?: string;
   context?: string;
   systemHint?: string;

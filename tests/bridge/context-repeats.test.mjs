@@ -143,7 +143,7 @@ test("a continued conversation gets changed working rules once", (t) => {
   assert.ok(rulesUpdate(config, "an older digest"));
   assert.equal(rulesUpdate({ ...config, resume: undefined }, undefined), null);
   assert.equal(rulesUpdate({ ...config, readOnly: true }, undefined), null);
-  assert.equal(rulesUpdate({ ...config, prompt: "/clear" }, undefined), null);
+  assert.equal(rulesUpdate({ ...config, prompt: "/clear", command: true }, undefined), null);
 
   const dir = mkdtempSync(join(tmpdir(), "t2e-rules-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
