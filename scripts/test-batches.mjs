@@ -34,7 +34,7 @@ export function testBatches(files, concurrency) {
   ].filter((batch) => batch.files.length > 0);
 }
 
-const defaultWeight = (file) => {
+const weight = (file) => {
   if (/^tests\/(?:desktop|browser-engine|performance)\//u.test(file)) return 5;
   if (/^tests\/(?:kit|onboarding|backend)\//u.test(file)) return 3;
   return 1;
@@ -55,15 +55,12 @@ export function filterUiTests(files, mode) {
   return files;
 }
 
-export function shardFiles(files, spec, weights = new Map()) {
+export function shardFiles(files, spec) {
   const { index, total } = parseShard(spec);
   if (total === 1) return [...files];
   const buckets = Array.from({ length: total }, () => ({ load: 0, files: [] }));
   const ranked = [...files].sort((a, b) => {
-    const wa = weights.get(a) ?? defaultWeight(a);
-    const wb = weights.get(b) ?? defaultWeight(b);
-    if (wb !== wa) return wb - wa;
-    return a.localeCompare(b);
+    return weight(b) - weight(a) || a.localeCompare(b);
   });
   for (const file of ranked) {
     let target = buckets[0];
@@ -71,7 +68,7 @@ export function shardFiles(files, spec, weights = new Map()) {
       if (buckets[i].load < target.load) target = buckets[i];
     }
     target.files.push(file);
-    target.load += weights.get(file) ?? defaultWeight(file);
+    target.load += weight(file);
   }
   return buckets[index - 1].files.sort((a, b) => a.localeCompare(b));
 }

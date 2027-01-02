@@ -26,7 +26,7 @@
   {
     "suite": "node",
     "file": "tests/factory/test-batches.test.mjs",
-    "name": "shard parsing, UI filtering and LPT sharding form an exact partition",
+    "name": "shards cover every file once even when each machine remembers different timings",
     "ids": [
       "F17-05"
     ]

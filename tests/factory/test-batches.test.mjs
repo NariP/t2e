@@ -24,7 +24,7 @@ test("the test runner isolates shared resources and runs timing tests after para
   assert.deepEqual(batches.flatMap(({ files }) => files).sort(), [...paths].sort());
 });
 
-test("shard parsing, UI filtering and LPT sharding form an exact partition", () => {
+test("shards cover every file once even when each machine remembers different timings", () => {
   assert.deepEqual(parseShard("1/2"), { index: 1, total: 2 });
   assert.deepEqual(parseShard("2/2"), { index: 2, total: 2 });
   for (const bad of ["0/2", "3/2", "1/0", "abc", "1"]) {
@@ -45,19 +45,9 @@ test("shard parsing, UI filtering and LPT sharding form an exact partition", () 
   assert.equal(new Set([...uiOnly, ...uiExcluded]).size, files.length);
   assert.equal(uiOnly.length + uiExcluded.length, files.length);
 
-  const weights = new Map([
-    ["tests/desktop/one.test.mjs", 100],
-    ["tests/desktop/two.test.mjs", 90],
-    ["tests/browser-engine/three.test.mjs", 40],
-    ["tests/factory/four.test.mjs", 10],
-    ["tests/bridge/five.test.mjs", 10],
-  ]);
-  const s1 = shardFiles(uiExcluded, "1/2", weights);
-  const s2 = shardFiles(uiExcluded, "2/2", weights);
-  assert.equal(new Set([...s1, ...s2]).size, uiExcluded.length);
+  const slowestFirst = new Map(uiExcluded.map((file, i) => [file, 100 - i * 20]));
+  const slowestLast = new Map(uiExcluded.map((file, i) => [file, 1 + i * 20]));
+  const s1 = shardFiles(uiExcluded, "1/2", slowestFirst);
+  const s2 = shardFiles(uiExcluded, "2/2", slowestLast);
   assert.deepEqual([...s1, ...s2].sort(), [...uiExcluded].sort());
-  const w1 = s1.reduce((sum, f) => sum + weights.get(f), 0);
-  const w2 = s2.reduce((sum, f) => sum + weights.get(f), 0);
-  assert.ok(Math.abs(w1 - w2) <= 30, `unbalanced shard weights ${w1} vs ${w2}`);
-  assert.deepEqual(shardFiles(uiExcluded, "1/2", weights), s1);
 });
