@@ -42,7 +42,8 @@ fn phone_codes_scope_a_rolling_revocable_device_session() {
         },
     )
     .unwrap();
-    let (code, _) = issue(&mut db, "a", false, 100).unwrap();
+    let (code, expires) = issue(&mut db, "a", false, 100).unwrap();
+    assert_eq!(expires, 400);
     assert!(pair(&mut db, &code, "Expired", 400).is_err());
     let (code, _) = issue(&mut db, "a", false, 500).unwrap();
     let token = pair(&mut db, &code, "Phone", 505).unwrap();

@@ -75,7 +75,8 @@ async function replay(t, scenario) {
   cleanup(t, () => db.close());
   let space = bot;
   if (scenario.space === "project") space = await projectSpace(host, act, db);
-  if (scenario.space === "today") space = `today:${org}`;
+  if (scenario.space === "today") space = "today";
+  const spaceOrg = scenario.space === "today" ? "" : org;
   const { id } = await act({ kind: "newThread", space, title: scenario.name });
   const routines = (action) => host.invoke("routines_control", { organization: org, action });
   if (scenario.existingRoutine) {
@@ -123,7 +124,7 @@ async function replay(t, scenario) {
   } else {
     const turn = await invoke();
     assert.equal(typeof turn.prompt, "string");
-    assert.equal(turn.org, org);
+    assert.equal(turn.org, spaceOrg);
     const prompt = composeFullContext({
       context: turn.prompt,
       provider: "codex",
@@ -168,11 +169,11 @@ async function replay(t, scenario) {
   const query = (request) => host.invoke("workspace_query", { request });
   const messages = await query({ kind: "messages", id });
   assert.ok(messages.at(-1).text.includes(scenario.expectedReply), messages.at(-1).text);
-  const decisions = await query({ kind: "pendingDecisions", org, thread: id });
+  const decisions = await query({ kind: "pendingDecisions", org: spaceOrg, thread: id });
   assert.equal(decisions.length, scenario.expectedPending);
   for (const card of decisions) {
     assert.equal(card.kind, "approval");
-    assert.equal(card.org, org);
+    assert.equal(card.org, spaceOrg);
     if (scenario.decision) assert.equal(card.prompt, scenario.expectedReply);
     if (scenario.language) {
       assert.ok(card.prompt.length <= scenario.maxChars && !card.prompt.includes("\n"));
