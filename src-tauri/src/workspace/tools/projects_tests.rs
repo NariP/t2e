@@ -337,7 +337,6 @@ fn bot_chat(f: &mut Fixture, projects: Vec<String>) -> (String, String) {
 
 #[test]
 fn create_waits_for_approval_then_connects_once_with_the_original_name() {
-    crate::language::pretend_system_language(crate::language::Language::Korean);
     let f = fixture();
     let thread = &f.today_thread;
     let mut args = json!({"action":"create","name":"Research Notes","org":"work"});
@@ -345,11 +344,11 @@ fn create_waits_for_approval_then_connects_once_with_the_original_name() {
     let target = root.join("work/research-notes");
     let proposal = manage(&f, thread, args.clone()).unwrap();
     let card = &proposal["approvalRequired"];
-    assert_eq!(card["title"], "작업용 프로젝트 만들기 · Research Notes");
+    assert_eq!(card["title"], "Create work project · Research Notes");
     assert_eq!(card["purpose"], "createProject");
     assert_eq!(
         card["details"],
-        format!("조직: work\n경로: {}", target.display())
+        format!("Organization: work\nPath: {}", target.display())
     );
     assert_eq!(card["operation"], "create");
     let token = card["token"].as_str().unwrap();

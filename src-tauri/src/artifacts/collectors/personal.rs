@@ -1,5 +1,5 @@
 use super::{endpoint, response, search, HttpAction};
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration as StdDuration, Instant};
@@ -240,6 +240,7 @@ impl Feed<'_> {
 pub(super) fn collect(
     rule: &super::super::NameRule,
     plan: &HttpAction,
+    now: chrono::DateTime<chrono::Utc>,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let mut call = plan.clone();
@@ -250,7 +251,6 @@ pub(super) fn collect(
     if !valid_id(user) {
         return Err("Invalid messaging user ID".into());
     }
-    let now = Utc::now();
     let recent = now - Duration::days(2);
     let date = recent.format("%Y-%m-%d");
     let mut result = Feed {

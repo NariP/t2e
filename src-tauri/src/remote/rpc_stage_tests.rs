@@ -1,5 +1,4 @@
 use super::*;
-use crate::language::Language;
 use rusqlite::Connection;
 
 struct Phone {
@@ -96,36 +95,6 @@ async fn c1_stale_detail_is_dropped_without_losing_the_rest() {
     let args = json!({"request":{"details":{"home":null,"work":null}}});
     let after = f.send("workspace_sync", args).await;
     assert_eq!(after["details"].as_array().unwrap().len(), 1);
-}
-#[test]
-fn c11_plain_korean_reasons_reach_the_phone_but_paths_do_not() {
-    let text = |error: &str| http::phone_reason(error, Language::Korean).map(str::to_owned);
-    let reason = "커밋 안 한 변경이 있어서 되돌리지 않았어요.";
-    assert_eq!(text(reason), Some(reason.into()));
-    for hidden in [
-        "파일을 열지 못했어요: /Users/example/a.txt",
-        "private /tmp/example token-123",
-        "키 sk-abcdef1234567890을 확인해 주세요.",
-        "열지 못했어요: ~/secret",
-    ] {
-        assert_eq!(text(hidden), None, "{hidden}");
-    }
-}
-#[test]
-fn plain_english_reasons_reach_an_english_phone_but_technical_ones_do_not() {
-    let text = |error: &str| http::phone_reason(error, Language::English).map(str::to_owned);
-    let reason = "This chat can't be found.";
-    assert_eq!(text(reason), Some(reason.into()));
-    assert_eq!(text("커밋 안 한 변경이 있어서 되돌리지 않았어요."), None);
-    for hidden in [
-        "Couldn't open /Users/example/a.txt.",
-        "no such table: threads",
-        "Invalid value for field_name.",
-        "Failed {code: 3}.",
-        "Check sk-abcdef1234567890 again.",
-    ] {
-        assert_eq!(text(hidden), None, "{hidden}");
-    }
 }
 #[tokio::test]
 async fn c11_safe_validation_reaches_phone_and_internal_errors_are_masked() {
@@ -246,37 +215,13 @@ async fn c7_ticket_review_scoped_and_one_time_decision() {
     assert_eq!(f.send("ticket_commit", a).await["state"], "cancelled");
 }
 #[tokio::test]
-async fn c8_suggestion_selection_uses_today_card() {
-    let f = Phone::new();
-    f.db.execute_batch("INSERT INTO today_proposals VALUES(5,'personal','Plan','pending')")
-        .unwrap();
-    let args = json!({"projectId":"today","sessionId":"home","prompt":"제안 보기 #5","clientMessageId":"q","provider":"codex"});
-    assert_eq!(f.send("start_work", args).await, "home");
-    assert_eq!(
-        f.db.query_row(
-            "SELECT proposal_id AS proposal FROM proposal_card WHERE thread_id='home'",
-            [],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        5
-    );
-}
-#[tokio::test]
-async fn c8_briefing_uses_dialogue() {
-    let f = Phone::new();
-    let args = json!({"projectId":"today","sessionId":"home","prompt":"오늘 브리핑","clientMessageId":"brief","provider":"codex"});
-    assert_eq!(f.send("start_work", args).await, "home");
-    f.finished("brief").await;
-}
-#[tokio::test]
 async fn c16_council_acknowledges_before_reply() {
     let (release, wait) = std::sync::mpsc::channel::<()>();
     let wait = std::sync::Mutex::new(wait);
     let f = Phone::with_answer(move |_| {
         wait.lock()
             .unwrap()
-            .recv_timeout(std::time::Duration::from_secs(5))
+            .recv_timeout(crate::test_support::PATIENCE)
             .map_err(|e| e.to_string())?;
         Ok("Reply".into())
     });
@@ -485,29 +430,33 @@ fn phone_today_commands_match_only_complete_phrases() {
 }
 
 #[tokio::test]
-async fn phone_routes_english_today_commands_and_leaves_near_misses_to_chat() {
-    let f = Phone::new();
-    f.db.execute_batch("INSERT INTO today_proposals VALUES(5,'personal','Plan','pending')")
-        .unwrap();
-    let args = |prompt: &str| json!({"projectId":"today","sessionId":"home","prompt":prompt,"clientMessageId":prompt,"provider":"codex"});
-    for prompt in ["open suggestions #5", "daily briefings"] {
-        let mut input = args(prompt);
-        input["provider"] = Value::Null;
-        rpc(&f.router, &f.writer, "start_work", input, 400).await;
+async fn c8_phone_today_commands_open_the_suggestion_card_and_the_briefing_and_leave_near_misses_to_chat(
+) {
+    for (suggestion, briefing) in [
+        ("제안 보기 #5", "오늘 브리핑"),
+        ("Open suggestion #5", "Daily briefing"),
+    ] {
+        let f = Phone::new();
+        f.db.execute_batch("INSERT INTO today_proposals VALUES(5,'personal','Plan','pending')")
+            .unwrap();
+        let args = |prompt: &str| json!({"projectId":"today","sessionId":"home","prompt":prompt,"clientMessageId":prompt,"provider":"codex"});
+        for prompt in ["open suggestions #5", "daily briefings"] {
+            let mut input = args(prompt);
+            input["provider"] = Value::Null;
+            rpc(&f.router, &f.writer, "start_work", input, 400).await;
+        }
+        assert_eq!(f.send("start_work", args(suggestion)).await, "home");
+        assert_eq!(
+            f.db.query_row(
+                "SELECT proposal_id FROM proposal_card WHERE thread_id='home'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            5,
+            "{suggestion}"
+        );
+        assert_eq!(f.send("start_work", args(briefing)).await, "home");
+        f.finished(briefing).await;
     }
-    assert_eq!(
-        f.send("start_work", args("Open suggestion #5")).await,
-        "home"
-    );
-    assert_eq!(
-        f.db.query_row(
-            "SELECT proposal_id FROM proposal_card WHERE thread_id='home'",
-            [],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        5
-    );
-    assert_eq!(f.send("start_work", args("Daily briefing")).await, "home");
-    f.finished("Daily briefing").await;
 }

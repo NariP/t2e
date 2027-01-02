@@ -10,17 +10,22 @@ use serde_json::{json, Value};
 use std::{
     path::Path,
     sync::{Condvar, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 pub type Result<T> = std::result::Result<T, String>;
 use crate::{err, workspace::migrations::Reader};
 pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
+    crate::clock::now()
 }
 static CHANGED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+pub(super) struct Pace<'a> {
+    pub(super) queue_recheck: Duration,
+    pub(super) pause: &'a dyn Fn(Duration),
+}
+const REAL_PACE: Pace<'static> = Pace {
+    queue_recheck: Duration::from_secs(5),
+    pause: &std::thread::sleep,
+};
 struct Selected<'a> {
     db: &'a Connection,
     id: &'a str,
@@ -349,7 +354,7 @@ pub fn with_slot(
     delegated: bool,
     execute: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    execute_bound(root, turn, runner, None, delegated, execute)
+    execute_bound(root, turn, runner, None, delegated, &REAL_PACE, execute)
 }
 pub fn with_options(
     root: &Path,
@@ -364,15 +369,17 @@ pub fn with_options(
         options.runner,
         Some(options),
         delegated,
+        &REAL_PACE,
         execute,
     )
 }
-fn execute_bound(
+pub(super) fn execute_bound(
     root: &Path,
     turn: &Turn,
     runner: RunnerId,
     options: Option<&crate::workspace::Options>,
     delegated: bool,
+    pace: &Pace<'_>,
     execute: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let _maintenance = crate::storage::maintenance::execution(root, &turn.id)?;
@@ -415,7 +422,7 @@ fn execute_bound(
         drop(
             CHANGED
                 .1
-                .wait_timeout(guard, Duration::from_secs(5))
+                .wait_timeout(guard, pace.queue_recheck)
                 .map_err(err)?,
         );
     };
@@ -449,7 +456,7 @@ fn execute_bound(
             Ok(Some(seconds)) => (|| {
                 for value in seconds {
                     short_wait(&mut db, &claimed.id, value)?;
-                    std::thread::sleep(Duration::from_secs(value as u64));
+                    (pace.pause)(Duration::from_secs(value as u64));
                 }
                 let tx = crate::workspace::model::completion_transaction(
                     &db,

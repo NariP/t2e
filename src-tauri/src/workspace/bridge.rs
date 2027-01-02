@@ -21,6 +21,20 @@ pub(in crate::workspace) mod run_evidence;
 pub(in crate::workspace) mod run_report;
 
 const LAST_EVENTS: Duration = Duration::from_secs(5);
+#[cfg(test)]
+thread_local! {
+    static LAST_EVENTS_ARE_OVER_IN_THIS_TEST: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+fn last_events_are_over(exited: Instant) -> bool {
+    #[cfg(test)]
+    if let Some(over) = LAST_EVENTS_ARE_OVER_IN_THIS_TEST
+        .with_borrow(|answer| answer.as_ref().map(|answer| answer()))
+    {
+        return over;
+    }
+    exited.elapsed() >= LAST_EVENTS
+}
 const LINE_CAP: u64 = 8 * 1024 * 1024;
 const REPLY_CAP: usize = 100_000;
 
@@ -1127,7 +1141,11 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
                     )
                     .map_err(|e| e.to_string())?;
                     if client != request {
-                        crate::today::proposals::note(tx, message, chrono::Utc::now().timestamp())?;
+                        crate::today::proposals::note(
+                            tx,
+                            message,
+                            crate::clock::moment().timestamp(),
+                        )?;
                     }
                     if let Ok(options) = serde_json::from_str::<super::Options>(&options) {
                         super::model::link_attachments(
@@ -1391,7 +1409,7 @@ pub(crate) fn run_with_tool(
             Ok(event) => event?,
             Err(mpsc::RecvTimeoutError::Timeout)
                 if child.0.try_wait().map_err(|e| e.to_string())?.is_none()
-                    || exited.get_or_insert_with(Instant::now).elapsed() < LAST_EVENTS =>
+                    || !last_events_are_over(*exited.get_or_insert_with(Instant::now)) =>
             {
                 if heavy.started_waiting(request.thread) {
                     note_fields(
@@ -1563,7 +1581,7 @@ pub(crate) fn run_with_tool(
             }
             "done" => {
                 let elapsed_secs = Some(run_started.elapsed().as_secs() as i64);
-                let now = chrono::Utc::now().timestamp();
+                let now = crate::clock::moment().timestamp();
                 if event["status"] == "completed" {
                     let tx =
                         super::model::completion_transaction(&db, super::model::Saving::RunResult)?;

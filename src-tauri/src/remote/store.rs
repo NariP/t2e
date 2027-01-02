@@ -1,17 +1,13 @@
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
 pub const TTL: i64 = 30 * 24 * 60 * 60;
 use crate::err;
 pub fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
+    crate::clock::now()
 }
 pub(super) fn hash(secret: &str) -> String {
     crate::sha256_hex(secret.as_bytes())

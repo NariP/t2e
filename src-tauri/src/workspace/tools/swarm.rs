@@ -35,7 +35,7 @@ struct BoardCaller {
 }
 
 fn now_secs() -> i64 {
-    Utc::now().timestamp()
+    crate::clock::moment().timestamp()
 }
 
 fn canonical_dir(raw: &str) -> Result<String> {

@@ -15,13 +15,13 @@ pub(super) fn change(
     org: &str,
     name: &str,
     correct_migration: bool,
+    now: i64,
 ) -> Result<ScheduleZoneChanges> {
     if org.is_empty() || org == "all" {
         return Err("Choose one organization.".into());
     }
     let zone = clock::parse(name)?;
     let default = clock::zone_for(db);
-    let now = clock::now();
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;

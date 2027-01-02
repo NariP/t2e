@@ -313,7 +313,7 @@ pub async fn usage_refresh_quota(
             &path,
             runner,
             Command::new(runner.executable()?),
-            chrono::Utc::now().timestamp(),
+            crate::clock::moment().timestamp(),
         )
     })
     .await

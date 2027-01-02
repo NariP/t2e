@@ -1,4 +1,5 @@
 use super::model::*;
+use crate::test_support::day;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use tempfile::tempdir;
@@ -6,11 +7,10 @@ use tempfile::tempdir;
 fn profile() -> (tempfile::TempDir, Connection) {
     let dir = tempdir().unwrap();
     let db = crate::workspace::model::database(dir.path()).unwrap();
-    setup(&db).unwrap();
     (dir, db)
 }
 fn action(db: &mut Connection, input: Value) -> Value {
-    dispatch(db, serde_json::from_value(input).unwrap()).unwrap()
+    dispatch_on(db, serde_json::from_value(input).unwrap(), day()).unwrap()
 }
 fn source(db: &mut Connection, org: &str) -> String {
     let v = action(
@@ -26,7 +26,7 @@ fn notices(db: &mut Connection, org: &str) -> Vec<Value> {
     action(db,json!({"kind":"list","organization":org,"search":"","unread":false,"includeHidden":true,"offset":0})).as_array().unwrap().clone()
 }
 fn ingest(db: &mut Connection, org: &str, id: &str, data: &Value) -> Result<usize> {
-    super::model::ingest_on(db, org, id, data, chrono::Local::now().date_naive())
+    super::model::ingest_on(db, org, id, data, day())
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn calendar_snapshot_replaces_only_its_membership_for_the_requested_local_day() 
         json!({"kind":"saveSource","organization":org,"name":"My calendars","service":"calendar","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"today","replyAction":null,"account":null,"target":"","place":""}),
     );
     let id = source["id"].as_str().unwrap();
-    let day = chrono::Local::now().date_naive();
+    let day = day();
     let event = |calendar: &str| json!({"calendarId":calendar,"eventId":"meeting","summary":calendar,"start":{"date":day.to_string()}});
     let both = json!({"events":[event("Team"),event("Personal")]});
     super::model::ingest_on(&mut db, org, id, &both, day).unwrap();
@@ -82,15 +82,19 @@ fn calendar_snapshot_replaces_only_its_membership_for_the_requested_local_day() 
 #[test]
 fn calendar_agenda_deduplicates_across_visible_sources_and_keeps_the_original_event_time() {
     let (_dir, mut db) = profile();
-    let day = chrono::Local::now().date_naive();
+    let day = day();
     let make = |db: &mut Connection, org: &str| {
         action(db,json!({"kind":"saveSource","organization":org,"name":org,"service":"calendar","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"today","replyAction":null,"account":null,"target":"","place":""}))["id"].as_str().unwrap().to_string()
     };
     let a = make(&mut db, "personal");
     let b = make(&mut db, "work");
     let read = |db: &Connection, orgs: &[&str]| {
-        super::calendar::agenda(db, &orgs.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-            .unwrap()
+        super::calendar::agenda(
+            db,
+            &orgs.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            day,
+        )
+        .unwrap()
     };
     assert_eq!(read(&db, &["personal"])["unavailable"], json!(["personal"]));
     let event = |id: &str, time: &str| json!({"calendarId":"common","eventId":id,"summary":id,"start":{"dateTime":time}});

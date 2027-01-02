@@ -802,6 +802,16 @@ fn forward(
     }
 }
 fn main() -> Result<(), String> {
+    let mut fixed_clock = std::env::var("T2E_FIXTURE_CLOCK")
+        .ok()
+        .map(|at| {
+            at.parse::<i64>()
+                .map_err(|_| "T2E_FIXTURE_CLOCK must be whole seconds since 1970.".to_owned())
+        })
+        .transpose()?;
+    if let Some(at) = fixed_clock {
+        t2e::clock::hold_at(at);
+    }
     if let Some(r) = t2e::organizations::background::headless() {
         return r;
     }
@@ -855,6 +865,18 @@ fn main() -> Result<(), String> {
             let args = &request.args;
             let component = args["request"].clone();
             match request.command.as_str() {
+                "fixture_clock" => {
+                    if fixed_clock.is_none() {
+                        return Err(
+                            "Start the fixture host with T2E_FIXTURE_CLOCK to move its clock."
+                                .into(),
+                        );
+                    }
+                    let at = args["at"].as_i64().ok_or("Clock time required")?;
+                    t2e::clock::hold_at(at);
+                    fixed_clock = Some(at);
+                    Ok(json!({ "at": at }))
+                }
                 "usage_balances" => t2e::today::balance::run(
                     &root,
                     args["organization"]
@@ -1033,6 +1055,7 @@ fn main() -> Result<(), String> {
                         let mut cmd=std::process::Command::new(binary);
                         cmd.arg("rpc").env_clear().env("T2E_WORKER_ROOT",root.0.join("server"));
                         cmd.env("T2E_WORKER_DOCKER",std::env::var_os("T2E_WORKER_DOCKER").unwrap_or_else(||root.0.join("no-docker").into()));
+                        if let Some(at)=fixed_clock{cmd.env("T2E_WORKER_CLOCK",at.to_string());}
                         let mut proc=cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e|e.to_string())?;
                         serde_json::to_writer(proc.stdin.take().ok_or("Missing fixture RPC stdin")?,&input).map_err(|e|e.to_string())?;
                         let out=proc.wait_with_output().map_err(|e|e.to_string())?;

@@ -548,7 +548,10 @@ fn heavy_command_slots_and_rules_are_read_and_changed_through_settings() {
     assert_eq!(value(dir.path(), "runs.heavy-commands"), "make all; ffmpeg");
     let rules = crate::heavy_gate::Rules::for_profile(dir.path());
     assert_eq!(rules.slots, 0);
-    assert!(rules.is_heavy("make", &["all"]));
+    assert_eq!(
+        crate::heavy_gate::rules_text(&rules.rules),
+        "make all; ffmpeg"
+    );
     run(
         dir.path(),
         json!({"changes":[{"key":"runs.heavy-commands","value":"default"}]}),

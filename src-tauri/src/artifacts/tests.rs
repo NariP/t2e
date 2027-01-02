@@ -772,6 +772,8 @@ fn comment_plan() -> super::execution::HttpAction {
     }
 }
 
+const COMMENTS_READ_AT: i64 = 1_700_000_000;
+
 pub(super) fn comment_call(
     id: &str,
     plan: &super::execution::HttpAction,
@@ -789,12 +791,12 @@ pub(super) fn comment_call(
     })
     .unwrap();
     call.body = Some(args.clone());
-    service.execute(call, action, 1700000000, send)
+    service.execute(call, action, COMMENTS_READ_AT, send)
 }
 
 #[test]
 fn figma_collection_excludes_resolved_and_older_than_seven_days() {
-    let now = chrono::DateTime::from_timestamp(1700000000, 0).unwrap();
+    let now = chrono::DateTime::from_timestamp(COMMENTS_READ_AT, 0).unwrap();
     let recent = (now - chrono::Duration::days(6)).to_rfc3339();
     let old = (now - chrono::Duration::days(10)).to_rfc3339();
     let response = comment_call(
@@ -1675,7 +1677,7 @@ fn collect_slack(target: &str, mut send: impl FnMut(&str, &str) -> Result<Value,
 #[test]
 fn slack_personal_resolves_direct_and_discussion_mentions_once_including_self() {
     let mut lookups = Vec::new();
-    let now = chrono::Utc::now().timestamp();
+    let now = COMMENTS_READ_AT;
     let row = |offset: i64, user: &str, text: &str| {
         json!({
             "ts":format!("{}.1",now-offset),"channel":{"id":"C00000001"},"user":user,"text":text
@@ -1762,7 +1764,7 @@ fn slack_channel_resolves_across_pages_and_caches_failed_lookups() {
 fn slack_missing_scope_stops_profile_calls_but_keeps_message_names() {
     for target in ["", "C00000001"] {
         let mut calls = 0;
-        let ts = chrono::Utc::now().timestamp();
+        let ts = COMMENTS_READ_AT;
         let rows = json!([
             {"ts":format!("{ts}.1"),"channel":{"id":"C00000001"},"user":"U00000002","username":"Reporter","bot_profile":{"name":"Other"},"text":"<@W00000004|Robin>"},
             {"ts":format!("{ts}.2"),"channel":{"id":"C00000001"},"user":"U00000003","username":"  ","bot_profile":{"name":"Alerts"},"text":"update"}
@@ -1789,7 +1791,7 @@ fn slack_profile_budget_counts_failed_lookups_and_the_personal_seed() {
     for target in ["C00000001", ""] {
         let mut calls = 0;
         let mentions = (1..=45).map(|i| format!("<@U{i:08}>")).collect::<String>();
-        let ts = chrono::Utc::now().timestamp();
+        let ts = COMMENTS_READ_AT;
         let rows = json!([{"user":"U00000001","channel":{"id":"C00000001"},"ts":format!("{ts}.1"),"text":mentions}]);
         let data = collect_slack(target, |path, _| match path {
             "/api/auth.test" => Ok(json!({"ok":true,"user_id":"U00000099"})),

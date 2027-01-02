@@ -1016,7 +1016,6 @@ mod tests {
     #[test]
     fn notice_links_follow_the_source_organization() {
         let w = Workspace::new();
-        crate::inbox::model::setup(&w.db).unwrap();
         w.db.execute_batch(
             "INSERT INTO inbox_sources(id,org,name,config) VALUES('feed','work','Feed','{}');
              INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important)

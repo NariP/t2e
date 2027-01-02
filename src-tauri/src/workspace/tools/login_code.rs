@@ -5,7 +5,6 @@ use crate::workspace::{
     model::decisions::{self, Opening, Settlement},
     transitions::immediate,
 };
-use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -433,7 +432,7 @@ pub(crate) fn wait_fields(
     let until = Instant::now() + Duration::from_secs(ttl);
     let mut resume = ctx.options.clone();
     resume.attachments.clear();
-    let expires_at = Utc::now().timestamp_millis() + ttl as i64 * 1000;
+    let expires_at = crate::clock::moment().timestamp_millis() + ttl as i64 * 1000;
     card["expiresAt"] = json!(expires_at);
     let again = card.as_object_mut().and_then(|shown| shown.remove("again"));
     let mut meta = json!({

@@ -20,7 +20,7 @@ pub(crate) fn permit(secrets: bool, itself: bool) {
     SELF_OPEN.store(itself, Relaxed);
 }
 
-pub(super) fn blocked_for(own_id: &str, secrets: bool, itself: bool) -> Vec<&'static str> {
+fn blocked_for(own_id: &str, secrets: bool, itself: bool) -> Vec<&'static str> {
     let mut blocked = Vec::new();
     if !secrets {
         blocked.extend(words("secret_apps"));
@@ -688,3 +688,7 @@ pub(super) fn parse<'a>(
         action => mutation(action, args, state),
     }
 }
+
+#[cfg(test)]
+#[path = "request_tests.rs"]
+mod tests;

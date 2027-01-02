@@ -279,7 +279,7 @@ pub(super) fn follow(db: &Connection, next: &Work) -> Result<Follow, String> {
     })
 }
 
-pub(super) fn decision_from(row: &Value) -> Option<Decision> {
+fn decision_from(row: &Value) -> Option<Decision> {
     if row["state"] != "pending" || !matches!(row["kind"].as_str(), Some("approval" | "question")) {
         return None;
     }
@@ -472,3 +472,7 @@ const SHOWN_CHARS: usize = 2000;
 fn shown_detail(text: &str) -> String {
     text.chars().take(SHOWN_CHARS).collect()
 }
+
+#[cfg(test)]
+#[path = "conversation_tests.rs"]
+mod tests;

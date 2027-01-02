@@ -58,7 +58,7 @@ impl ChromeHost for FakeChrome {
     }
 }
 
-fn setup(read_only: bool, org: &str) -> (tempfile::TempDir, rusqlite::Connection, String, Scope) {
+fn setup(org: &str) -> (tempfile::TempDir, rusqlite::Connection, String, Scope) {
     let dir = tempfile::tempdir().unwrap();
     let db = model::database(dir.path()).unwrap();
     let project = dir.path().join("proj");
@@ -79,13 +79,12 @@ fn setup(read_only: bool, org: &str) -> (tempfile::TempDir, rusqlite::Connection
         org: org.into(),
         project: true,
     };
-    let _ = read_only;
     (dir, db, "th".into(), scope)
 }
 
 #[test]
 fn status_lists_org_profiles_and_handles_waiting_paired_and_disconnected() {
-    let (dir, db, thread, scope) = setup(false, "org-a");
+    let (dir, db, thread, scope) = setup("org-a");
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let opts = options;
@@ -147,7 +146,7 @@ fn status_lists_org_profiles_and_handles_waiting_paired_and_disconnected() {
 
 #[test]
 fn open_receipts_and_revoke_enforce_url_validation_and_read_only() {
-    let (dir, db, thread, scope) = setup(false, "org-a");
+    let (dir, db, thread, scope) = setup("org-a");
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let opts = options;
@@ -230,7 +229,7 @@ fn open_receipts_and_revoke_enforce_url_validation_and_read_only() {
 
 #[test]
 fn today_conversation_requires_org_for_chrome_profile() {
-    let (dir, db, _, _) = setup(false, "org-a");
+    let (dir, db, _, _) = setup("org-a");
     let thread = model::new_thread(&db, "today", "Overview").unwrap();
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
@@ -276,7 +275,7 @@ fn today_conversation_requires_org_for_chrome_profile() {
 
 #[test]
 fn open_links_is_dispatched_and_shares_user_defaults_with_settings() {
-    let (dir, db, thread, _) = setup(false, "");
+    let (dir, db, thread, _) = setup("");
     let options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let mut ctx = Context {
@@ -338,7 +337,7 @@ fn open_links_is_dispatched_and_shares_user_defaults_with_settings() {
 
 #[test]
 fn chrome_link_settings_enforce_scope_and_hide_private_profiles() {
-    let (dir, db, thread, _) = setup(false, "mint");
+    let (dir, db, thread, _) = setup("mint");
     let options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let ctx = Context {
@@ -400,7 +399,7 @@ fn chrome_link_settings_enforce_scope_and_hide_private_profiles() {
 
 #[test]
 fn chrome_profile_status_enriches_metadata_and_open_links_routes_profile_id() {
-    let (dir, db, thread, scope) = setup(false, "mint");
+    let (dir, db, thread, scope) = setup("mint");
     crate::profile::ProfileRoot(dir.path().to_owned())
         .write(
             "onboarding",

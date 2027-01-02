@@ -155,26 +155,6 @@ impl Rules {
         }
         programs
     }
-
-    #[cfg(test)]
-    pub fn is_heavy(&self, program: &str, args: &[impl AsRef<OsStr>]) -> bool {
-        let programs = self.programs();
-        let Some(patterns) = programs.get(program) else {
-            return false;
-        };
-        let Some(patterns) = patterns else {
-            return true;
-        };
-        args.iter()
-            .map(|arg| arg.as_ref().to_string_lossy())
-            .take_while(|arg| arg != "--")
-            .any(|arg| {
-                patterns.iter().any(|p| match p.strip_suffix('*') {
-                    Some(prefix) => arg.starts_with(prefix),
-                    None => arg == *p,
-                })
-            })
-    }
 }
 
 fn quote(path: &Path) -> String {

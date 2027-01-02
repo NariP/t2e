@@ -342,7 +342,8 @@ type Claimed = (
 );
 #[cfg(test)]
 pub fn claim(db: &mut Connection) -> Result<Option<Job>> {
-    claim_at(db, chrono::Utc::now().timestamp() + 5)
+    let every_report_is_due = crate::test_support::NOW + 5;
+    claim_at(db, every_report_is_due)
 }
 fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
     let preferences = Path::new(db.path().unwrap_or_default())
@@ -452,7 +453,7 @@ pub fn advance(
     first: bool,
 ) -> Result<Option<i64>> {
     use tauri::Emitter;
-    let Some(start) = begin_at(root, db, first, chrono::Utc::now().timestamp())? else {
+    let Some(start) = begin_at(root, db, first, crate::clock::moment().timestamp())? else {
         return receipts::next(db);
     };
     let app = app.clone();
@@ -475,7 +476,7 @@ pub fn advance(
         let _ = app.emit("t2e:jobs", ());
         crate::routines::start(&app, &root);
     });
-    Ok(Some(chrono::Utc::now().timestamp()))
+    Ok(Some(crate::clock::moment().timestamp()))
 }
 pub struct Start {
     pub job: Job,
@@ -498,10 +499,10 @@ pub fn dispatch(
         )
     });
     conclude(db, &job, outcome)?;
-    Ok(Some(chrono::Utc::now().timestamp()))
+    Ok(Some(crate::clock::moment().timestamp()))
 }
 fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Start>> {
-    begin_at(root, db, first, chrono::Utc::now().timestamp() + 5)
+    begin_at(root, db, first, crate::clock::moment().timestamp() + 5)
 }
 fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<Option<Start>> {
     if first {
@@ -648,6 +649,3 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
     }
     tx.commit().map_err(err)
 }
-
-#[cfg(test)]
-pub(crate) use crate::workspace::legacy_baseline::today::autonomy as install;

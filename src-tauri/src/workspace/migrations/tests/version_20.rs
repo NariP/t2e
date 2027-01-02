@@ -74,16 +74,16 @@ fn s3c_cancelled_inquiry_keeps_its_closing_time() {
 #[test]
 fn s3c_a_middle_group_failure_rolls_back_earlier_groups() {
     let root = tempdir().unwrap();
-    let mut db = s3b_fixture(&root, 18);
+    let mut db = s3b_fixture(&root, 1);
     db.execute_batch(
         "INSERT INTO deployment_cache(key,value) VALUES('attempt','{}');
          INSERT INTO conversation_context(thread,used,window) VALUES('a','unknown',100);",
     )
     .unwrap();
 
-    let reason = apply_fixture(&mut db, root.path(), &fixture_steps()).unwrap_err();
+    let reason = apply(&mut db, root.path(), MIGRATIONS).unwrap_err();
     assert!(reason.contains("conversation_context"), "{reason}");
-    assert_eq!(version(&db).unwrap(), 18);
+    assert_eq!(version(&db).unwrap(), 1);
     let strict: bool = db
         .query_row(
             "SELECT strict FROM pragma_table_list WHERE name='deployment_cache'",

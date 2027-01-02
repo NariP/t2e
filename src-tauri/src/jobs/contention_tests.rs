@@ -2,6 +2,7 @@ use super::*;
 use crate::workspace::model::{self, Mutation, Query};
 use rusqlite::{Connection, TransactionBehavior};
 use std::{
+    cell::{Cell, RefCell},
     io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
 };
@@ -46,9 +47,43 @@ fn peer_writer() {
     println!("writer acquired");
     std::io::stdout().flush().unwrap();
     if hold == "hold" {
-        std::thread::sleep(Duration::from_secs(6));
+        let mut until_the_test_lets_go = String::new();
+        std::io::stdin()
+            .read_line(&mut until_the_test_lets_go)
+            .unwrap();
     }
     tx.commit().unwrap();
+}
+
+thread_local! {
+    static HELD_WRITER: RefCell<Option<Writer>> = const { RefCell::new(None) };
+    static WAITS_THE_WRITER_OUTLASTS: Cell<usize> = const { Cell::new(0) };
+}
+const ONE_WAIT: usize = 1;
+const BOTH_WAITS_OF_AN_ORDINARY_SAVE: usize = 2;
+
+fn a_wait_runs_out_until_the_writer_leaves(_: i32) -> bool {
+    let outlasted = WAITS_THE_WRITER_OUTLASTS.get();
+    if outlasted > 0 {
+        WAITS_THE_WRITER_OUTLASTS.set(outlasted - 1);
+        return false;
+    }
+    match HELD_WRITER.take() {
+        Some(writer) => {
+            writer.finish();
+            true
+        }
+        None => false,
+    }
+}
+
+fn profile_whose_saves_meet_a_held_writer(root: &Path) -> Connection {
+    model::BUSY_WAIT_IN_THIS_TEST.set(Some(a_wait_runs_out_until_the_writer_leaves));
+    database(root).unwrap()
+}
+
+fn the_writer_left() -> bool {
+    HELD_WRITER.with_borrow(Option::is_none)
 }
 
 struct Writer(Child);
@@ -62,6 +97,7 @@ impl Writer {
         ])
         .current_dir(root)
         .env("T2E_TEST_PEER_WRITER", if hold { "hold" } else { "commit" })
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped());
         let mut writer = Self(cmd.spawn().unwrap());
         assert!(BufReader::new(writer.0.stdout.as_mut().unwrap())
@@ -69,7 +105,13 @@ impl Writer {
             .any(|line| line.unwrap().contains("writer acquired")));
         writer
     }
+    fn hold_through(root: &Path, waits: usize) {
+        assert!(the_writer_left(), "one held writer at a time");
+        WAITS_THE_WRITER_OUTLASTS.set(waits);
+        HELD_WRITER.set(Some(Self::start(root, true)));
+    }
     fn finish(mut self) {
+        drop(self.0.stdin.take());
         assert!(self.0.wait().unwrap().success());
     }
 }
@@ -82,28 +124,27 @@ impl Drop for Writer {
 
 fn completed_once(lock_answer: bool) {
     let root = tempdir().unwrap();
-    let mut db = database(root.path()).unwrap();
+    let mut db = profile_whose_saves_meet_a_held_writer(root.path());
     let turn = conversation(&mut db);
     let options = serde_json::from_value(
         json!({"runner":crate::onboarding::RunnerId::Codex,"model":"fixture","effort":"low"}),
     )
     .unwrap();
     let mut calls = 0;
-    let mut writer = None;
     let result = with_options(root.path(), &turn, &options, false, || {
         model::turn_with_options(&mut db, &turn, &options, |_| {
             calls += 1;
             if lock_answer {
-                writer = Some(Writer::start(root.path(), true));
+                Writer::hold_through(root.path(), ONE_WAIT);
             }
             Ok("answer".into())
         })?;
         if !lock_answer {
-            writer = Some(Writer::start(root.path(), true));
+            Writer::hold_through(root.path(), ONE_WAIT);
         }
         Ok(())
     });
-    writer.unwrap().finish();
+    assert!(the_writer_left(), "a save met the writer");
     result.unwrap();
     with_options(root.path(), &turn, &options, false, || panic!("replayed")).unwrap();
     assert_eq!(calls, 1);
@@ -133,11 +174,11 @@ fn completed_once(lock_answer: bool) {
 }
 
 #[test]
-fn answer_survives_six_second_writer() {
+fn answer_survives_a_writer_that_outlasts_one_wait() {
     completed_once(true)
 }
 #[test]
-fn job_state_survives_six_second_writer() {
+fn job_state_survives_a_writer_that_outlasts_one_wait() {
     completed_once(false)
 }
 
@@ -212,7 +253,8 @@ fn exhausted_answer_lock(language: &str) -> String {
         .unwrap();
     let mut db = database(root.path()).unwrap();
     let turn = conversation(&mut db);
-    db.busy_timeout(Duration::from_millis(10)).unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    model::INTERRUPTED_SAVE_WAIT_IN_THIS_TEST.set(Duration::ZERO);
     let mut peer = database(root.path()).unwrap();
     let mut lock = None;
     let reason = model::turn(&mut db, &turn, |_| {
@@ -240,13 +282,13 @@ fn exhausted_answer_lock(language: &str) -> String {
 fn bridge_completion_survives_writer_after_last_chunk() {
     use crate::workspace::bridge;
     let root = tempdir().unwrap();
-    let mut db = database(root.path()).unwrap();
+    let mut db = profile_whose_saves_meet_a_held_writer(root.path());
     let turn = conversation(&mut db);
     let options = serde_json::from_value(
         json!({"runner":crate::onboarding::RunnerId::Codex,"model":"fixture","effort":"low"}),
     )
     .unwrap();
-    let mut writer = None;
+    let mut held = false;
     let result = model::turn_with_options(&mut db, &turn, &options, |ctx| {
         let mut cmd = Command::new("/bin/sh");
         cmd.env_clear().args([
@@ -269,12 +311,13 @@ printf '%s\n' '{"type":"result","text":"complete"}' '{"type":"done","status":"co
         };
         let finished = bridge::run(cmd, &req, |_, text| {
             assert_eq!(text, "complete");
-            assert!(writer.is_none());
-            writer = Some(Writer::start(root.path(), true));
+            assert!(!held);
+            held = true;
+            Writer::hold_through(root.path(), ONE_WAIT);
         })?;
         Ok(finished.reply)
     });
-    writer.unwrap().finish();
+    assert!(held && the_writer_left(), "a save met the writer");
     result.unwrap();
     assert_eq!(
         db.query_row(
@@ -345,8 +388,8 @@ fn bot_inspection_does_not_contend_with_a_writer() {
 fn briefing_survives_another_process_saving() {
     use crate::today::dialogue;
     let root = tempdir().unwrap();
-    let mut db = database(root.path()).unwrap();
-    let thread = model::new_thread(&db, "today:org", "Fixture").unwrap();
+    let mut db = profile_whose_saves_meet_a_held_writer(root.path());
+    let thread = model::new_thread(&db, "today", "Fixture").unwrap();
     let req = dialogue::Request {
         thread,
         request: "brief".into(),
@@ -355,13 +398,14 @@ fn briefing_survives_another_process_saving() {
         language: "ko".into(),
         kind: dialogue::Kind::Briefing,
     };
-    let mut writer = None;
+    let mut held = false;
     let result = dialogue::respond(&mut db, &req, &[], |_| {
-        assert!(writer.is_none());
-        writer = Some(Writer::start(root.path(), true));
+        assert!(!held);
+        held = true;
+        Writer::hold_through(root.path(), ONE_WAIT);
         Ok("summary".into())
     });
-    writer.unwrap().finish();
+    assert!(held && the_writer_left(), "a save met the writer");
     result.unwrap();
     dialogue::respond(&mut db, &req, &[], |_| panic!("duplicate briefing")).unwrap();
     assert_eq!(
@@ -378,24 +422,20 @@ fn briefing_survives_another_process_saving() {
 #[test]
 fn interrupted_saves_do_not_block_the_next_message_or_replay_the_first() {
     let root = tempdir().unwrap();
-    let mut db = database(root.path()).unwrap();
+    let mut db = profile_whose_saves_meet_a_held_writer(root.path());
     let mut turn = conversation(&mut db);
     turn.request = "interrupted-save".into();
     let opts: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"codex","model":"fixture"})).unwrap();
-    let mut writer = None;
-    db.busy_timeout(Duration::from_millis(80)).unwrap();
-    let start = std::time::Instant::now();
     let result = with_options(root.path(), &turn, &opts, false, || {
         model::turn_with_options(&mut db, &turn, &opts, |_| {
             model::followups::add(&database(root.path())?, &turn.id, "queued", opts.clone())?;
-            writer = Some(Writer::start(root.path(), true));
+            Writer::hold_through(root.path(), BOTH_WAITS_OF_AN_ORDINARY_SAVE);
             Ok("already executed".into())
         })
     });
     assert!(result.is_err());
-    writer.unwrap().finish();
-    assert!(start.elapsed() < Duration::from_secs(60));
+    assert!(the_writer_left(), "the interrupted save met the writer");
     let (job,state):(String,String)=db.query_row("SELECT j.state,d.state FROM run_jobs j JOIN deliveries d ON j.id=d.request WHERE j.id=?",[&turn.request],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
     assert_eq!(
         (job, state),

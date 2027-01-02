@@ -126,7 +126,7 @@ fn collect_source(
     {
         return Err("This collection source is paused.".into());
     }
-    collector::checked(&db, id, chrono::Utc::now().timestamp())?;
+    collector::checked(&db, id, crate::clock::moment().timestamp())?;
     let zone = crate::clock::user_zone(&root.0);
     let requested_day = crate::clock::today(&root.0);
     let snapshot = (|| {

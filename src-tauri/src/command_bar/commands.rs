@@ -135,7 +135,7 @@ fn terminal(status: &str) -> bool {
     matches!(status, "done" | "error")
 }
 
-pub(super) fn can_submit(bar: &Current) -> bool {
+fn can_submit(bar: &Current) -> bool {
     matches!(bar.mode, Mode::Input | Mode::Hud | Mode::Done | Mode::Error)
         && bar.task.takes_a_request()
         && !bar.is_answering()
@@ -552,3 +552,7 @@ pub fn command_bar_set(
     super::manage::applied(&root);
     settings(&root)
 }
+
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod tests;

@@ -3,6 +3,7 @@ use serde_json::json;
 use t2e::{profile::ProfileRoot, workspace::model};
 #[test]
 fn completed_project_turns_create_one_automatic_record_and_expire_only_automatic_history() {
+    t2e::clock::hold_at(1_781_492_400);
     let root = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();

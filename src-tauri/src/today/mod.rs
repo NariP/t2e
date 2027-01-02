@@ -195,7 +195,7 @@ fn dispatch_visible(
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(err)?;
             let items =
-                open_threads::refresh(&tx, org, &[], hidden, chrono::Utc::now().timestamp())?;
+                open_threads::refresh(&tx, org, &[], hidden, crate::clock::moment().timestamp())?;
             tx.commit().map_err(err)?;
             serde_json::to_value(items).map_err(err)
         }

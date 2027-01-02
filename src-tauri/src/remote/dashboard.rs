@@ -31,7 +31,8 @@ pub(super) fn today(db: &Connection, orgs: &[String], day: &str) -> Result<Value
 pub(super) fn notices(db: &Connection, orgs: &[String]) -> Result<Value, String> {
     let mut items = Vec::new();
     for org in orgs {
-        let page = crate::inbox::model::notice_page(db, org, "", false, false, 0)?;
+        let today = crate::clock::date_now(db);
+        let page = crate::inbox::model::notice_page(db, org, "", false, false, 0, today)?;
         for item in page.as_array().ok_or("Could not list notifications")? {
             items.push(json!({
                 "id":item["id"], "organization":org, "title":item["title"], "sender":item["sender"],

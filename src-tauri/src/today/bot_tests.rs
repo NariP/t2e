@@ -185,7 +185,7 @@ fn handoff_uses_same_organization_unique_role_match_and_model_can_only_request_c
 ) {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org)VALUES('a','bot','Editor','one'),('b','bot','Editor','two'),('today:one','today','Today','one');INSERT INTO threads(id,space_id,title)VALUES('today-q','today:one','Today');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org)VALUES('a','bot','Editor','one'),('b','bot','Editor','two');INSERT INTO threads(id,space_id,title)VALUES('today-q','today','Today');").unwrap();
     let data = json!({"name":"Editor","duty":"review release announcements","skills":["writing"],"runner":"codex","projects":[]});
     let proposed = act(
         &mut db,
@@ -347,7 +347,7 @@ fn dismissed_proposals_respect_scope_and_bot_visibility() {
 fn conversation_creation_uses_the_original_scope_and_waits_for_card_approval() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Release','globex'),('today:work','today','Today','work'); INSERT INTO threads(id,space_id,title) VALUES('t','p','Chat'),('s','today','Today'),('w','today:work','Today'); INSERT INTO messages(thread_id,role,body) VALUES('s','user','Make a report bot'),('w','user','Make a report bot');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Release','globex'),('wp','project','Desk','work'); INSERT INTO threads(id,space_id,title) VALUES('t','p','Chat'),('s','today','Today'),('w','wp','Chat'); INSERT INTO messages(thread_id,role,body) VALUES('s','user','Make a report bot'),('w','user','Make a report bot');").unwrap();
     let proposal = |projects: Value, thread: &str| {
         let message: i64 = crate::workspace::model::database(root.path())
             .unwrap()
@@ -522,4 +522,67 @@ fn a_missing_bot_suggestion_is_refused_in_the_display_language() {
         "No bot suggestion that can be handled was found."
     );
     assert_eq!(refusal("ko"), "처리 가능한 봇 제안을 찾지 못했어요.");
+}
+
+#[test]
+fn a_lead_bot_is_shown_the_suggestion_button_format_and_the_suggest_mode_asks_for_it() {
+    let (_profile, mut db) = crate::test_support::profile_database();
+    let bot = crate::test_support::bot(&mut db, "one", "Planner");
+    let chat = crate::test_support::conversation(&mut db, &bot, "Plan");
+    let shown = sections(&db, &chat).unwrap();
+    let section = |name: &str| {
+        shown
+            .iter()
+            .find(|(section, _)| *section == name)
+            .map(|(_, text)| text.as_str())
+            .unwrap()
+    };
+    let guidance = section("bot_rules")
+        .lines()
+        .find(|line| line.contains("t2e-next"))
+        .unwrap();
+    let example = guidance
+        .split("```t2e-next ")
+        .nth(1)
+        .and_then(|rest| rest.split(" ```").next())
+        .expect("example block");
+    let block: Value = serde_json::from_str(example).unwrap();
+    let kinds: Vec<_> = block["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["reply", "bot_run"]);
+    let written: Vec<&str> = example
+        .split_once('[')
+        .and_then(|(_, rest)| rest.rsplit_once(']'))
+        .unwrap()
+        .0
+        .split("},{")
+        .collect();
+    let keys_in_the_order_shown = |option: &str| -> Vec<String> {
+        let mut parts: Vec<&str> = option.split("\":").collect();
+        parts.pop();
+        parts
+            .iter()
+            .map(|before| before.rsplit('"').next().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        keys_in_the_order_shown(written[0]),
+        ["label", "type", "prompt"]
+    );
+    assert_eq!(
+        keys_in_the_order_shown(written[1]),
+        ["label", "type", "botId", "projectId", "tier", "prompt"]
+    );
+    assert!(guidance.contains("\"exclusive\":true"), "{guidance}");
+    assert!(
+        guidance.contains("yes/no") || guidance.contains("A/B"),
+        "{guidance}"
+    );
+    let suggest = section("bot_soul").lines().next().unwrap();
+    assert!(suggest.starts_with("Proactivity: suggest."), "{suggest}");
+    assert!(suggest.contains("t2e-next"), "{suggest}");
 }

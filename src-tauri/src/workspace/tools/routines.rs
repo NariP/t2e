@@ -62,7 +62,8 @@ fn schedule(args: &Value, kept: Option<&Value>) -> Result<Value> {
         .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
         .map(|dt| dt.timestamp());
     if let Some(minutes) = args["intervalMinutes"].as_u64() {
-        let anchor = next.unwrap_or_else(|| chrono::Utc::now().timestamp() + (minutes as i64) * 60);
+        let anchor =
+            next.unwrap_or_else(|| crate::clock::moment().timestamp() + (minutes as i64) * 60);
         return Ok(json!({"kind":"interval","minutes":minutes,"anchor":anchor}));
     }
     let clock = kept.filter(|trigger| trigger["kind"] == "clock");

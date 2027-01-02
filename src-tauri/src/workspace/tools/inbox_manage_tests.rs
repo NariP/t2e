@@ -16,7 +16,6 @@ struct Fixture {
 
 fn seed_notice(profile: &std::path::Path, org: &str) -> i64 {
     let mut db = database(profile).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     let source = crate::inbox::model::dispatch(
         &mut db,
         serde_json::from_value(json!({
@@ -51,7 +50,8 @@ fn seed_notice(profile: &std::path::Path, org: &str) -> i64 {
         crate::test_support::day(),
     )
     .unwrap();
-    crate::inbox::model::notice_page(&db, org, "", false, true, 0).unwrap()[0]["id"]
+    crate::inbox::model::notice_page(&db, org, "", false, true, 0, crate::test_support::day())
+        .unwrap()[0]["id"]
         .as_i64()
         .unwrap()
 }

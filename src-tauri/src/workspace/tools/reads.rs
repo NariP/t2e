@@ -56,7 +56,7 @@ impl Host for Mac {
             root,
             runner,
             std::process::Command::new(runner.executable()?),
-            chrono::Utc::now().timestamp(),
+            crate::clock::moment().timestamp(),
         )
     }
     fn system(&self, root: &Path) -> Result<Value> {
@@ -129,7 +129,7 @@ fn usage(root: &ProfileRoot, scope: &Scope, args: &Value, host: &dyn Host) -> Re
             Ok(json!({"limits": refreshed["limits"], "subscription": refreshed["subscription"]}))
         }
         "limits" => {
-            let saved = crate::usage::read(&root.0, None, chrono::Utc::now().timestamp())?;
+            let saved = crate::usage::read(&root.0, None, crate::clock::moment().timestamp())?;
             Ok(json!({"limits": saved["limits"]}))
         }
         _ => Err("Choose action: tokens, balances or limits.".into()),

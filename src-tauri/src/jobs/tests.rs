@@ -76,7 +76,6 @@ fn short_and_durable_waits_survive_restarts_and_deliver_only_once() {
     };
     let owner = thread("Owner");
     let target = thread("Target");
-    init(&db).unwrap();
     let run = Turn {
         id: owner.clone(),
         request: "run".into(),
@@ -172,7 +171,6 @@ fn idle_profiles_have_no_maintenance_deadline_and_timer_cancellation_removes_its
     let root = tempdir().unwrap();
     assert_eq!(next_due(root.path()).unwrap(), None);
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    init(&db).unwrap();
     assert_eq!(next_due(root.path()).unwrap(), None);
     let id = crate::workspace::model::mutate(
         &mut db,
@@ -272,20 +270,11 @@ fn worker_routes_persist_explicit_alias_and_scope_without_overwriting_mac_defaul
 
 #[test]
 fn generation_completion_restores_original_runner_settings_and_queues_one_scoped_resume() {
-    use crate::workspace::model::{self, followups, Mutation};
+    use crate::workspace::model::{self, followups};
     let root = tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();
-    let thread = model::mutate(
-        &mut db,
-        Mutation::NewThread {
-            space: "today:work".into(),
-            title: "Report".into(),
-        },
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let space = crate::test_support::bot(&mut db, "work", "Reporter");
+    let thread = crate::test_support::conversation(&mut db, &space, "Report");
     let item = uuid::Uuid::new_v4().to_string();
     db.execute(
         "INSERT INTO creative_jobs(id,org,thread_id,input,state,due,created_at)VALUES(?,'work',?,'{}','polling',0,0)",
@@ -332,27 +321,17 @@ fn generation_completion_restores_original_runner_settings_and_queues_one_scoped
 
 #[test]
 fn background_wait_observes_the_independent_project_worker_and_rejects_another_organization() {
-    use crate::workspace::model::{self, Mutation};
+    use crate::workspace::model;
     let root = tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();
     let make = |db: &mut rusqlite::Connection, org: &str| {
-        model::mutate(
-            db,
-            Mutation::NewThread {
-                space: format!("today:{org}"),
-                title: "Reports".into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
+        let space = crate::test_support::bot(db, org, "Reporter");
+        crate::test_support::conversation(db, &space, "Reports")
     };
     let thread = make(&mut db, "own");
     let other = make(&mut db, "other");
     let external = uuid::Uuid::new_v4().to_string();
     db.execute("INSERT INTO background_commands(id,thread_id,recipe,code,output,state,script,cwd)VALUES(?,?,'build',0,'','running','build','.')",rusqlite::params![external,thread]).unwrap();
-    init(&db).unwrap();
     let wait = WaitFor::Background {
         id: external.clone(),
     };
@@ -382,7 +361,7 @@ fn short_chat_wait_holds_one_run_without_a_runner_and_rejects_excess_before_slee
     let thread = model::mutate(
         &mut db,
         Mutation::NewThread {
-            space: "today:work".into(),
+            space: "today".into(),
             title: "Wait".into(),
         },
     )
@@ -395,7 +374,12 @@ fn short_chat_wait_holds_one_run_without_a_runner_and_rejects_excess_before_slee
         request: "short-1".into(),
         text: "/wait 1".into(),
     };
-    with_slot(root.path(), &turn, Codex, false, || {
+    let paused = std::cell::RefCell::new(Vec::new());
+    let recorded = core::Pace {
+        queue_recheck: Duration::from_secs(5),
+        pause: &|time| paused.borrow_mut().push(time),
+    };
+    core::execute_bound(root.path(), &turn, Codex, None, false, &recorded, || {
         panic!("no AI for short wait")
     })
     .unwrap();
@@ -407,17 +391,25 @@ fn short_chat_wait_holds_one_run_without_a_runner_and_rejects_excess_before_slee
         )
         .unwrap();
     assert_eq!(elapsed, 1);
+    assert_eq!(*paused.borrow(), [Duration::from_secs(1)]);
     for (idx, text) in ["/wait 61 60", "/wait 1 1 1 1", "/wait invalid"]
         .iter()
         .enumerate()
     {
         turn.request = format!("short-invalid-{idx}");
         turn.text = text.to_string();
-        assert!(with_slot(root.path(), &turn, Codex, false, || panic!(
-            "no AI on invalid wait"
-        ))
+        assert!(core::execute_bound(
+            root.path(),
+            &turn,
+            Codex,
+            None,
+            false,
+            &recorded,
+            || panic!("no AI on invalid wait")
+        )
         .is_err());
     }
+    assert_eq!(*paused.borrow(), [Duration::from_secs(1)]);
 }
 
 #[test]
@@ -429,7 +421,7 @@ fn pending_approval_frees_the_runner_and_only_its_final_answer_wakes_the_watcher
         model::mutate(
             &mut db,
             Mutation::NewThread {
-                space: "today:work".into(),
+                space: "today".into(),
                 title: title.into(),
             },
         )
@@ -443,7 +435,6 @@ fn pending_approval_frees_the_runner_and_only_its_final_answer_wakes_the_watcher
     let opts =
         serde_json::from_value(json!({"runner":"codex","model":"fixture","effort":"low"})).unwrap();
     let target = WaitFor::Conversation { id: actor.clone() };
-    init(&db).unwrap();
     register_watch(&mut db, observer, &target, None, now()).unwrap();
     let run = Turn {
         id: actor.clone(),
@@ -485,25 +476,14 @@ fn pending_approval_frees_the_runner_and_only_its_final_answer_wakes_the_watcher
 
 #[test]
 fn watching_a_completed_delegated_job_delivers_once_and_preserves_organization_scope() {
-    use crate::workspace::model::{self, Mutation};
+    use crate::workspace::model;
     let root = tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();
-    let mut create = |org: &str| {
-        model::mutate(
-            &mut db,
-            Mutation::NewThread {
-                space: format!("today:{org}"),
-                title: "Job".into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let child = create("team");
-    let own = create("team");
-    let other = create("other");
+    let team = crate::test_support::bot(&mut db, "team", "Worker");
+    let outside = crate::test_support::bot(&mut db, "other", "Worker");
+    let child = crate::test_support::conversation(&mut db, &team, "Job");
+    let own = crate::test_support::conversation(&mut db, &team, "Job");
+    let other = crate::test_support::conversation(&mut db, &outside, "Job");
     let run = Turn {
         id: child,
         request: "finished-delegated".into(),
@@ -521,7 +501,6 @@ fn watching_a_completed_delegated_job_delivers_once_and_preserves_organization_s
 fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    init(&db).unwrap();
     let thread = crate::workspace::model::mutate(
         &mut db,
         crate::workspace::model::Mutation::NewThread {
@@ -623,7 +602,6 @@ fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
     legacy
         .execute_batch("DROP TRIGGER IF EXISTS bot_report_fallback; DROP TABLE bot_report_batches;")
         .unwrap();
-    crate::today::bots::autonomy::install(&legacy).unwrap();
     drop(legacy);
     let db = crate::workspace::model::database(legacy_root.path()).unwrap();
     let page = model::feed::page(&db, &thread, None, None, None).unwrap();
@@ -842,13 +820,28 @@ fn a_run_still_waiting_for_a_seat_can_be_stopped() {
         request: "stopped-four".into(),
         text: "Queued task".into(),
     };
-    let started = std::time::Instant::now();
-    let stopped = with_slot(root.path(), &turn, Claude, true, || {
-        panic!("a stopped run must not start its runner")
+    let profile = root.path().to_owned();
+    let run = std::thread::spawn(move || {
+        let a_recheck_this_test_never_waits_for = core::Pace {
+            queue_recheck: Duration::from_secs(100),
+            pause: &std::thread::sleep,
+        };
+        core::execute_bound(
+            &profile,
+            &turn,
+            Claude,
+            None,
+            true,
+            &a_recheck_this_test_never_waits_for,
+            || panic!("a stopped run must not start its runner"),
+        )
     });
     assert!(stopper.join().unwrap());
+    crate::test_support::until_true("the stopped run to end before its next recheck", || {
+        run.is_finished()
+    });
+    let stopped = run.join().unwrap();
     assert!(stopped.is_err());
-    assert!(started.elapsed() < Duration::from_secs(4));
     let state = list(&db).unwrap()["jobs"]
         .as_array()
         .unwrap()
@@ -863,7 +856,6 @@ fn a_run_still_waiting_for_a_seat_can_be_stopped() {
 fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    init(&db).unwrap();
     let thread = |db: &mut rusqlite::Connection, title: &str| {
         crate::workspace::model::mutate(
             db,
@@ -1038,149 +1030,71 @@ fn a_long_run_that_keeps_working_is_not_marked_stalled() {
     assert_eq!(stalled("quiet-long"), true);
 }
 #[test]
-fn array_wait_all_settled_waits_for_every_target_and_wakes_with_summary() {
-    let root = tempdir().unwrap();
-    let mut db = crate::workspace::model::database(root.path()).unwrap();
-    let mut make_thread = |title: &str| {
-        crate::workspace::model::mutate(
-            &mut db,
-            crate::workspace::model::Mutation::NewThread {
-                space: "today".into(),
-                title: title.into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let owner = make_thread("Owner");
-    let first = make_thread("First");
-    let second = make_thread("Second");
-    init(&db).unwrap();
-    let options: crate::workspace::Options =
-        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
-    let group = WaitFor::Group {
-        policy: WaitPolicy::AllSettled,
-        targets: vec![
-            WaitFor::Conversation { id: first.clone() },
-            WaitFor::Conversation { id: second.clone() },
-        ],
-    };
-    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
-    signal(
-        &mut db,
-        &WaitFor::Conversation { id: first },
-        "First done",
-        110,
-    )
-    .unwrap();
-    assert_eq!(wake(&mut db, 111).unwrap(), 0);
-    signal(
-        &mut db,
-        &WaitFor::Conversation { id: second },
-        "Second done",
-        120,
-    )
-    .unwrap();
-    assert_eq!(wake(&mut db, 121).unwrap(), 1);
-    let wake_msg: String = db
-        .query_row(
-            "SELECT body FROM messages WHERE thread_id=? AND role='system' ORDER BY id DESC LIMIT 1",
-            [&owner],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(wake_msg.contains("First done"));
-    assert!(wake_msg.contains("Second done"));
-}
-#[test]
-fn array_wait_fail_fast_wakes_immediately_on_first_failure() {
-    let root = tempdir().unwrap();
-    let mut db = crate::workspace::model::database(root.path()).unwrap();
-    let mut make_thread = |title: &str| {
-        crate::workspace::model::mutate(
-            &mut db,
-            crate::workspace::model::Mutation::NewThread {
-                space: "today".into(),
-                title: title.into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let owner = make_thread("Owner");
-    let first = make_thread("First");
-    let second = make_thread("Second");
-    init(&db).unwrap();
-    let options: crate::workspace::Options =
-        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
-    let group = WaitFor::Group {
-        policy: WaitPolicy::FailFast,
-        targets: vec![
-            WaitFor::Conversation { id: first.clone() },
-            WaitFor::Conversation { id: second },
-        ],
-    };
-    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
-    signal(
-        &mut db,
-        &WaitFor::Conversation { id: first },
-        "Conversation run failed",
-        110,
-    )
-    .unwrap();
-    assert_eq!(wake(&mut db, 111).unwrap(), 1);
-    let wake_msg: String = db
-        .query_row(
-            "SELECT body FROM messages WHERE thread_id=? AND role='system' ORDER BY id DESC LIMIT 1",
-            [&owner],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(wake_msg.contains("failed"));
-}
-#[test]
-fn array_wait_any_wakes_on_first_completion() {
-    let root = tempdir().unwrap();
-    let mut db = crate::workspace::model::database(root.path()).unwrap();
-    let mut make_thread = |title: &str| {
-        crate::workspace::model::mutate(
-            &mut db,
-            crate::workspace::model::Mutation::NewThread {
-                space: "today".into(),
-                title: title.into(),
-            },
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let owner = make_thread("Owner");
-    let first = make_thread("First");
-    let second = make_thread("Second");
-    init(&db).unwrap();
-    let options: crate::workspace::Options =
-        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
-    let group = WaitFor::Group {
-        policy: WaitPolicy::Any,
-        targets: vec![
-            WaitFor::Conversation { id: first.clone() },
-            WaitFor::Conversation { id: second },
-        ],
-    };
-    park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
-    signal(
-        &mut db,
-        &WaitFor::Conversation { id: first },
-        "Winner branch ready",
-        110,
-    )
-    .unwrap();
-    assert_eq!(wake(&mut db, 111).unwrap(), 1);
+fn a_group_wait_wakes_when_its_policy_is_met_all_settled_fail_fast_or_any() {
+    for (policy, signals, summary) in [
+        (
+            WaitPolicy::AllSettled,
+            vec![("First done", 0), ("Second done", 1)],
+            vec!["First done", "Second done"],
+        ),
+        (
+            WaitPolicy::FailFast,
+            vec![("Conversation run failed", 1)],
+            vec!["failed"],
+        ),
+        (WaitPolicy::Any, vec![("Winner branch ready", 1)], vec![]),
+    ] {
+        let root = tempdir().unwrap();
+        let mut db = crate::workspace::model::database(root.path()).unwrap();
+        let mut make_thread = |title: &str| {
+            crate::workspace::model::mutate(
+                &mut db,
+                crate::workspace::model::Mutation::NewThread {
+                    space: "today".into(),
+                    title: title.into(),
+                },
+            )
+            .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let owner = make_thread("Owner");
+        let targets = [make_thread("First"), make_thread("Second")];
+        let options: crate::workspace::Options =
+            serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+        let group = WaitFor::Group {
+            policy,
+            targets: targets
+                .iter()
+                .map(|id| WaitFor::Conversation { id: id.clone() })
+                .collect(),
+        };
+        park(&mut db, &owner, &group, Some(60), &options, 100).unwrap();
+        for (index, (outcome, woken)) in signals.iter().enumerate() {
+            let at = 110 + 10 * index as i64;
+            signal(
+                &mut db,
+                &WaitFor::Conversation {
+                    id: targets[index].clone(),
+                },
+                outcome,
+                at,
+            )
+            .unwrap();
+            assert_eq!(wake(&mut db, at + 1).unwrap(), *woken, "{outcome}");
+        }
+        let wake_msg: String = db
+            .query_row(
+                "SELECT body FROM messages WHERE thread_id=? AND role='system' ORDER BY id DESC LIMIT 1",
+                [&owner],
+                |r| r.get(0),
+            )
+            .unwrap();
+        for part in summary {
+            assert!(wake_msg.contains(part), "{part}: {wake_msg}");
+        }
+    }
 }
 #[test]
 fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
@@ -1197,7 +1111,6 @@ fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
         .as_str()
         .unwrap()
         .to_owned();
-    init(&db).unwrap();
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let start = 1_000_000;
@@ -1262,7 +1175,6 @@ fn exercise_reused_followup(legacy: bool) {
     let target = WaitFor::Conversation {
         id: thread("Target"),
     };
-    init(&db).unwrap();
     if legacy {
         db.execute_batch("DROP TRIGGER IF EXISTS wait_resumes_clear_deleted_followup")
             .unwrap();

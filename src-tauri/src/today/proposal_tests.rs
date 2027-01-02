@@ -26,7 +26,7 @@ fn seed(db: &Connection, thread: &str, day: u32, hour: u32, words: &str) {
 fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_organization() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org'),('q','project','Q','org'),('today:org','today','Today','org'),('today:other','today','Today','other');INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('u','q','U'),('v','p','V'),('today-a','today:org','A'),('today-b','today:other','B');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org'),('q','project','Q','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('u','q','U'),('v','p','V'),('today-a','today','A'),('today-b','today','B');").unwrap();
     for (i, day) in [1, 2, 3].into_iter().enumerate() {
         for (request, hour, thread) in [
             ("prepare daily finance summary", 9, "t"),
@@ -93,11 +93,10 @@ fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_
 fn global_today_can_select_an_org_while_scoped_threads_keep_their_own_identity() {
     let temp = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(temp.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','corp'),('today:corp','today','Today','corp');INSERT INTO threads(id,space_id,title) VALUES('global','today','Today'),('work','p','Project'),('corp-today','today:corp','Today')").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','corp');INSERT INTO threads(id,space_id,title) VALUES('global','today','Today'),('work','p','Project')").unwrap();
     assert!(validate_context(&db, "personal", "global", None).is_ok());
     assert!(validate_context(&db, "personal", "global", Some("p")).is_err());
     assert!(validate_context(&db, "personal", "work", Some("p")).is_err());
-    assert!(validate_context(&db, "personal", "corp-today", None).is_err());
     assert!(validate_context(&db, "corp", "work", Some("p")).is_ok());
 }
 
@@ -106,8 +105,7 @@ fn a_selected_routine_opens_a_prefilled_editor_without_saving_plain_text() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(
-        "INSERT INTO spaces(id,kind,name,org) VALUES('today:o','today','Today','o');
-    INSERT INTO threads(id,space_id,title) VALUES('day','today:o','A');
+        "INSERT INTO threads(id,space_id,title) VALUES('day','today','A');
     INSERT INTO today_proposals(id,org,title,state) VALUES(9,'o','Daily report','pending');
     INSERT INTO proposal_data VALUES(9,'o','routine','fp','[]','[]');",
     )

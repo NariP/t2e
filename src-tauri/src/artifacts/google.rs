@@ -326,7 +326,7 @@ pub fn resolve(
     if !cap.allows(url, method) {
         return Err("This OAuth account is not authorized for that API and operation".into());
     }
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     if cap.expires_at <= now + 30 {
         static REFRESH: Mutex<()> = Mutex::new(());
         let _lock = REFRESH
@@ -338,7 +338,7 @@ pub fn resolve(
             return Err("The OAuth account permissions changed".into());
         }
         let config = cap.service.config;
-        if cap.refresh_if_needed(chrono::Utc::now().timestamp(), |form| {
+        if cap.refresh_if_needed(crate::clock::moment().timestamp(), |form| {
             post_form(config, form)
         })? {
             save_capsule(root, id, &cap)?;
@@ -476,7 +476,7 @@ fn sign_in(
         client,
         service,
         exchange(&payload)?,
-        chrono::Utc::now().timestamp(),
+        crate::clock::moment().timestamp(),
     )?;
     if stop.load(Ordering::Acquire) {
         return Err("OAuth sign-in canceled".into());

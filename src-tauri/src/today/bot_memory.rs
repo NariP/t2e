@@ -37,7 +37,7 @@ pub(crate) struct SectionsInput {
 
 const LISTED: usize = 12;
 fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    crate::clock::moment().timestamp()
 }
 fn usage(memory: &Memory) -> String {
     format!(

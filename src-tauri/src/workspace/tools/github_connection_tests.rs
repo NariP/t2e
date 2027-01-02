@@ -3,7 +3,7 @@ use crate::workspace::{
     model::{database, decisions},
     tools::{call, login_code_tests::no_secret},
 };
-pub(super) fn setup() -> tempfile::TempDir {
+fn setup() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('sp','Project','project','mint','',1);INSERT INTO threads(id,space_id,title) VALUES('one','sp','First'),('two','sp','Second');").unwrap();
@@ -106,4 +106,33 @@ fn an_ai_connect_request_for_a_connected_organization_returns_the_account_withou
         decisions::pending(&db, None, Some("one")).unwrap()[0]["kind"],
         "gitConnection"
     );
+}
+
+#[test]
+fn the_connection_card_title_follows_the_display_language() {
+    use crate::language::{pretend_system_language, Language};
+    for (language, expected) in [
+        (Language::English, "Connect GitHub"),
+        (Language::Korean, "GitHub 연결"),
+    ] {
+        pretend_system_language(language);
+        let tmp = setup();
+        let db = database(tmp.path()).unwrap();
+        let opts =
+            serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+        let ctx = Context {
+            db: &db,
+            root: tmp.path(),
+            thread: "one",
+            options: &opts,
+            notify: &|_| {},
+            read_only: false,
+        };
+        assert_eq!(
+            call(&ctx, "github_connection", &json!({"action":"connect"}))["pending"],
+            true
+        );
+        let card = decisions::pending(&db, None, Some("one")).unwrap();
+        assert_eq!(card[0]["prompt"], expected);
+    }
 }

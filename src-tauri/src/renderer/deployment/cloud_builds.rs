@@ -413,7 +413,7 @@ pub fn list(
     let permission = api.permitted(project);
     let allowed = permission.as_ref().copied().unwrap_or(false);
     Ok(
-        json!({"kind":"cloud-builds","org":org,"account":{"id":a.id,"label":a.label,"identity":a.identity},"project":project,"region":region,"rows":rows,"canApprove":allowed,"permissionError":permission.err(),"checkedAt":chrono::Utc::now().to_rfc3339(),"limited":v["nextPageToken"].as_str().is_some_and(|s|!s.is_empty())}),
+        json!({"kind":"cloud-builds","org":org,"account":{"id":a.id,"label":a.label,"identity":a.identity},"project":project,"region":region,"rows":rows,"canApprove":allowed,"permissionError":permission.err(),"checkedAt":crate::clock::moment().to_rfc3339(),"limited":v["nextPageToken"].as_str().is_some_and(|s|!s.is_empty())}),
     )
 }
 struct Ticket {
@@ -473,7 +473,9 @@ impl Decisions {
             decision: d.into(),
             fingerprint: fingerprint(&v),
         };
-        let (ticket_id, expires) = self.tickets.hold(a, org, t)?;
+        let (ticket_id, expires) =
+            self.tickets
+                .hold(a, org, t, crate::clock::moment().timestamp_millis())?;
         Ok(
             json!({"ticket":ticket_id,"expiresAt":expires,"decision":d,"build":normalized(&v,p,r),"account":{"id":a.id,"label":a.label,"identity":a.identity},"org":org}),
         )
@@ -487,7 +489,9 @@ impl Decisions {
         ticket: &str,
     ) -> Result<Value, String> {
         let language = a.language;
-        let (t, _serial) = self.tickets.take(a, org, ticket)?;
+        let (t, _serial) =
+            self.tickets
+                .take(a, org, ticket, crate::clock::moment().timestamp_millis())?;
         validate(a, &t.project, &t.region)?;
         if !data.read(&key(&t.project, &t.region, &t.id))?.is_null() {
             return Err(language
@@ -515,7 +519,7 @@ impl Decisions {
                 )
                 .into());
         }
-        let mut audit = json!({"decision":t.decision,"state":"unconfirmed","at":chrono::Utc::now().to_rfc3339(),"accountId":a.id,"org":org});
+        let mut audit = json!({"decision":t.decision,"state":"unconfirmed","at":crate::clock::moment().to_rfc3339(),"accountId":a.id,"org":org});
         data.write(&key(&t.project, &t.region, &t.id), audit.clone())?;
         let submitted = api.submit(&t.project, &t.region, &t.id, &t.decision);
         let after = api.build(&t.project, &t.region, &t.id);

@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{mpsc, Mutex, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tauri::{AppHandle, Manager, Webview};
 use uuid::Uuid;
@@ -246,10 +246,7 @@ fn apply(app: &AppHandle, org: String, action: Action) -> Result<Value, String> 
         app.get_webview(&tab_label(store, tab))
             .ok_or_else(|| "This tab is closed".to_string())
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "Clock is unavailable")?
-        .as_secs();
+    let now = u64::try_from(crate::clock::now()).map_err(|_| "Clock is unavailable")?;
     match action {
         Action::Read => Ok(json!(load(&root.0, &org, &vault::Keychain)?)),
         Action::Save { profile } => {

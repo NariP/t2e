@@ -446,10 +446,7 @@ pub(crate) fn front_window_id(
     match_front_window(&value["data"], source)
 }
 
-pub(crate) fn match_front_window(
-    windows: &Value,
-    source: &crate::command_bar::FrontWindow,
-) -> Option<String> {
+fn match_front_window(windows: &Value, source: &crate::command_bar::FrontWindow) -> Option<String> {
     let mut matches = windows.as_array()?.iter().filter(|window| {
         window["pid"].as_i64() == Some(i64::from(source.pid))
             && window["title"]

@@ -71,7 +71,7 @@ pub async fn routines_control(
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let changed = !matches!(action, Action::List);
-        let response = control_data(&root, &organization, action)?;
+        let response = control_data(&root, &organization, action, now())?;
         if changed {
             start(&app, &root);
             let _ = app.emit("t2e:jobs", ());
@@ -82,10 +82,15 @@ pub async fn routines_control(
     .map_err(|e| e.to_string())?
 }
 pub fn control(root: &Path, organization: &str, action: Action) -> Result<Value> {
-    serde_json::to_value(control_data(root, organization, action)?).map_err(crate::err)
+    serde_json::to_value(control_data(root, organization, action, now())?).map_err(crate::err)
 }
 
-fn control_data(root: &Path, organization: &str, action: Action) -> Result<RoutinesResponse> {
+fn control_data(
+    root: &Path,
+    organization: &str,
+    action: Action,
+    now: i64,
+) -> Result<RoutinesResponse> {
     let mut db = database(root)?;
     match action {
         Action::List => (),
@@ -94,23 +99,23 @@ fn control_data(root: &Path, organization: &str, action: Action) -> Result<Routi
             correct_migration,
         } => {
             crate::workspace::tools::validate_org(root, organization)?;
-            return zone::change(&mut db, organization, &tz, correct_migration)
+            return zone::change(&mut db, organization, &tz, correct_migration, now)
                 .map(RoutinesResponse::Timezone);
         }
         Action::PromoteWeeklyMemories { project } => {
-            return model::promote(&mut db, organization, &project, now())
+            return model::promote(&mut db, organization, &project, now)
                 .map(RoutinesResponse::Candidates)
         }
         Action::CompareToggle {
             id,
             expected,
             enabled,
-        } => model::set_enabled(&mut db, organization, &id, Some(expected), enabled)?,
+        } => model::set_enabled(&mut db, organization, &id, Some(expected), enabled, now)?,
         Action::Remove { id } => model::remove(&mut db, organization, &id)?,
         Action::Save { id, spec, enabled } => {
-            model::save(&mut db, organization, id.as_deref(), *spec, enabled)?;
+            model::save(&mut db, organization, id.as_deref(), *spec, enabled, now)?;
         }
-        Action::Toggle { id, enabled } => model::toggle(&mut db, organization, &id, enabled)?,
+        Action::Toggle { id, enabled } => model::toggle(&mut db, organization, &id, enabled, now)?,
     }
     model::list_data(&db, organization).map(RoutinesResponse::Routines)
 }
@@ -328,7 +333,7 @@ fn summarize(app: &AppHandle, root: &Path, packet: &str) -> Option<String> {
     output
 }
 fn now() -> i64 {
-    chrono::Utc::now().timestamp()
+    crate::clock::moment().timestamp()
 }
 fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     let mut db = database(root)?;

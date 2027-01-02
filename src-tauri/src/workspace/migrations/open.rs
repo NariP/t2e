@@ -125,7 +125,7 @@ fn attach(
             profile.waited = true;
             return Err(barrier::busy(Language::read(root)).into());
         }
-        std::thread::sleep(barrier::RETRY);
+        barrier::rest_before_looking_again();
     }
 }
 
@@ -339,7 +339,7 @@ fn restore_attachments(root: &Path, source: Option<&Connection>) -> Result<()> {
         .map_err(err)
 }
 
-pub(super) fn restore_with(
+fn restore_with(
     root: &Path,
     saved: &Path,
     replace: impl FnOnce(tempfile::NamedTempFile, &Path) -> Result<()>,
@@ -398,3 +398,7 @@ pub(super) fn restore_with(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "open_tests.rs"]
+mod tests;

@@ -50,7 +50,7 @@ pub fn explain(root: &Path, error: &std::io::Error) -> StartFailure {
     explain_in(root, error, Language::read(root))
 }
 
-pub(super) fn explain_in(root: &Path, error: &std::io::Error, language: Language) -> StartFailure {
+fn explain_in(root: &Path, error: &std::io::Error, language: Language) -> StartFailure {
     let is_workspace = error
         .get_ref()
         .is_some_and(|inner| inner.is::<Unavailable>());

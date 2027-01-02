@@ -654,7 +654,6 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
 fn phone_board_today_and_notifications_enforce_scope_at_read_and_write() {
     let root = tempdir().unwrap();
     let mut db = model::database(root.path()).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     for (org, id) in [("alpha", 1), ("beta", 2)] {
         db.execute(
             "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1)",
@@ -1328,7 +1327,6 @@ fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
 fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
     let dir = tempdir().unwrap();
     let mut db = model::database(dir.path()).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     for (org, id) in [("a", 1), ("b", 2), ("c", 3)] {
         db.execute(
             "INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1)",

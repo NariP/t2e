@@ -122,10 +122,6 @@ fn work_tree(root: &Path, db: &rusqlite::Connection, thread: &str) -> Vec<PathBu
 }
 
 impl MadeMedia {
-    pub fn new(root: &Path, thread: &str, profile: &Path, made: Option<PathBuf>) -> Option<Self> {
-        Self::for_run(root, thread, Some(profile), made).filter(|media| media.made.is_some())
-    }
-
     pub fn for_run(
         root: &Path,
         thread: &str,
@@ -357,8 +353,13 @@ mod tests {
         let source = root.join("profile/made");
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("cover.png"), b"test").unwrap();
-        let media =
-            MadeMedia::new(&root, "task", &root.join("profile"), Some("made".into())).unwrap();
+        let media = MadeMedia::for_run(
+            &root,
+            "task",
+            Some(&root.join("profile")),
+            Some("made".into()),
+        )
+        .unwrap();
         let target = project.join("media/task/cover.png");
         let input = source.join("cover.png");
         assert_eq!(
@@ -371,8 +372,13 @@ mod tests {
         assert_eq!(media.keep(input.to_str().unwrap()), input.to_str().unwrap());
         assert_eq!(fs::read(target).unwrap(), b"mine");
         fs::create_dir(project.join(".git")).unwrap();
-        let media =
-            MadeMedia::new(&root, "task", &root.join("profile"), Some("made".into())).unwrap();
+        let media = MadeMedia::for_run(
+            &root,
+            "task",
+            Some(&root.join("profile")),
+            Some("made".into()),
+        )
+        .unwrap();
         let kept = root.join("agent-home/task/media/cover.png");
         assert_eq!(media.keep(input.to_str().unwrap()), kept.to_str().unwrap());
     }
@@ -460,7 +466,7 @@ mod tests {
             fs::create_dir_all(&source).unwrap();
             fs::write(source.join("red apple.png"), id.name()).unwrap();
             fs::write(source.join("notes.md"), "private").unwrap();
-            let media = MadeMedia::new(&root, id.name(), &profile, Some(folder)).unwrap();
+            let media = MadeMedia::for_run(&root, id.name(), Some(&profile), Some(folder)).unwrap();
             let home = root.join("agent-home").join(id.name()).join("media");
             let link = |path: PathBuf| Url::from_file_path(path).unwrap().to_string();
             let said = |base: &Path| {
@@ -483,6 +489,6 @@ mod tests {
         }
         assert!(runner(RunnerId::Claude).made_media("talk-1").is_none());
         let outside = runner(RunnerId::Codex).made_media("../../private");
-        assert!(MadeMedia::new(&root, "t", &root, outside).is_none());
+        assert!(MadeMedia::for_run(&root, "t", Some(&root), outside).is_none());
     }
 }

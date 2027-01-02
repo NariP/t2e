@@ -198,21 +198,3 @@ pub(crate) fn transcript<'a>(
 #[cfg(test)]
 #[path = "github_connection_tests.rs"]
 mod tests;
-
-#[test]
-fn remaining_copy_github_card() {
-    use crate::language::{pretend_system_language, Language};
-    for (lang, expected) in [
-        (Language::English, "Connect GitHub"),
-        (Language::Korean, "GitHub 연결"),
-    ] {
-        pretend_system_language(lang);
-        let temp = tests::setup();
-        let db = crate::workspace::model::database(temp.path()).unwrap();
-        let opts =
-            serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
-        show(&db, "one", "id", title(&db), &opts).unwrap();
-        let card = decisions::pending(&db, None, Some("one")).unwrap();
-        assert_eq!(card[0]["prompt"], expected);
-    }
-}

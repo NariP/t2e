@@ -36,7 +36,7 @@ pub(crate) fn save(db: &Connection, bot: &str, title: &str, steps: &[Step]) -> R
         }));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let plan = json!({"id":id,"title":title.trim(),"createdAt":chrono::Utc::now().to_rfc3339(),"steps":rows});
+    let plan = json!({"id":id,"title":title.trim(),"createdAt":crate::clock::moment().to_rfc3339(),"steps":rows});
     db.execute(
         "INSERT INTO bot_plans(id,bot_id,body) VALUES(?,?,?)",
         params![id, bot, plan.to_string()],

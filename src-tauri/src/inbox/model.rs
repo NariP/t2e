@@ -482,6 +482,7 @@ pub(crate) fn notice_page(
     unread: bool,
     include_hidden: bool,
     offset: i64,
+    today: chrono::NaiveDate,
 ) -> Result<Value> {
     rows(
         db,
@@ -490,7 +491,7 @@ pub(crate) fn notice_page(
             org,
             search,
             unread,
-            crate::clock::date_now(db).to_string(),
+            today.to_string(),
             include_hidden,
             offset
         ],
@@ -535,6 +536,10 @@ pub(crate) fn mark_notice(db: &Connection, org: &str, id: i64, action: &str) -> 
     Ok(())
 }
 pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
+    let today = crate::clock::date_now(db);
+    dispatch_on(db, action, today)
+}
+pub fn dispatch_on(db: &mut Connection, action: Action, today: chrono::NaiveDate) -> Result<Value> {
     match action {
         Action::List {
             organization,
@@ -550,6 +555,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
                 unread,
                 include_hidden,
                 offset.into(),
+                today,
             );
         }
         Action::Original { organization, id } => {
@@ -560,7 +566,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
         Action::Watches { organization, bot } => return watches::rules(db, &organization, &bot),
         Action::Watched { organization, bot } => return watches::list(db, &organization, &bot),
         Action::CalendarAgenda { organizations } => {
-            return super::calendar::agenda(db, &organizations)
+            return super::calendar::agenda(db, &organizations, today)
         }
         Action::Summary { organization } => {
             let page = ", ranked AS (
@@ -572,12 +578,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             return rows(
                 db,
                 &format!("{CLASSIFIED}{page}"),
-                params![
-                    organization,
-                    "",
-                    true,
-                    crate::clock::date_now(db).to_string()
-                ],
+                params![organization, "", true, today.to_string()],
             );
         }
         Action::Sources { organization } => {

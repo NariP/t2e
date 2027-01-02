@@ -456,11 +456,7 @@ pub(super) fn advance(
     }
 }
 
-pub(super) fn finished_report(
-    language: crate::language::Language,
-    title: &str,
-    steps: usize,
-) -> String {
+fn finished_report(language: crate::language::Language, title: &str, steps: usize) -> String {
     let english = if steps == 1 {
         format!("The only step of the flow \"{title}\" is done.\nCheck its result.\nReport only what was completed and what still needs checking.\nDo not start new work.")
     } else {
@@ -471,3 +467,7 @@ pub(super) fn finished_report(
         format!("플로우 ‘{title}’의 {steps}개 단계가 끝났어요. 각 단계 결과를 확인하고 완료 내용과 남은 확인 사항만 사용자에게 보고하세요. 새 작업을 시작하지 마세요."),
     )
 }
+
+#[cfg(test)]
+#[path = "advance_tests.rs"]
+mod tests;

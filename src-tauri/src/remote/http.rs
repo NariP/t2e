@@ -214,7 +214,7 @@ async fn logout(State(c): State<Context>, headers: HeaderMap) -> Response {
         _ => deny(StatusCode::INTERNAL_SERVER_ERROR, "Logout failed"),
     }
 }
-pub(super) fn phone_reason(error: &str, language: Language) -> Option<&str> {
+fn phone_reason(error: &str, language: Language) -> Option<&str> {
     let korean = error.chars().any(|c| ('가'..='힣').contains(&c));
     let private = error.contains(['/', '\\', '~', '@', '='])
         || error
@@ -450,3 +450,7 @@ fn routes(router: Router<Context>, ctx: Context) -> Router {
         .layer(middleware::from_fn_with_state(ctx.clone(), protect))
         .with_state(ctx)
 }
+
+#[cfg(test)]
+#[path = "http_tests.rs"]
+mod tests;

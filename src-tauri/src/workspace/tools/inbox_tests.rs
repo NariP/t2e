@@ -28,7 +28,6 @@ fn inbox(f: &Fixture, request: Value) -> Value {
 
 fn seed(profile: &std::path::Path, org: &str) -> (String, i64) {
     let mut db = database(profile).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     let source = crate::inbox::model::dispatch(
         &mut db,
         serde_json::from_value(
@@ -48,9 +47,11 @@ fn seed(profile: &std::path::Path, org: &str) -> (String, i64) {
         crate::test_support::day(),
     )
     .unwrap();
-    let notice = crate::inbox::model::notice_page(&db, org, "", false, true, 0).unwrap()[0]["id"]
-        .as_i64()
-        .unwrap();
+    let notice =
+        crate::inbox::model::notice_page(&db, org, "", false, true, 0, crate::test_support::day())
+            .unwrap()[0]["id"]
+            .as_i64()
+            .unwrap();
     (source, notice)
 }
 

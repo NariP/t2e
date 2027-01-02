@@ -38,9 +38,10 @@ pub fn run(operation: &str, connection: &Value, answer: &str) -> Result<Value, S
     }
     let mut command = Command::new(node);
     command.arg(bridge()?).env_clear().current_dir("/");
-    exchange(command, &input, Duration::from_secs(40))
+    let deadline = Instant::now() + Duration::from_secs(40);
+    exchange(command, &input, || Instant::now() >= deadline)
 }
-fn exchange(mut command: Command, input: &[u8], limit: Duration) -> Result<Value, String> {
+fn exchange(mut command: Command, input: &[u8], late: impl Fn() -> bool) -> Result<Value, String> {
     use std::os::unix::process::CommandExt;
     let mut child = crate::process_guard::ChildGuard::new(
         command
@@ -68,9 +69,8 @@ fn exchange(mut command: Command, input: &[u8], limit: Duration) -> Result<Value
         .take()
         .ok_or("Connector input is unavailable")?
         .write_all(input);
-    let deadline = Instant::now() + limit;
     loop {
-        if wrote.is_err() || Instant::now() >= deadline {
+        if wrote.is_err() || late() {
             drop(child);
             let _ = pipe.join();
             return Err("Telegram request timed out or was interrupted".into());
@@ -118,13 +118,10 @@ mod tests {
         command
             .args(["-c", FAMILY])
             .env("T2E_GUARD_DIR", temp.path());
-        let started = std::thread::spawn({
-            let dir = temp.path().to_owned();
-            move || read_pid(&dir.join("child"))
-        });
-        let failed = exchange(command, b"{}", Duration::from_secs(5));
+        let both_started = || temp.path().join("child").exists();
+        let failed = exchange(command, b"{}", both_started);
         assert!(failed.unwrap_err().contains("timed out"));
-        let child = started.join().unwrap();
+        let child = read_pid(&temp.path().join("child"));
         let grandchild = read_pid(&temp.path().join("grandchild"));
         assert!(!alive(child));
         assert!(gone_soon(grandchild));

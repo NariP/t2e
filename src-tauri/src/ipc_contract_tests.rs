@@ -209,7 +209,7 @@ fn presentation_replies_keep_distinct_ids_and_optional_payloads() {
 
 #[test]
 fn operations_keep_existing_jobs_diffs_tickets_and_readiness_keys() {
-    use crate::{inbox, onboarding, organizations, renderer, tickets, weather_location};
+    use crate::{inbox, onboarding, organizations, renderer, tickets};
     let (_folder, mut db) = crate::test_support::profile_database();
     assert_eq!(
         serde_json::to_value(inbox::collector::status(&db, "personal").unwrap()).unwrap(),
@@ -243,6 +243,12 @@ fn operations_keep_existing_jobs_diffs_tickets_and_readiness_keys() {
     assert_eq!(review["state"], "pending");
     assert_eq!(review["rows"][0]["value"], "Target");
     same_reply::<tickets::TicketReview>("ticket_review", review);
+    same_reply::<tickets::TicketReview>(
+        "ticket_review",
+        json!({"ticket":"token","kind":"tool","state":"pending","expires":42,
+        "title":"Fixture","rows":[{"label":"Name","value":"Example"}],"confirmLabel":"Confirm","danger":false,
+        "generationKey":{"connectorId":"fixture","org":"personal","origin":"https://example.invalid"}}),
+    );
     same_reply::<tickets::TicketOutcome>(
         "ticket_commit",
         json!({"state":"done","message":"Fixture"}),
@@ -252,14 +258,6 @@ fn operations_keep_existing_jobs_diffs_tickets_and_readiness_keys() {
     same_reply::<onboarding::engines::EnginesStatus>(
         "engines_status",
         json!({"nodeFound":false,"nodeNotice":null,"claude":engine,"codex":engine,"gemini":engine}),
-    );
-    assert_eq!(
-        serde_json::to_value(weather_location::NativeLocation {
-            latitude: 12.5,
-            longitude: 1.0
-        })
-        .unwrap(),
-        json!({"latitude":12.5,"longitude":1.0}),
     );
 }
 

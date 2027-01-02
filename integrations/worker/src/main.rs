@@ -10,7 +10,22 @@ use std::{
 };
 use t2e_worker::{Capabilities, Input, Service};
 
+#[cfg(debug_assertions)]
+fn clock_given_by_a_test() -> Option<i64> {
+    let at = env::var("T2E_WORKER_CLOCK").ok()?;
+    Some(
+        at.parse()
+            .expect("T2E_WORKER_CLOCK must be whole seconds since 1970"),
+    )
+}
+#[cfg(not(debug_assertions))]
+fn clock_given_by_a_test() -> Option<i64> {
+    None
+}
 fn now() -> i64 {
+    if let Some(at) = clock_given_by_a_test() {
+        return at;
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

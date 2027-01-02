@@ -32,7 +32,7 @@ pub fn update(
         }
         r.request = request.to_owned();
         r.sequence += 1;
-        r.at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        r.at = crate::clock::moment().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         if !done {
             r.text.push_str(text);
         }

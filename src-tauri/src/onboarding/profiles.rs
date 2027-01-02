@@ -157,7 +157,7 @@ pub fn personal_home() -> Option<PathBuf> {
 }
 
 pub(crate) fn ensure_defaults(db: &Connection) -> Result<(), String> {
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let label = Language::for_database(db).text("Default", "기본");
     for runner in RunnerId::ALL {
         db.execute(
@@ -285,7 +285,7 @@ pub fn create_profile(
     let dir = profile_dir(root, runner, &id)?;
     ensure_dir(&dir)?;
     auth_adapter(runner).prepare_profile_dir(&dir, personal_home().as_deref())?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -315,7 +315,7 @@ pub fn activate_profile(
     }
     let target = resolve_profile(root, runner, Some(profile_id))?;
     let mut db = open(root)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -357,7 +357,7 @@ pub fn update_profile(
     let label = clean_label(root, label)?;
     let org_id = clean_org(org_id);
     let db = open(root)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     db.execute(
         "UPDATE runner_profiles SET label=?,org=?,updated_at=? WHERE id=?",
         params![label, org_id, now, existing.id],
@@ -377,7 +377,7 @@ pub fn set_account_hint(root: &Path, profile_id: &str, hint: &str) -> Result<(),
         .take(120)
         .collect();
     let db = open(root)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     db.execute(
         "UPDATE runner_profiles SET account_hint=?,updated_at=? WHERE id=?",
         params![cleaned, now, profile_id],

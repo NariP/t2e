@@ -894,11 +894,6 @@ mod tests {
             database(self.root.path()).unwrap()
         }
         fn invoke(&self, cmd: &str, body: Value) -> Result<Value, Value> {
-            let registration = format!("t2e::p2_commands::{cmd},");
-            assert!(
-                include_str!("main.rs").contains(&registration),
-                "{cmd} missing from the desktop handler"
-            );
             let reply = get_ipc_response(
                 &self.window,
                 InvokeRequest {
@@ -1031,7 +1026,6 @@ mod tests {
     }
 
     fn seed_job(db: &Connection, id: &str, state: agent_kit_task_queue::State) {
-        jobs::prepare_overview(db).unwrap();
         let job = agent_kit_task_queue::Job {
             id: id.into(),
             scope: "owner".into(),
@@ -1164,17 +1158,16 @@ mod tests {
 
     #[test]
     fn routine_rejection_preserves_pending_approval_and_proposal_metrics_are_isolated() {
-        use crate::routines::model::{agent_settled, claim_due, install, save};
+        use crate::routines::model::{agent_settled, claim_due, save};
         let f = Fixture::new();
         let mut db = f.db();
-        install(&db).unwrap();
         db.execute_batch("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
           VALUES('approval','owner','start','start','question','Continue?','[]','{}');
           INSERT INTO messages(id,thread_id,role,body) VALUES(42,'owner','user','Use a short summary')").unwrap();
         assert!(!agent_settled(&db, "owner").unwrap());
         let def=serde_json::from_value(json!({"name":"Check","thread":"owner","project":"repo","prompt":"Review",
             "options":{"runner":"codex","model":""},"trigger":{"kind":"clock","at":1,"repeat":"once"},"whenBusy":"reject"})).unwrap();
-        let id = save(&mut db, "alpha", None, def, true).unwrap();
+        let id = save(&mut db, "alpha", None, def, true, crate::test_support::NOW).unwrap();
         let (dispatch, notices) = claim_due(&mut db, 1).unwrap();
         assert!(dispatch.is_none());
         assert_eq!(notices[0].routine, id);

@@ -1310,12 +1310,28 @@ fn the_reply_is_saved_while_a_background_job_process_holds_a_write_on_the_profil
     };
     let opts: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    static THE_REPLY_MET_THE_HELD_WRITE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    fn keep_trying_while_the_job_writes(_: i32) -> bool {
+        THE_REPLY_MET_THE_HELD_WRITE.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::yield_now();
+        true
+    }
+    let a_profile_connection_waits_for_another_writer_ms: i64 = db
+        .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+        .unwrap();
+    assert!(a_profile_connection_waits_for_another_writer_ms >= 200);
+    db.busy_handler(Some(keep_trying_while_the_job_writes))
+        .unwrap();
     let mut job = None;
     super::turn_with_options(&mut db, &req, &opts, |_| {
         let other = database(root.path())?;
         other.execute_batch("BEGIN IMMEDIATE").map_err(error)?;
+        THE_REPLY_MET_THE_HELD_WRITE.store(false, std::sync::atomic::Ordering::SeqCst);
         job = Some(std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
+            crate::test_support::until_true("the reply to meet the held write", || {
+                THE_REPLY_MET_THE_HELD_WRITE.load(std::sync::atomic::Ordering::SeqCst)
+            });
             other.execute_batch("COMMIT").unwrap();
         }));
         Ok("Jobs started".into())
@@ -1402,8 +1418,6 @@ fn a_peer_review_run_reaches_the_runner_read_only() {
         .as_str()
         .unwrap()
         .to_owned();
-    db.execute_batch(crate::workspace::legacy_baseline::workspace::PEER_REVIEWS)
-        .unwrap();
     db.execute(
         "INSERT INTO peer_reviews(request,thread_id,selection,snapshot,stage) VALUES('rev',?,'[]','diff','first')",
         [&id],
@@ -1504,39 +1518,37 @@ fn messages_and_queued_items_carry_the_request_the_screen_sent() {
     );
 }
 #[test]
-fn an_interrupted_queue_delivery_is_explained_in_korean() {
-    interrupted_queue_delivery(
-        "ko",
-        "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요.",
-    );
-}
-#[test]
-fn an_interrupted_queue_delivery_is_explained_in_english() {
-    interrupted_queue_delivery(
-        "en",
-        "Sending was interrupted. Check the chat, then try again.",
-    );
-}
-fn interrupted_queue_delivery(language: &str, expected: &str) {
-    let root = tempdir().unwrap();
-    crate::profile::ProfileRoot(root.path().to_owned())
-        .write("onboarding", &json!({ "language": language }))
-        .unwrap();
-    let mut db = database(root.path()).unwrap();
-    let id = action(
-        &mut db,
-        json!({"kind":"newThread","space":"today","title":"Cut"}),
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    action(&mut db,json!({"kind":"queueMessage","id":id,"text":"single","options":{"runner":"codex","model":"","effort":null}})).unwrap();
-    followups::claim(&mut db, &id).unwrap().unwrap();
-    followups::recover(&db, &id).unwrap();
-    let listed = followups::list(&db, &id).unwrap();
-    assert_eq!(listed[0]["state"], "failed");
-    assert_eq!(listed[0]["error"], expected);
+fn an_interrupted_queue_delivery_is_explained_in_the_display_language() {
+    for (language, expected) in [
+        (
+            "ko",
+            "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요.",
+        ),
+        (
+            "en",
+            "Sending was interrupted. Check the chat, then try again.",
+        ),
+    ] {
+        let root = tempdir().unwrap();
+        crate::profile::ProfileRoot(root.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let mut db = database(root.path()).unwrap();
+        let id = action(
+            &mut db,
+            json!({"kind":"newThread","space":"today","title":"Cut"}),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        action(&mut db,json!({"kind":"queueMessage","id":id,"text":"single","options":{"runner":"codex","model":"","effort":null}})).unwrap();
+        followups::claim(&mut db, &id).unwrap().unwrap();
+        followups::recover(&db, &id).unwrap();
+        let listed = followups::list(&db, &id).unwrap();
+        assert_eq!(listed[0]["state"], "failed", "{language}");
+        assert_eq!(listed[0]["error"], expected, "{language}");
+    }
 }
 
 #[test]

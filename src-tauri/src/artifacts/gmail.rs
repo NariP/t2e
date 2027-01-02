@@ -210,7 +210,7 @@ pub fn run_for_profile(
         return send(&request);
     }
     let zone = crate::clock::user_zone(profile);
-    let day = chrono::Utc::now().with_timezone(&zone).date_naive();
+    let day = crate::clock::moment().with_timezone(&zone).date_naive();
     let since = crate::clock::stamp(day, chrono::NaiveTime::MIN, zone)?;
     let recruiting = config
         .terms

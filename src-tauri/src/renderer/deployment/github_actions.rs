@@ -344,7 +344,7 @@ fn list_api(api: &impl Api, a: &Account, org: &str, repo: &str) -> Result<Value,
         }
     }
     Ok(
-        json!({"kind":provider().kind,"org":org,"account":account_info(a),"repo":repo,"defaultBranch":info["default_branch"],"canDispatch":info["permissions"]["push"]==true,"workflows":workflows["workflows"].as_array().into_iter().flatten().map(|w|json!({"id":w["id"],"name":text(w,"/name"),"path":text(w,"/path"),"state":text(w,"/state")})).collect::<Vec<_>>(),"runs":runs["workflow_runs"].as_array().into_iter().flatten().map(|r|run_row(r,repo)).collect::<Vec<_>>(),"approvals":approvals,"errors":errors,"limited":workflows["total_count"].as_u64().unwrap_or(0)>100||runs["total_count"].as_u64().unwrap_or(0)>20||waiting["total_count"].as_u64().unwrap_or(0)>20,"checkedAt":chrono::Utc::now().to_rfc3339()}),
+        json!({"kind":provider().kind,"org":org,"account":account_info(a),"repo":repo,"defaultBranch":info["default_branch"],"canDispatch":info["permissions"]["push"]==true,"workflows":workflows["workflows"].as_array().into_iter().flatten().map(|w|json!({"id":w["id"],"name":text(w,"/name"),"path":text(w,"/path"),"state":text(w,"/state")})).collect::<Vec<_>>(),"runs":runs["workflow_runs"].as_array().into_iter().flatten().map(|r|run_row(r,repo)).collect::<Vec<_>>(),"approvals":approvals,"errors":errors,"limited":workflows["total_count"].as_u64().unwrap_or(0)>100||runs["total_count"].as_u64().unwrap_or(0)>20||waiting["total_count"].as_u64().unwrap_or(0)>20,"checkedAt":crate::clock::moment().to_rfc3339()}),
     )
 }
 fn yaml_inputs(language: Language, bytes: &[u8]) -> Result<Value, String> {
@@ -600,7 +600,9 @@ impl Decisions {
             request: req.clone(),
             preview: p.clone(),
         };
-        let (ticket, expires) = self.tickets.hold(a, org, held)?;
+        let (ticket, expires) =
+            self.tickets
+                .hold(a, org, held, crate::clock::moment().timestamp_millis())?;
         Ok(
             json!({"ticket":ticket,"expiresAt":expires,"account":account_info(a),"org":org,"repo":req.repo,"action":req.action,"preview":p}),
         )
@@ -614,7 +616,9 @@ impl Decisions {
         ticket: &str,
     ) -> Result<Value, String> {
         let language = a.language;
-        let (t, _lock) = self.tickets.take(a, org, ticket)?;
+        let (t, _lock) =
+            self.tickets
+                .take(a, org, ticket, crate::clock::moment().timestamp_millis())?;
         let p = preview(api, a, &t.request)?;
         if p != t.preview {
             return Err(message(language, "changed").into());
@@ -623,7 +627,7 @@ impl Decisions {
         if !data.read(&key)?.is_null() {
             return Err(message(language, "processed").into());
         }
-        let mut audit = json!({"action":t.request.action,"org":org,"accountId":a.id,"repo":t.request.repo,"state":"unconfirmed","at":chrono::Utc::now().to_rfc3339()});
+        let mut audit = json!({"action":t.request.action,"org":org,"accountId":a.id,"repo":t.request.repo,"state":"unconfirmed","at":crate::clock::moment().to_rfc3339()});
         data.write(&key, audit.clone())?;
         let r = &t.request;
         let (path, body) = if r.action == "dispatch" {

@@ -251,10 +251,10 @@ fn n01_failures_report_plain_reasons_without_cli_output() {
         Err(NOT_CONNECTED.into())
     );
 
-    let exe = cli(dir.path(), "login --status", "sleep 30");
+    let exe = cli(dir.path(), "login --status", "sleep 100");
     let (_, publish) = recorder();
     assert_eq!(
-        logins().connect(gemini, &exe, publish, Duration::from_millis(300)),
+        logins().connect(gemini, &exe, publish, Duration::ZERO),
         Err(TIMED_OUT.into())
     );
 
@@ -288,11 +288,15 @@ fn n01_only_one_login_per_runner_runs_at_a_time() {
     );
     let spawns = dir.path().join("spawns");
     crate::test_support::until_true("the login to start", || spawns.exists());
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(fs::read_to_string(&spawns).unwrap().lines().count(), 1);
     assert_eq!(logins.cancel(&id), Ok(()));
+    let later = tempfile::tempdir().unwrap();
+    let later_exe = cli(
+        later.path(),
+        "login status",
+        "while [ ! -f \"$D/go\" ]; do sleep 0.05; done\nexit 0",
+    );
     let next = crate::test_support::until("the next login to be allowed", || {
-        match logins.start(codex, &exe, publish.clone(), LOGIN_TIMEOUT) {
+        match logins.start(codex, &later_exe, publish.clone(), LOGIN_TIMEOUT) {
             Ok(reply) => Some(reply),
             Err(e) => {
                 assert_eq!(e, IN_PROGRESS);
@@ -300,7 +304,11 @@ fn n01_only_one_login_per_runner_runs_at_a_time() {
             }
         }
     });
+    crate::test_support::until_true("the next login to start", || {
+        later.path().join("spawns").exists()
+    });
     logins.cancel(&next.id.unwrap()).unwrap();
+    assert_eq!(fs::read_to_string(&spawns).unwrap().lines().count(), 1);
 }
 
 #[test]

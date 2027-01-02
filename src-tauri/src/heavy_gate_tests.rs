@@ -7,12 +7,6 @@ fn executable(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-fn heavy(rules: &Rules, line: &str) -> bool {
-    let mut words = line.split_whitespace();
-    let program = words.next().unwrap();
-    rules.is_heavy(program, &words.collect::<Vec<_>>())
-}
-
 #[test]
 fn declared_rules_parse_and_allow_two_heavy_commands_at_once() {
     let rules = Rules::declared();
@@ -31,45 +25,6 @@ fn declared_rules_parse_and_allow_two_heavy_commands_at_once() {
         "yarn",
     ] {
         assert!(programs.contains(&name), "{name} is declared");
-    }
-}
-
-#[test]
-fn matcher_follows_the_declared_subcommands_and_flags() {
-    let rules = Rules::declared();
-    for line in [
-        "cargo build",
-        "cargo test --manifest-path src-tauri/Cargo.toml",
-        "cargo +nightly clippy --all-targets",
-        "cargo --locked run --example review",
-        "pnpm test",
-        "pnpm run verify:changed",
-        "npm run build",
-        "bun test",
-        "vite build --outDir dist",
-        "tsc -b",
-        "tsc --build tsconfig.json",
-        "xcodebuild -scheme App",
-        "ffmpeg -i in.mov out.mp4",
-        "docker build .",
-    ] {
-        assert!(heavy(&rules, line), "{line} is heavy");
-    }
-    for line in [
-        "cargo --version",
-        "cargo fmt --check",
-        "cargo metadata",
-        "cargo fmt -- build",
-        "pnpm exec biome check src",
-        "pnpm install --offline",
-        "npm --version",
-        "vite",
-        "tsc --noEmit",
-        "docker ps",
-        "git build",
-        "make test",
-    ] {
-        assert!(!heavy(&rules, line), "{line} is light");
     }
 }
 
@@ -99,8 +54,7 @@ fn preferences_override_the_slot_count_and_the_rules() {
     assert_eq!(off.slots, 0);
     let custom = Rules::with_preferences(&json!({"heavySlots":3,"heavyCommands":["make all"]}));
     assert_eq!(custom.slots, 3);
-    assert!(heavy(&custom, "make all"));
-    assert!(!heavy(&custom, "cargo build"));
+    assert_eq!(rules_text(&custom.rules), "make all");
     let broken = Rules::with_preferences(&json!({"heavySlots":99,"heavyCommands":["$(x)"]}));
     assert_eq!(broken, Rules::declared());
 }
@@ -239,23 +193,39 @@ fn call(s: &Shims, line: &str, env: &[(&str, &str)]) -> (bool, i32, String) {
 }
 
 #[test]
-fn generated_shims_gate_exactly_what_the_matcher_calls_heavy() {
+fn generated_shims_gate_the_declared_subcommands_and_flags_and_pass_everything_else_through() {
     let rules = Rules::declared();
     let s = shims(&rules);
-    for line in [
-        "cargo build",
-        "cargo --version",
-        "cargo fmt -- build",
-        "pnpm run verify:changed",
-        "pnpm exec biome check",
-        "tsc -b",
-        "tsc --noEmit",
-        "ffmpeg -version",
-        "docker ps",
-        "vite build",
+    for (line, heavy) in [
+        ("cargo build", true),
+        ("cargo test --manifest-path src-tauri/Cargo.toml", true),
+        ("cargo +nightly clippy --all-targets", true),
+        ("cargo --locked run --example review", true),
+        ("pnpm test", true),
+        ("pnpm run verify:changed", true),
+        ("npm run build", true),
+        ("bun test", true),
+        ("vite build", true),
+        ("vite build --outDir dist", true),
+        ("tsc -b", true),
+        ("tsc --build tsconfig.json", true),
+        ("xcodebuild -scheme App", true),
+        ("ffmpeg -i in.mov out.mp4", true),
+        ("ffmpeg -version", true),
+        ("docker build .", true),
+        ("cargo --version", false),
+        ("cargo fmt --check", false),
+        ("cargo metadata", false),
+        ("cargo fmt -- build", false),
+        ("pnpm exec biome check src", false),
+        ("pnpm install --offline", false),
+        ("npm --version", false),
+        ("vite", false),
+        ("tsc --noEmit", false),
+        ("docker ps", false),
     ] {
         let (gated, code, out) = call(&s, line, &[]);
-        assert_eq!(gated, heavy(&rules, line), "{line}");
+        assert_eq!(gated, heavy, "{line}");
         assert_eq!(code, 7, "{line} keeps the exit code");
         let args = line.split_once(' ').map_or("", |(_, rest)| rest);
         assert_eq!(
@@ -263,6 +233,9 @@ fn generated_shims_gate_exactly_what_the_matcher_calls_heavy() {
             format!("real {args}\ninput\n"),
             "{line} keeps its streams"
         );
+    }
+    for undeclared in ["git", "make"] {
+        assert!(!s.bin.join(undeclared).exists(), "{undeclared} has no shim");
     }
 }
 

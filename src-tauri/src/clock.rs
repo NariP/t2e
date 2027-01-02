@@ -4,11 +4,45 @@ use chrono_tz::{GapInfo, Tz};
 use rusqlite::Connection;
 use serde_json::json;
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 const SETTINGS: &str = "time-zone";
+const REAL_CLOCK: i64 = i64::MIN;
+#[cfg(not(test))]
+const AT_START: i64 = REAL_CLOCK;
+#[cfg(test)]
+const AT_START: i64 = crate::test_support::NOW;
+static HELD_AT: AtomicI64 = AtomicI64::new(AT_START);
+
+pub fn hold_at(instant: i64) {
+    HELD_AT.store(instant, Ordering::Relaxed);
+}
+
+fn held() -> Option<i64> {
+    Some(HELD_AT.load(Ordering::Relaxed)).filter(|at| *at != REAL_CLOCK)
+}
 
 pub(crate) fn now() -> i64 {
-    Utc::now().timestamp()
+    held().unwrap_or_else(|| Utc::now().timestamp())
+}
+
+pub(crate) fn moment() -> DateTime<Utc> {
+    held()
+        .and_then(|at| DateTime::from_timestamp(at, 0))
+        .unwrap_or_else(Utc::now)
+}
+
+pub(crate) fn follow_in_sql(db: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    if held().is_none() {
+        return Ok(());
+    }
+    db.create_scalar_function(
+        "unixepoch",
+        0,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS,
+        |_| Ok(now()),
+    )
 }
 
 pub(crate) fn parse(name: &str) -> Result<Tz, String> {
@@ -74,15 +108,15 @@ pub(crate) fn day_of(instant: i64, zone: Tz) -> Option<NaiveDate> {
 }
 
 pub(crate) fn today(root: &Path) -> NaiveDate {
-    Utc::now().with_timezone(&user_zone(root)).date_naive()
+    moment().with_timezone(&user_zone(root)).date_naive()
 }
 
 pub(crate) fn date_now(db: &Connection) -> NaiveDate {
-    Utc::now().with_timezone(&zone_for(db)).date_naive()
+    moment().with_timezone(&zone_for(db)).date_naive()
 }
 
 pub(crate) fn local_now(db: &Connection) -> DateTime<Tz> {
-    Utc::now().with_timezone(&zone_for(db))
+    moment().with_timezone(&zone_for(db))
 }
 
 pub(crate) fn resolve(wall: NaiveDateTime, zone: Tz) -> Option<DateTime<Tz>> {

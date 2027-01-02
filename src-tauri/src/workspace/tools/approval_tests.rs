@@ -128,16 +128,17 @@ fn older_databases_move_to_the_shared_table() {
     let profile = tempfile::tempdir().unwrap();
     {
         let db = Connection::open(profile.path().join("workspace.sqlite3")).unwrap();
+        let now = crate::test_support::NOW;
         db.execute_batch(
-            "PRAGMA journal_mode=WAL;
+            &format!("PRAGMA journal_mode=WAL;
             CREATE TABLE tool_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);
             CREATE TABLE project_manage_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);
             CREATE TABLE project_folder_cards(token TEXT PRIMARY KEY REFERENCES project_manage_approvals(token) ON DELETE CASCADE,decision TEXT NOT NULL UNIQUE,target TEXT NOT NULL,move_files INTEGER NOT NULL DEFAULT 0,stamp TEXT);
-            INSERT INTO project_manage_approvals VALUES('old','t','{}',unixepoch()-5);
+            INSERT INTO project_manage_approvals VALUES('old','t','{{}}',{now}-5);
             INSERT INTO project_folder_cards(token,decision,target) VALUES('old','d','/tmp/x');
             CREATE TABLE preview_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);
             CREATE TABLE inbox_reply_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,ticket TEXT NOT NULL,expires INTEGER NOT NULL);
-            INSERT INTO inbox_reply_approvals VALUES('live','t','{}','x',unixepoch()+300);",
+            INSERT INTO inbox_reply_approvals VALUES('live','t','{{}}','x',{now}+300);"),
         )
         .unwrap();
     }

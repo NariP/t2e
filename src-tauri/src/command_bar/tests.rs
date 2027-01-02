@@ -140,7 +140,7 @@ fn capture() -> FrontWindow {
 }
 
 #[test]
-fn capture_rejects_blocked_apps_and_window_matching_requires_a_unique_pid_and_title() {
+fn capture_rejects_blocked_apps_and_trims_the_window_title_it_keeps() {
     assert!(FrontWindow {
         bundle_id: "com.apple.Passwords".into(),
         ..capture()
@@ -165,36 +165,6 @@ fn capture_rejects_blocked_apps_and_window_matching_requires_a_unique_pid_and_ti
     let source = capture().sanitized().unwrap();
     assert_eq!(source.window_title.chars().count(), 160);
     assert_eq!(source.window_id, None);
-    let match_row = json!({"pid":7,"title":capture().window_title,"id":"w-81"});
-    assert_eq!(
-        crate::agent_desktop::match_front_window(
-            &json!([
-                {"pid":8,"title":capture().window_title,"id":"w-1"},
-                match_row
-            ]),
-            &source
-        )
-        .as_deref(),
-        Some("w-81")
-    );
-    assert_eq!(
-        crate::agent_desktop::match_front_window(
-            &json!([
-                match_row, {"pid":7,"title":source.window_title,"id":"w-82"}
-            ]),
-            &source
-        ),
-        None
-    );
-    assert_eq!(
-        crate::agent_desktop::match_front_window(
-            &json!([
-                {"pid":7,"title":source.window_title,"id":"invalid"}
-            ]),
-            &source
-        ),
-        None
-    );
 }
 
 #[test]
@@ -517,22 +487,6 @@ fn a_failed_request_shows_its_own_reason() {
 }
 
 #[test]
-fn approval_card_preserves_structured_questions() {
-    let questions =
-        json!([{"question":"실행할까요?","options":[{"label":"예"},{"label":"아니요"}]}]);
-    let card = conversation::decision_from(&json!({
-        "id": "question",
-        "kind": "question",
-        "prompt": "선택",
-        "state": "pending",
-        "choices": [],
-        "questions": questions,
-    }))
-    .unwrap();
-    assert_eq!(json!(card.questions), questions);
-}
-
-#[test]
 fn hud_reads_completion_from_the_owned_job() {
     let runs = Runs::new();
     runs.end("hud-run", Ok(()));
@@ -561,37 +515,6 @@ fn answered_card() -> Card {
         since: Instant::now(),
         is_answering: true,
     }
-}
-
-#[test]
-fn a_follow_up_can_be_sent_after_the_panel_lost_focus() {
-    use super::commands::can_submit;
-    for mode in [Mode::Input, Mode::Hud, Mode::Done, Mode::Error] {
-        let bar = Current {
-            mode,
-            ..Default::default()
-        };
-        assert!(can_submit(&bar), "{mode:?}");
-    }
-    for mode in [Mode::Hidden, Mode::Approval] {
-        let bar = Current {
-            mode,
-            ..Default::default()
-        };
-        assert!(!can_submit(&bar), "{mode:?}");
-    }
-    let busy = Current {
-        mode: Mode::Hud,
-        task: Task::Sending { shown: None },
-        ..Default::default()
-    };
-    assert!(!can_submit(&busy));
-    let answering = Current {
-        mode: Mode::Input,
-        card: Some(answered_card()),
-        ..Default::default()
-    };
-    assert!(!can_submit(&answering));
 }
 
 #[test]
@@ -799,27 +722,6 @@ fn a_session_runs_on_the_light_row_and_keeps_the_runner_that_took_over() {
         "the runner that took over stays on the light row"
     );
     assert_eq!(next(None).runner, Claude);
-}
-
-#[test]
-fn approval_card_includes_action_targets_and_details() {
-    let card = conversation::decision_from(&json!({
-        "id": "permission",
-        "kind": "approval",
-        "prompt": "Send message",
-        "state": "pending",
-        "choices": ["approve", "deny"],
-        "options": { "presentation": {
-            "targets": [{"label":"Channel","value":"fixture"}],
-            "blocks": [{"label":"Message","body":"full message"}],
-            "steps": [{"summary":"Deliver","target":"test","caution":"External"}]
-        }}
-    }))
-    .unwrap();
-    assert_eq!(
-        card.prompt,
-        "Send message\nChannel: fixture\nMessage: full message\nDeliver: test\nExternal"
-    );
 }
 
 #[test]

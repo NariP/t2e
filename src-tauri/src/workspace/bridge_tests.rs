@@ -861,7 +861,7 @@ fn send_first_reaches_the_running_agent_and_waits_for_its_receipt() {
         r#"IFS= read -r start
 IFS= read -r one
 printf '%s' "$one" > "$OUT/steer"
-sleep 0.4
+IFS= read -r seen_in_flight < "$OUT/gate"
 id=$(printf '%s' "$one" | sed 's/.*"id":"\([^"]*\)".*/\1/')
 printf '{"type":"steer_ack","id":"%s","status":"received"}\n' "$id"
 IFS= read -r two
@@ -872,6 +872,12 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
     );
     let root = fixture.profile.path().to_path_buf();
     let thread = fixture.thread.clone();
+    let gate = out.path().join("gate");
+    assert!(Command::new("/usr/bin/mkfifo")
+        .arg(&gate)
+        .status()
+        .unwrap()
+        .success());
     let steering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
         crate::test_support::until_true("the running agent to become reachable", || {
@@ -884,6 +890,12 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
             .unwrap();
         let blocked = !steer(&root, &db, &thread, second).unwrap()
             && model::followups::claim(&mut db, &thread).unwrap().is_none();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&gate)
+            .unwrap()
+            .write_all(b"seen\n")
+            .unwrap();
         crate::test_support::until_true("the second message to be sent", || {
             steer(&root, &db, &thread, second).unwrap()
         });
@@ -912,12 +924,9 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
 }
 
 #[test]
-fn a_send_first_message_without_a_receipt_is_marked_uncertain_when_the_run_ends() {
+fn a_send_first_message_without_a_receipt_is_marked_uncertain_in_the_display_language_when_the_run_ends(
+) {
     unconfirmed_when_the_run_ends("ko", "실행기의 수신 확인을 받지 못했어요.");
-}
-
-#[test]
-fn an_unconfirmed_send_first_message_is_explained_in_the_display_language() {
     unconfirmed_when_the_run_ends("en", "The runner didn't confirm it received the message.");
 }
 
@@ -1494,10 +1503,13 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
         };
         let cmd=fake(root,&format!("IFS= read -r start\nprintf '%s\\n' '{{\"type\":\"message\",\"text\":\"partial\"}}'\n{script}"));
         let mut db = database(root).unwrap();
+        let partial_arrived = std::rc::Rc::new(std::cell::Cell::new(false));
+        let over = partial_arrived.clone();
+        LAST_EVENTS_ARE_OVER_IN_THIS_TEST.set(Some(Box::new(move || over.get())));
         let result = crate::jobs::with_options(root, &turn, &f.options, false, || {
             model::turn_with_options(&mut db, &turn, &f.options, |_| {
                 model::followups::add(&database(root)?, &turn.id, "queued", f.options.clone())?;
-                run(cmd, &req, |_, _| {}).map(|v| v.reply)
+                run(cmd, &req, |_, _| partial_arrived.set(true)).map(|v| v.reply)
             })
         });
         assert!(result.is_err());
@@ -1544,10 +1556,17 @@ fn a_result_that_arrives_just_after_the_bridge_exits_is_kept() {
     let agent = agent("allow");
     let cmd = fake(
         f.profile.path(),
-        "IFS= read -r start\n(sleep 1; printf '%s\\n' '{\"type\":\"message\",\"id\":\"a\",\"text\":\"ready\"}' '{\"type\":\"done\",\"status\":\"completed\"}') &\nexit 0",
+        "IFS= read -r start\n(while [ ! -e \"$OUT/exited\" ]; do sleep 0.05; done; printf '%s\\n' '{\"type\":\"message\",\"id\":\"a\",\"text\":\"ready\"}' '{\"type\":\"done\",\"status\":\"completed\"}') &\nexit 0",
     );
+    let exited = f.profile.path().join("exited");
+    LAST_EVENTS_ARE_OVER_IN_THIS_TEST.set(Some(Box::new(move || {
+        fs::write(&exited, "").unwrap();
+        false
+    })));
     let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});
+    assert!(f.profile.path().join("exited").exists());
     assert_eq!(finished.map(|done| done.reply).as_deref(), Ok("ready"));
+    assert_eq!(LAST_EVENTS, Duration::from_secs(5));
 }
 
 #[test]
@@ -1578,7 +1597,7 @@ fn login_code_fake_runner_receives_only_status_and_no_record_contains_the_value(
     crate::test_support::until_true("the terminal to ask for the code", || {
         terminals.code_target(&id, &project, &f.thread).is_ok()
     });
-    let tool = json!({"type":"app_tool","id":"challenge","action":"ask_secret","args":{"service":"Example","kind":"code","name":"문자","length":6,"ttlSeconds":6,"target":{"kind":"terminal","id":id}}});
+    let tool = json!({"type":"app_tool","id":"challenge","action":"ask_secret","args":{"service":"Example","kind":"code","name":"문자","length":6,"ttlSeconds":60,"target":{"kind":"terminal","id":id}}});
     let cmd = fake(
         out.path(),
         &format!(
@@ -1679,9 +1698,7 @@ fn an_answer_reported_first_reaches_the_parent_chat_once_while_the_task_keeps_ru
     let script = format!(
         r#"IFS= read -r start
 printf '%s\n' '{answer}' '{answer}'
-sleep 0.3
 printf '%s\n' '{{"type":"message","id":"a","text":"Still checking pull requests"}}'
-sleep 0.3
 printf '%s\n' '{{"type":"done","status":"completed"}}'
 "#
     );
@@ -1870,11 +1887,31 @@ fn busy_store_skips_activity_and_records_the_next_event() {
     let agent = agent("allow");
     let req = request(&f, &agent, RunnerId::Claude);
     let mut commands = Default::default();
-    let lock = rusqlite::Transaction::new_unchecked(&writer, rusqlite::TransactionBehavior::Immediate).unwrap();
-    note(&db, &req, &json!({"type":"activity","text":"Read"}), &mut commands).unwrap();
+    let lock =
+        rusqlite::Transaction::new_unchecked(&writer, rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+    note(
+        &db,
+        &req,
+        &json!({"type":"activity","text":"Read"}),
+        &mut commands,
+    )
+    .unwrap();
     lock.rollback().unwrap();
-    note(&db, &req, &json!({"type":"activity","text":"Bash"}), &mut commands).unwrap();
-    let saved: String = db.query_row("SELECT group_concat(text) FROM run_activities WHERE thread_id=?", [&f.thread], |r| r.get(0)).unwrap();
+    note(
+        &db,
+        &req,
+        &json!({"type":"activity","text":"Bash"}),
+        &mut commands,
+    )
+    .unwrap();
+    let saved: String = db
+        .query_row(
+            "SELECT group_concat(text) FROM run_activities WHERE thread_id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(saved, "Bash");
 }
 
@@ -1900,9 +1937,16 @@ fn busy_store_retries_configuration_after_the_writer_releases() {
     db.busy_handler(Some(|_| {
         WRITER.take();
         false
-    })).unwrap();
+    }))
+    .unwrap();
     ran_with(&db, &req, &event).unwrap();
     assert!(WRITER.take().is_none());
-    let model: String = db.query_row("SELECT model FROM run_models WHERE run=?", [req.request], |r| r.get(0)).unwrap();
+    let model: String = db
+        .query_row(
+            "SELECT model FROM run_models WHERE run=?",
+            [req.request],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(model, "sample");
 }

@@ -33,7 +33,7 @@ pub fn resources(account: &Account) -> Result<Value, String> {
     let value = query(service, spec, account, "")?;
     let rows = project(spec, &value, &account.scope, language);
     Ok(
-        json!({"rows":rows,"checkedAt":chrono::Utc::now().to_rfc3339(),"note":message(&service.resources["note"],language)}),
+        json!({"rows":rows,"checkedAt":crate::clock::moment().to_rfc3339(),"note":message(&service.resources["note"],language)}),
     )
 }
 fn project(spec: &Value, value: &Value, scope: &str, language: Language) -> Vec<Value> {

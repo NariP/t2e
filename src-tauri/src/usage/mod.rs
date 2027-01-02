@@ -334,7 +334,7 @@ pub(crate) fn codex_receipt(
 }
 pub(crate) fn capture(root: &Path, runner: RunnerId, model: &str, raw: &str) -> Result<()> {
     let db = open(root)?;
-    record_app(&db, runner, model, raw, chrono::Utc::now().timestamp())
+    record_app(&db, runner, model, raw, crate::clock::moment().timestamp())
 }
 fn period(now: i64, zone: chrono_tz::Tz) -> Result<i64> {
     let day = crate::clock::day_of(now, zone)

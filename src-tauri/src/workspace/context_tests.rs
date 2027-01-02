@@ -104,7 +104,6 @@ fn parity_feedback_is_bounded_and_scoped() {
     let mut f = fixture();
     let db = database(f.profile.path()).unwrap();
     scoped_threads(&db, &f);
-    db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_feedback(message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL)").unwrap();
     let rate = |id: &str, note: &str| {
         db.execute(
             "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','answer')",
@@ -317,10 +316,6 @@ fn parity_legacy_profile_keeps_messages_and_feedback_on_upgrade() {
     {
         let source = database(f.profile.path()).unwrap();
         let db = crate::test_support::legacy_copy(next.path(), &source, &["spaces", "threads"]);
-        db.execute_batch("DROP TRIGGER IF EXISTS feedback_updated; DROP TRIGGER IF EXISTS feedback_added;
-            DROP TABLE IF EXISTS feedback_order; DROP TABLE IF EXISTS thread_handoff;
-            DROP TABLE IF EXISTS relay_notices; DROP TABLE IF EXISTS run_outcomes;
-            CREATE TABLE IF NOT EXISTS renderer_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL);").unwrap();
         db.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','legacy answer')",
             [&f.thread],
@@ -563,14 +558,33 @@ fn project_folder_scratch_retains_linked_files_and_waits_seven_days() {
     )
     .unwrap();
     let sweep = |time| crate::workspace::scratch::clean(f.profile.path(), &db, time).unwrap();
-    let now = crate::jobs::clock();
-    sweep(now + 700000);
+    let due = || -> i64 {
+        db.query_row(
+            "SELECT due FROM runner_scratch WHERE thread_id=?",
+            [&f.thread],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let database_clock = || -> i64 {
+        db.query_row("SELECT unixepoch()", [], |row| row.get(0))
+            .unwrap()
+    };
+    sweep(due() + 100_000);
     assert!(discard.exists());
+    let before_the_run_ended = database_clock();
     db.execute("UPDATE deliveries SET state='done'", [])
         .unwrap();
-    sweep(now + 604799);
+    let after_the_run_ended = database_clock();
+    let seven_days = 604_800;
+    let due_after_the_run = due();
+    assert!(
+        (before_the_run_ended + seven_days..=after_the_run_ended + seven_days)
+            .contains(&due_after_the_run)
+    );
+    sweep(due_after_the_run - 1);
     assert!(discard.exists());
-    sweep(now + 604805);
+    sweep(due_after_the_run);
     assert!(!discard.exists());
     assert!(keep.is_file());
 }

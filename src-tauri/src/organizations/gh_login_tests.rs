@@ -135,7 +135,7 @@ fn cancel_kills_waiting_login_and_removes_temporary_configuration() {
                 |_, _| {},
             )
         });
-        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let next = || rx.recv_timeout(crate::test_support::PATIENCE).unwrap();
         assert_eq!(next()["state"], "starting");
         assert_eq!(next()["state"], "waiting_browser");
         cancel(Language::Korean, id).unwrap();
@@ -146,7 +146,7 @@ fn cancel_kills_waiting_login_and_removes_temporary_configuration() {
 }
 
 #[test]
-fn missing_gh_and_untrusted_hosts_fail_before_opening_a_browser() {
+fn missing_gh_and_untrusted_hosts_fail_in_the_display_language_before_opening_a_browser() {
     let tmp = tempfile::tempdir().unwrap();
     assert!(find_gh(Language::Korean, tmp.path().as_os_str())
         .unwrap_err()
@@ -159,6 +159,12 @@ fn missing_gh_and_untrusted_hosts_fail_before_opening_a_browser() {
         "127.0.0.1",
     ] {
         assert!(register(Language::Korean, "invalid", host).is_err());
+    }
+    for (language, expected) in [
+        (Language::English, "Check the host name."),
+        (Language::Korean, "GitHub 호스트 이름을 확인해 주세요."),
+    ] {
+        assert_eq!(register(language, "test", "bad").err().unwrap(), expected);
     }
 }
 

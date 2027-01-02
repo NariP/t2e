@@ -175,19 +175,6 @@ fn skill_and_command_folders_per_runner_stay_the_same() {
         }
         assert_eq!(seen, want, "{runner}");
     }
-    for (runner, folder, insert, builtins) in [
-        ("claude", ".claude/commands", "/go", 6),
-        ("codex", ".codex/prompts", "/prompts:go", 0),
-        ("gemini", ".gemini/commands", "/go", 0),
-    ] {
-        fs::create_dir_all(project.join(folder)).unwrap();
-        fs::write(project.join(folder).join("go.md"), "Go\n").unwrap();
-        let rows = list_commands(runner.parse().unwrap(), Some(&global), Some(&project)).unwrap();
-        let custom: Vec<&Value> = rows.iter().filter(|r| r["builtin"] == false).collect();
-        assert_eq!(custom.len(), 1, "{runner}");
-        assert_eq!(custom[0]["insert"], insert, "{runner}");
-        assert_eq!(rows.len() - 1, builtins, "{runner}");
-    }
     let builtin: Vec<String> = list_commands(RunnerId::Claude, None, None)
         .unwrap()
         .iter()

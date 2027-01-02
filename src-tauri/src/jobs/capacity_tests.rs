@@ -23,7 +23,6 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
            ('owner','project','Owner'),('peer','project','Peer'),('next','project','Next');",
     )
     .map_err(err)?;
-    crate::jobs::prepare_overview(&db)?;
     let options =
         serde_json::from_value(json!({"runner":Codex,"model":"","effort":null})).map_err(err)?;
     let target = WaitFor::Conversation { id: "peer".into() };

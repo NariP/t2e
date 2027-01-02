@@ -341,7 +341,6 @@ fn notices_lists_this_organizations_notifications_with_search_and_limit() {
     let f = fixture();
     let host = Fake::default();
     let mut inbox = database(f.profile.path()).unwrap();
-    crate::inbox::model::setup(&inbox).unwrap();
     for (org, count) in [("personal", 3), ("company", 2)] {
         let source = crate::inbox::model::dispatch(
             &mut inbox,

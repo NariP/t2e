@@ -234,11 +234,8 @@ fn low_scores_observe_and_teach_the_bot_while_high_scores_keep_the_methods_used(
             "Use the logged-in CLI instead of the vau".to_owned()
         )]
     );
-    db.execute_batch(
-        "INSERT INTO spaces(id,kind,name,org) VALUES('today:one','today','Today','one');
-        INSERT INTO threads(id,space_id,title) VALUES('day','today:one','Today');",
-    )
-    .unwrap();
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('day','today','Today');")
+        .unwrap();
     let title = pending[0].1.clone();
     crate::today::proposals::choose(&mut db, "one", "day", &title, &[]).unwrap();
     let id = crate::today::proposals::card(&db, "one", "day", &[]).unwrap()["id"]

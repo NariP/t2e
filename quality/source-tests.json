@@ -3257,7 +3257,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "workspace::runner_golden_tests::each_runner_print_command_arguments_and_reply_stay_the_same",
+    "name": "workspace::runner_golden_tests::each_runner_print_command_arguments_and_reply_stay_the_same_and_api_keys_never_reach_the_cli",
     "ids": [
       "F01-02",
       "F01-03"
@@ -3290,7 +3290,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "workspace::runner_golden_tests::tier_defaults_per_runner_stay_the_same",
+    "name": "workspace::tiers::tests::a_family_resolves_to_its_newest_model_and_a_missing_one_falls_back_then_to_the_runner_default",
     "ids": [
       "F03-10"
     ]
@@ -3628,7 +3628,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "artifacts::store::credentials_tests::installed_figma_connectors_gain_their_credential_header_exactly_once",
+    "name": "artifacts::store::credentials_tests::declared_connectors_load_without_migrating_legacy_files",
     "ids": [
       "F05-04"
     ]
@@ -4154,7 +4154,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "workspace::tools::workflows::tests::f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board",
+    "name": "workspace::tools::workflows::host::tests::f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board",
     "ids": [
       "F04-08"
     ]

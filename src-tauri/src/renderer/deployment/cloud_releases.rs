@@ -683,7 +683,7 @@ fn list_api(
         )
     };
     Ok(
-        json!({"kind":"cloud-releases","org":org,"account":{"id":a.id,"label":a.label,"service":a.service},"rows":rows,"pipelines":pipelines,"authentication":auth,"limited":limited,"checkedAt":chrono::Utc::now().to_rfc3339()}),
+        json!({"kind":"cloud-releases","org":org,"account":{"id":a.id,"label":a.label,"service":a.service},"rows":rows,"pipelines":pipelines,"authentication":auth,"limited":limited,"checkedAt":crate::clock::moment().to_rfc3339()}),
     )
 }
 #[derive(Clone)]
@@ -719,7 +719,12 @@ fn blocks(prior: &Value, action: &Action) -> bool {
     prior["at"]
         .as_str()
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .is_none_or(|at| chrono::Utc::now().signed_duration_since(at).num_seconds() < 120)
+        .is_none_or(|at| {
+            crate::clock::moment()
+                .signed_duration_since(at)
+                .num_seconds()
+                < 120
+        })
 }
 impl Decisions {
     fn prepare(
@@ -741,7 +746,9 @@ impl Decisions {
             summary: summary.clone(),
             fingerprint,
         };
-        let (id, expires) = self.tickets.hold(a, org, ticket)?;
+        let (id, expires) =
+            self.tickets
+                .hold(a, org, ticket, crate::clock::moment().timestamp_millis())?;
         Ok(
             json!({"ticket":id,"expiresAt":expires,"org":org,"account":{"id":a.id,"label":a.label},"summary":summary}),
         )
@@ -755,7 +762,9 @@ impl Decisions {
         id: &str,
     ) -> Result<Value, String> {
         let language = a.language;
-        let (t, _lock) = self.tickets.take(a, org, id)?;
+        let (t, _lock) =
+            self.tickets
+                .take(a, org, id, crate::clock::moment().timestamp_millis())?;
         let key = audit_key(a, &t.action);
         if blocks(&data.read(&key)?, &t.action) {
             return Err(language
@@ -774,7 +783,7 @@ impl Decisions {
                 )
                 .into());
         }
-        let mut audit = json!({"org":org,"accountId":a.id,"state":"unconfirmed","at":chrono::Utc::now().to_rfc3339(),"summary":t.summary});
+        let mut audit = json!({"org":org,"accountId":a.id,"state":"unconfirmed","at":crate::clock::moment().to_rfc3339(),"summary":t.summary});
         data.write(&key, audit.clone())?;
         let sent = submit(api, &t.action, &t.summary);
         let accepted = sent.is_ok();

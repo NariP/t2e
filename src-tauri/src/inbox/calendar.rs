@@ -89,8 +89,8 @@ pub fn status(db: &Connection, id: &str, day: NaiveDate, ok: bool) -> Result<(),
     .map_err(|e| e.to_string())?;
     Ok(())
 }
-pub fn agenda(db: &Connection, orgs: &[String]) -> Result<Value, String> {
-    let today = clock::date_now(db).to_string();
+pub fn agenda(db: &Connection, orgs: &[String], today: NaiveDate) -> Result<Value, String> {
+    let today = today.to_string();
     let selected = serde_json::to_string(orgs).map_err(|e| e.to_string())?;
     let mut stmt = db
         .prepare(

@@ -463,9 +463,20 @@ fn cloud_connectors_send_and_return_exactly_what_was_recorded_before_declaration
 }
 
 #[test]
-fn every_legacy_cloud_manifest_resolves_to_its_declaration_without_rewriting_the_file() {
-    let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("artifact.json");
+fn every_legacy_manifest_that_names_a_provider_resolves_to_its_service() {
+    let notifications = [
+        ("figma", "https://api.figma.com", "/v1/files"),
+        ("slack", "https://slack.com", "/api/conversations.history"),
+        ("telegram", "https://telegram.org", "/unread"),
+        ("notion", "https://api.notion.com", "/v1/comments"),
+    ]
+    .into_iter()
+    .map(|(id, base, path)| {
+        (
+            id,
+            json!({"schemaVersion":1,"packageId":id,"name":"Comments","version":"1.0.0","kind":"connector","provider":id,"baseUrl":base,"requiresAuth":true,"actions":[{"id":"collect","title":"Read","operation":"read","path":path}]}),
+        )
+    });
     let cases = RESOURCES
         .iter()
         .enumerate()
@@ -475,19 +486,17 @@ fn every_legacy_cloud_manifest_resolves_to_its_declaration_without_rewriting_the
                 .iter()
                 .enumerate()
                 .map(|(i, row)| (row.0, deployment(i))),
-        );
+        )
+        .chain(notifications);
     for (id, raw) in cases {
-        let bytes = serde_json::to_vec(&raw).unwrap();
-        std::fs::write(&file, &bytes).unwrap();
-        let manifest: Manifest = serde_json::from_slice(&std::fs::read(&file).unwrap())
-            .unwrap_or_else(|e| panic!("{id}: {e}"));
+        let manifest: Manifest =
+            serde_json::from_value(raw).unwrap_or_else(|e| panic!("{id}: {e}"));
         manifest.validate().unwrap();
         let seen = serde_json::to_value(&manifest).unwrap();
         assert_eq!(seen["service"], id);
         assert!(seen.get("provider").is_none(), "{id}");
         let again: Manifest = serde_json::from_value(seen).unwrap();
         assert_eq!(again, manifest);
-        assert_eq!(std::fs::read(&file).unwrap(), bytes);
     }
 }
 

@@ -51,11 +51,7 @@ fn every_screen_panel_opens_for_this_conversations_account_tag() {
             "{panel}"
         );
     }
-    assert!(PANELS.contains(&"vault-add"));
-    assert!(PANELS.contains(&"vault-import"));
-    assert!(PANELS.contains(&"vault-transfer"));
-    assert!(PANELS.contains(&"figma-login"));
-    for panel in ["vault-import", "vault-transfer", "figma-login"] {
+    for panel in ["vault-add", "vault-import", "vault-transfer", "figma-login"] {
         assert_eq!(
             open(&f, json!({"panel":panel})).unwrap(),
             json!({"panel":panel,"targetOrg":"personal","ui":null}),

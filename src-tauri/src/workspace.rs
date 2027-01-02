@@ -344,7 +344,7 @@ impl Options {
             .flatten()
             .unwrap_or_default()
     }
-    pub(crate) fn with_tier_with_readiness(
+    fn with_tier_with_readiness(
         mut self,
         root: &Path,
         tier: &str,

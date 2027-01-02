@@ -108,7 +108,7 @@ fn login_code_requires_owned_silent_unchanged_prompt_and_never_echoes() {
     cmd.cwd(dir.path());
     cmd.args([
         "-c",
-        "stty -echo; printf 'Login code: '; read -r code; [ \"$code\" = '7Q4X19' ] && touch accepted; printf '%s' \"$code\"; sleep 0.1; printf ' Welcome back'; sleep 0.1",
+        "stty -echo; printf 'Login code: '; read -r code; [ \"$code\" = '7Q4X19' ] && touch accepted; printf '%s' \"$code\"; while [ ! -e echoed ]; do sleep 0.05; done; printf ' Welcome back'",
     ]);
     let id = t
         .spawn(
@@ -128,6 +128,11 @@ fn login_code_requires_owned_silent_unchanged_prompt_and_never_echoes() {
     assert!(t.code_target(&id, "other", "one").is_err());
     t.fill_code(&id, &target, "7Q4X19").unwrap();
     assert!(t.fill_code(&id, &target, "7Q4X19").is_err());
+    let shown = || String::from_utf8_lossy(&t.read(&id, 0).unwrap().bytes).into_owned();
+    crate::test_support::until_true("the echoed code to be covered", || {
+        shown().contains("[REDACTED]")
+    });
+    std::fs::write(dir.path().join("echoed"), "").unwrap();
     crate::test_support::until_true("the terminal to finish", || {
         t.get(&id).unwrap().done.load(Ordering::Acquire)
     });

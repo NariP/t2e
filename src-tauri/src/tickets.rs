@@ -416,25 +416,3 @@ pub fn ticket_commit(root: State<ProfileRoot>, ticket: String) -> Result<TicketO
 pub fn ticket_cancel(root: State<ProfileRoot>, ticket: String) -> Result<TicketOutcome> {
     serde_json::from_value(cancel(&root.0, &ticket)?).map_err(error)
 }
-
-#[cfg(test)]
-#[test]
-fn ticket_command_wire_preserves_review_details_and_optional_outcome_fields() {
-    let reviewed = json!({"ticket":"token","kind":"tool","state":"pending","expires":42,
-        "title":"Fixture","rows":[{"label":"Name","value":"Example"}],"confirmLabel":"Confirm","danger":false,
-        "generationKey":{"connectorId":"fixture","org":"personal","origin":"https://example.invalid"}});
-    let confirmed = json!({"state":"done","message":"Completed"});
-    let cancelled = json!({"state":"cancelled"});
-    assert_eq!(
-        serde_json::to_value(serde_json::from_value::<TicketReview>(reviewed.clone()).unwrap())
-            .unwrap(),
-        reviewed
-    );
-    for value in [confirmed, cancelled] {
-        assert_eq!(
-            serde_json::to_value(serde_json::from_value::<TicketOutcome>(value.clone()).unwrap())
-                .unwrap(),
-            value
-        );
-    }
-}

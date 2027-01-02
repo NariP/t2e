@@ -38,8 +38,6 @@ pub struct CloudService {
     pub target_rule: Option<Value>,
     pub supported_kinds: Vec<String>,
     pub api_key: Option<ApiKey>,
-    #[cfg(test)]
-    pub console_hosts: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -91,10 +89,6 @@ mod tests {
             assert_eq!(s.resources["binary"], s.discovery["binary"]);
             assert!(!s.resources["args"].as_array().unwrap().is_empty());
             assert!(s.supported_kinds.iter().any(|k| k == "cli"));
-            for host in &s.console_hosts {
-                let url = url::Url::parse(&format!("https://{host}")).unwrap();
-                assert_eq!(url.host_str(), Some(host.as_str()));
-            }
         }
     }
 }

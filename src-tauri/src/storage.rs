@@ -80,7 +80,7 @@ impl PowerState {
             .unwrap_or_else(|| self.settings.mode(minute, self.jobs))
     }
     fn update(&mut self, root: &std::path::Path, isolated: bool) -> Result<()> {
-        let now = chrono::Utc::now().with_timezone(&crate::clock::user_zone(root));
+        let now = crate::clock::moment().with_timezone(&crate::clock::user_zone(root));
         self.apply_at(
             (now.hour() * 60 + now.minute()) as u16,
             Instant::now(),
@@ -170,7 +170,7 @@ pub fn start_power_schedule(app: &AppHandle) {
         if let Err(error) = media_database::collect_daily(&root.0) {
             eprintln!("Attachment cleanup: {error}");
         }
-        let secs = 60 - chrono::Utc::now().second();
+        let secs = 60 - crate::clock::moment().second();
         std::thread::sleep(Duration::from_secs(u64::from(secs)));
     });
 }

@@ -34,7 +34,7 @@ pub trait FallbackStrategy: Send + Sync {
 
 pub struct LocalRunnerReadiness;
 
-pub(super) fn fixture_allowed(test: bool, isolated: bool, custom_root: bool) -> bool {
+fn fixture_allowed(test: bool, isolated: bool, custom_root: bool) -> bool {
     test || isolated || custom_root
 }
 
@@ -52,7 +52,7 @@ impl RunnerReadiness for LocalRunnerReadiness {
 }
 
 impl LocalRunnerReadiness {
-    pub(super) fn ready_with_probe(
+    fn ready_with_probe(
         profile_root: Option<&Path>,
         runner: RunnerId,
         allowed: bool,
@@ -472,7 +472,7 @@ fn remember_switch(
     options: &Options,
     target: RunnerId,
 ) -> Result<()> {
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let active = profile(db, options.runner)?;
     let until = reset(db, options.runner, &active, now)?;
     db.execute("INSERT INTO runner_returns(thread_id,origin,profile,settings,target,reset,since) VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET target=excluded.target",params![turn.id,key,active,serde_json::to_string(options).map_err(error)?,target.name(),until,now]).map_err(error)?;
@@ -605,7 +605,7 @@ pub(super) fn lead_route(
             "manual",
         )
     } else {
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::clock::moment().timestamp();
         match saved_return(db, root, thread, &options, now, &readiness)? {
             SavedReturn::Missing => (
                 bot_default(db, thread, options)?.with_tier(root, "lead"),
@@ -670,7 +670,7 @@ pub(crate) fn next_options(
             root,
             turn,
             options,
-            chrono::Utc::now().timestamp(),
+            crate::clock::moment().timestamp(),
             &readiness,
         )?
     };
@@ -706,3 +706,7 @@ pub async fn workspace_run<R: crate::workspace::TurnRuntime>(
     .map_err(error)??;
     crate::workspace::workspace_run(app, profile, request, options).await
 }
+
+#[cfg(test)]
+#[path = "fallback_tests.rs"]
+mod tests;

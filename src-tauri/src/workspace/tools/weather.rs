@@ -81,7 +81,7 @@ pub(super) fn forecast_with(
     }
     Ok(json!({
         "forecast": forecast,
-        "checkedAt": chrono::Utc::now().to_rfc3339(),
+        "checkedAt": crate::clock::moment().to_rfc3339(),
         "location": location,
     }))
 }

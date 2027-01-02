@@ -198,8 +198,8 @@ fn corrections_create_scoped_proposals_and_regressions_recommend_rollback() {
 }
 
 #[test]
-fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files() {
-    crate::language::pretend_system_language(crate::language::Language::Korean);
+fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files_in_the_display_language() {
+    use crate::language::{pretend_system_language, Language};
     let profile = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let mut db = database(profile.path()).unwrap();
@@ -260,10 +260,22 @@ fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files() {
         .as_str()
         .unwrap()
         .contains("without asking"));
-    let preview = read("share-preview", json!({}));
-    let block = preview["offer"]["show"].as_str().unwrap();
-    let options_shown: Value = serde_json::from_str(block.lines().nth(1).unwrap()).unwrap();
-    let labels: Vec<_> = options_shown["options"]
+    let add = |name: &str, token: Value| {
+        call(
+            json!({"action":"add","from":"claude","scope":"project","folder":format!(".claude/skills:{name}"),"confirmToken":token}),
+            false,
+        )
+    };
+    let offered_in = |language: Language| {
+        pretend_system_language(language);
+        let preview = read("share-preview", json!({}));
+        let block = preview["offer"]["show"].as_str().unwrap();
+        let shown: Value = serde_json::from_str(block.lines().nth(1).unwrap()).unwrap();
+        let asked = add("share-preview", Value::Null);
+        (shown["options"].clone(), asked["approvalRequired"].clone())
+    };
+    let (options_shown, approval) = offered_in(Language::Korean);
+    let labels: Vec<_> = options_shown
         .as_array()
         .unwrap()
         .iter()
@@ -274,31 +286,39 @@ fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files() {
         [("reply", "이번만 쓰기"), ("reply", "Gemini에 추가")]
     );
     assert_eq!(
-        options_shown["options"][0]["prompt"],
+        options_shown[0]["prompt"],
         "share-preview 스킬을 이번만 써서 이어서 해 줘."
     );
-    assert!(read("share-preview", json!({"use":"once"}))["offer"].is_null());
-
-    let add = |name: &str, token: Value| {
-        call(
-            json!({"action":"add","from":"claude","scope":"project","folder":format!(".claude/skills:{name}"),"confirmToken":token}),
-            false,
-        )
-    };
-    let asked = add("share-preview", Value::Null);
-    let approval = &asked["approvalRequired"];
-    let details = approval["details"].as_str().unwrap();
-    assert!(
-        details.contains("scripts/preview.py") && details.contains("Gemini"),
-        "{asked}"
-    );
     assert_eq!(approval["title"], "스킬 추가 · share-preview");
+    let details = approval["details"].as_str().unwrap();
     assert!(
         details.starts_with(
             "share-preview 스킬을 Claude에서 Gemini로 복사해요. 원본은 그대로 둬요.\n파일 2개 · "
         ),
         "{details}"
     );
+    let (options_shown, approval) = offered_in(Language::English);
+    assert_eq!(options_shown[0]["label"], "Use once");
+    assert_eq!(
+        options_shown[0]["prompt"],
+        "Use the share-preview skill just this once and continue."
+    );
+    assert_eq!(options_shown[1]["label"], "Add to Gemini");
+    assert_eq!(
+        options_shown[1]["prompt"],
+        "Add the share-preview skill to Gemini and continue."
+    );
+    assert_eq!(approval["title"], "Add skill · share-preview");
+    let details = approval["details"].as_str().unwrap();
+    assert!(
+        details.starts_with("Copies the share-preview skill from Claude to Gemini. The original stays as it is.\n2 files · "),
+        "{details}"
+    );
+    assert!(
+        details.contains("scripts/preview.py") && details.contains("Gemini"),
+        "{approval}"
+    );
+    assert!(read("share-preview", json!({"use":"once"}))["offer"].is_null());
     let target = folder.path().join(".gemini/skills/share-preview");
     assert!(!target.exists());
     let token = approval["token"].clone();
@@ -332,67 +352,4 @@ fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files() {
         true,
     );
     assert!(refused["error"].as_str().unwrap().contains("read-only"));
-}
-
-#[test]
-fn skill_offers_and_add_cards_follow_the_display_language() {
-    let profile = tempfile::tempdir().unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let project = act(json!({"kind":"connectProject","path":folder.path(),"org":"personal"}));
-    let thread = act(json!({"kind":"newThread","space":project["id"],"title":"Skills"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let options =
-        serde_json::from_value(json!({"runner":"gemini","model":"","effort":null})).unwrap();
-    let call = |args: Value| {
-        super::super::call(
-            &Context {
-                db: &db,
-                root: profile.path(),
-                thread: &thread,
-                options: &options,
-                notify: &|_| {},
-                read_only: false,
-            },
-            "skills",
-            &args,
-        )
-    };
-    let skill = folder.path().join(".claude/skills/share-preview");
-    std::fs::create_dir_all(skill.join("scripts")).unwrap();
-    std::fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: share-preview\n---\nShare it.",
-    )
-    .unwrap();
-    std::fs::write(skill.join("scripts/preview.py"), "print('ok')").unwrap();
-    let read = call(
-        json!({"action":"read","runner":"claude","scope":"project","folder":".claude/skills:share-preview"}),
-    );
-    let block = read["offer"]["show"].as_str().unwrap();
-    let shown: Value = serde_json::from_str(block.lines().nth(1).unwrap()).unwrap();
-    assert_eq!(shown["options"][0]["label"], "Use once");
-    assert_eq!(
-        shown["options"][0]["prompt"],
-        "Use the share-preview skill just this once and continue."
-    );
-    assert_eq!(shown["options"][1]["label"], "Add to Gemini");
-    assert_eq!(
-        shown["options"][1]["prompt"],
-        "Add the share-preview skill to Gemini and continue."
-    );
-    let asked = call(
-        json!({"action":"add","from":"claude","scope":"project","folder":".claude/skills:share-preview"}),
-    );
-    let approval = &asked["approvalRequired"];
-    assert_eq!(approval["title"], "Add skill · share-preview");
-    let details = approval["details"].as_str().unwrap();
-    assert!(
-        details.starts_with("Copies the share-preview skill from Claude to Gemini. The original stays as it is.\n2 files · "),
-        "{details}"
-    );
 }

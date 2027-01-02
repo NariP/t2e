@@ -703,41 +703,6 @@ fn window_list_says_when_an_app_runs_without_ordinary_windows() {
 }
 
 #[test]
-fn only_secret_apps_and_the_running_build_are_closed_until_the_user_opens_them() {
-    use request::blocked_for;
-    let closed = blocked_for("app.t2e.desktop.dev", false, false);
-    for app in [
-        "keychain access",
-        "com.apple.passwords",
-        "암호",
-        "t2e.dev",
-        "app.t2e.desktop.dev",
-    ] {
-        assert!(closed.contains(&app), "{app}");
-    }
-    for app in [
-        "system settings",
-        "com.apple.systempreferences",
-        "t2e",
-        "app.t2e.desktop",
-    ] {
-        assert!(
-            !closed.contains(&app),
-            "{app} stays open: the other build can be operated"
-        );
-    }
-    let release = blocked_for("app.t2e.desktop", false, false);
-    assert!(release.contains(&"티투이") && !release.contains(&"t2e.dev"));
-    assert!(!blocked_for("app.t2e.desktop.dev", true, false).contains(&"passwords"));
-    assert_eq!(
-        blocked_for("app.t2e.desktop.dev", false, true),
-        blocked_for("app.unknown", false, false),
-        "opening the app to itself leaves only the secret apps closed"
-    );
-    assert!(blocked_for("app.t2e.desktop", true, true).is_empty());
-}
-
-#[test]
 fn a_key_goes_only_to_the_window_of_its_ref_after_that_ref_has_focus() {
     let mut state = state();
     let calls = RefCell::new(Vec::new());
@@ -821,4 +786,47 @@ fn only_a_double_click_may_take_the_pointer() {
             state = self::state();
         }
     }
+}
+
+#[test]
+fn the_front_window_is_matched_only_by_a_unique_pid_and_title_with_a_valid_ref() {
+    let source = crate::command_bar::FrontWindow {
+        pid: 7,
+        app_name: "Fixture".into(),
+        bundle_id: "example.fixture".into(),
+        window_title: "é".repeat(160),
+        window_id: None,
+        windows: Vec::new(),
+    };
+    let longer_title_in_the_window_list = "é".repeat(161);
+    let match_row = json!({"pid":7,"title":longer_title_in_the_window_list,"id":"w-81"});
+    assert_eq!(
+        match_front_window(
+            &json!([
+                {"pid":8,"title":longer_title_in_the_window_list,"id":"w-1"},
+                match_row
+            ]),
+            &source
+        )
+        .as_deref(),
+        Some("w-81")
+    );
+    assert_eq!(
+        match_front_window(
+            &json!([
+                match_row, {"pid":7,"title":source.window_title,"id":"w-82"}
+            ]),
+            &source
+        ),
+        None
+    );
+    assert_eq!(
+        match_front_window(
+            &json!([
+                {"pid":7,"title":source.window_title,"id":"invalid"}
+            ]),
+            &source
+        ),
+        None
+    );
 }

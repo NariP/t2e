@@ -91,24 +91,16 @@ mod tests {
     }
 
     #[test]
-    fn newest_supported_node_wins_over_old_default() {
-        let choice = pick(&["v24.18.1", "v24.24.0", "v24.9.0"]);
-        assert_eq!(choice.path, Path::new("nvm"));
-        assert!(!choice.notice);
-    }
-
-    #[test]
-    fn supported_path_wins_version_ties() {
-        let choice = pick(&["v24.22.0", "v24.22.0"]);
-        assert_eq!(choice.path, Path::new("path"));
-        assert!(!choice.notice);
-    }
-
-    #[test]
-    fn newest_old_node_has_notice() {
-        let choice = pick(&["v22.0.0", "v24.18.1"]);
-        assert_eq!(choice.path, Path::new("nvm"));
-        assert!(choice.notice);
+    fn the_newest_node_wins_the_path_wins_ties_and_an_old_newest_has_a_notice() {
+        for (versions, path, notice) in [
+            (&["v24.18.1", "v24.24.0", "v24.9.0"][..], "nvm", false),
+            (&["v24.22.0", "v24.22.0"][..], "path", false),
+            (&["v22.0.0", "v24.18.1"][..], "nvm", true),
+        ] {
+            let choice = pick(versions);
+            assert_eq!(choice.path, Path::new(path), "{versions:?}");
+            assert_eq!(choice.notice, notice, "{versions:?}");
+        }
     }
 
     #[test]

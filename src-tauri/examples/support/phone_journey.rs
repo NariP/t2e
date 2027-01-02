@@ -88,7 +88,12 @@ esac
     let mut listener = Some(socket);
     let connection = Mutex::new(None);
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let held_clock_for_the_script = format!(
+        "--import=data:text/javascript,Date.now=()=>{};setTimeout(()=>{{throw(Error('remote-phone.mjs_is_stuck'))}},120000).unref()",
+        crate::clock::now() * 1000
+    );
     let mut child = Command::new("node")
+        .arg(held_clock_for_the_script)
         .args([
             "--disable-warning=ExperimentalWarning",
             "tests/browser/remote-phone.mjs",

@@ -76,8 +76,35 @@ pub(crate) fn table_exists(db: &Connection, table: &str) -> Result<bool> {
     .map_err(error)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static BUSY_WAIT_IN_THIS_TEST: std::cell::Cell<Option<fn(i32) -> bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+const INTERRUPTED_SAVE_WAIT: Duration = Duration::from_secs(8);
+#[cfg(test)]
+thread_local! {
+    pub(crate) static INTERRUPTED_SAVE_WAIT_IN_THIS_TEST: std::cell::Cell<Duration> =
+        const { std::cell::Cell::new(INTERRUPTED_SAVE_WAIT) };
+}
+fn interrupted_save_wait() -> Duration {
+    #[cfg(test)]
+    {
+        INTERRUPTED_SAVE_WAIT_IN_THIS_TEST.get()
+    }
+    #[cfg(not(test))]
+    {
+        INTERRUPTED_SAVE_WAIT
+    }
+}
+
 pub(crate) fn configure_connection(db: &Connection) -> Result<()> {
     t2e_worker::storage::harden(db)?;
+    #[cfg(test)]
+    if let Some(wait) = BUSY_WAIT_IN_THIS_TEST.get() {
+        db.busy_handler(Some(wait)).map_err(error)?;
+    }
     db.set_db_config(
         rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
         true,
@@ -98,7 +125,7 @@ pub(crate) fn interrupted_transaction(db: &Connection) -> Result<rusqlite::Trans
     let start = std::time::Instant::now();
     loop {
         match rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate) {
-            Err(e) if write_locked(&e) && start.elapsed() < Duration::from_secs(8) => {
+            Err(e) if write_locked(&e) && start.elapsed() < interrupted_save_wait() => {
                 std::thread::sleep(Duration::from_millis(100));
             }
             Err(e) if write_locked(&e) => {
@@ -1176,14 +1203,14 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     })?;
     crate::jobs::close_left_running(&db)?;
     crate::jobs::close_left_parked(&db)?;
-    let mut resumed = restart_unstarted(&mut db, chrono::Utc::now().timestamp())?;
+    let mut resumed = restart_unstarted(&mut db, crate::clock::moment().timestamp())?;
     let reviews = table_exists(&db, "peer_reviews")?;
     let review = if reviews {
         "EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread_id=t.id)"
     } else {
         "0"
     };
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let mut stmt = db
         .prepare(&format!(
             "SELECT d.thread_id AS thread,d.request,
@@ -1557,7 +1584,7 @@ pub fn turn_with_options(
         sent = Some(tx.last_insert_rowid());
     }
     if let Some(id) = sent.filter(|_| !overlay && uuid::Uuid::parse_str(&request.request).is_ok()) {
-        crate::today::proposals::note(&tx, id, chrono::Utc::now().timestamp())?;
+        crate::today::proposals::note(&tx, id, crate::clock::moment().timestamp())?;
     }
     tx.execute(
         "UPDATE threads SET draft='' WHERE id=?1 AND (draft=?2 OR draft=(

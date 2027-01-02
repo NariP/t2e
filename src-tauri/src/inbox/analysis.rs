@@ -126,7 +126,7 @@ fn validated(answer: &Answer, item: &Pending, model: &str) -> Option<Value> {
         "action": answer.action,
         "evidence": if answer.action.is_some() { evidence } else { "" },
         "model": model,
-        "updatedAt": chrono::Utc::now().to_rfc3339()
+        "updatedAt": crate::clock::moment().to_rfc3339()
     });
     Some(json!({"label":label,"score":score,"reply":reply,"summary":summary}))
 }
@@ -225,7 +225,7 @@ pub(super) fn drain(root: &ProfileRoot) {
         let _ = process(
             root,
             &mut db,
-            chrono::Utc::now().timestamp(),
+            crate::clock::moment().timestamp(),
             |ctx, opts| workspace::run_one_shot(&root.0, ctx, opts),
         );
     }

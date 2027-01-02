@@ -130,7 +130,7 @@ pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Repo
     report(&root.0, &home)
 }
 pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
-    report_at(root, home, chrono::Utc::now())
+    report_at(root, home, crate::clock::moment())
 }
 pub(super) fn report_at(
     root: &Path,

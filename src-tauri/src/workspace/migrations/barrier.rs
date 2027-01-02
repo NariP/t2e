@@ -10,6 +10,20 @@ use std::{
 
 const SCHEMA: &str = "schema.lock";
 pub(super) const RETRY: Duration = Duration::from_millis(100);
+#[cfg(test)]
+thread_local! {
+    pub(super) static TOLD_BEFORE_EACH_REST_IN_THIS_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+pub(super) fn rest_before_looking_again() {
+    #[cfg(test)]
+    TOLD_BEFORE_EACH_REST_IN_THIS_TEST.with(|told| {
+        if let Some(tell) = told.borrow().as_ref() {
+            tell();
+        }
+    });
+    std::thread::sleep(RETRY);
+}
 pub(super) fn busy(language: Language) -> &'static str {
     language.text(
         "The workspace could not be upgraded while background work is running. Try again when it finishes.",
@@ -42,7 +56,7 @@ pub(crate) fn until<T>(
         if Instant::now() >= deadline {
             return Err(busy(Language::read(root)).into());
         }
-        std::thread::sleep(RETRY);
+        rest_before_looking_again();
     }
 }
 

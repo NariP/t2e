@@ -9,7 +9,9 @@ pub(crate) fn open_with_flags(path: impl AsRef<Path>, flags: OpenFlags) -> Resul
     #[cfg(test)]
     TEST_OPENS.with(|count| count.set(count.get() + 1));
     t2e_worker::storage::prepare();
-    Connection::open_with_flags(path, flags).map(configure)
+    let db = configure(Connection::open_with_flags(path, flags)?);
+    crate::clock::follow_in_sql(&db)?;
+    Ok(db)
 }
 
 fn configure(db: Connection) -> Connection {

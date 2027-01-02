@@ -270,16 +270,16 @@ pub enum Action {
 }
 pub(crate) use status::handle;
 pub(crate) fn draft(root: &ProfileRoot, input: Value) -> Result<Value> {
-    queue::review(root, input, chrono::Utc::now().timestamp())
+    queue::review(root, input, crate::clock::moment().timestamp())
 }
 pub(crate) fn engines(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     queue::engines(root, org)
 }
 pub(crate) fn enqueue(root: &ProfileRoot, org: &str, id: &str) -> Result<()> {
-    queue::confirm(root, org, id, chrono::Utc::now().timestamp())
+    queue::confirm(root, org, id, crate::clock::moment().timestamp())
 }
 pub(crate) fn check_draft(root: &ProfileRoot, org: &str, id: &str) -> Result<()> {
-    queue::checked(root, org, id, chrono::Utc::now().timestamp()).map(|_| ())
+    queue::checked(root, org, id, crate::clock::moment().timestamp()).map(|_| ())
 }
 pub(crate) fn history(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     queue::list(root, org)
@@ -364,7 +364,7 @@ pub fn start(app: &tauri::AppHandle, path: &std::path::Path) {
             }
             match tick_with(
                 &root,
-                chrono::Utc::now().timestamp(),
+                crate::clock::moment().timestamp(),
                 |c| crate::artifacts::run_local_action(&root, c),
                 |wanted| download::fetch(&root, wanted),
             ) {

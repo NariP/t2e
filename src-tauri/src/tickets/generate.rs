@@ -44,7 +44,7 @@ pub(crate) fn review(root: &Path, origin: &Origin, args: &Value) -> Result<(Stri
     fields.entry("references").or_insert_with(|| json!([]));
     fields
         .entry("schedule")
-        .or_insert_with(|| json!(chrono::Utc::now().timestamp()));
+        .or_insert_with(|| json!(crate::clock::moment().timestamp()));
     let engines = crate::storage::creative::engines(&profile, &org)?;
     let engine = engines
         .iter()

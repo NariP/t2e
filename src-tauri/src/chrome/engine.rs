@@ -17,6 +17,14 @@ type Pending = Arc<Mutex<HashMap<String, Sender<Result<Value>>>>>;
 
 const LINE: u64 = 1024 * 1024;
 const REPLY: Duration = Duration::from_secs(65);
+struct Patience {
+    ping: Duration,
+    exit_checks: u32,
+}
+const PATIENCE: Patience = Patience {
+    ping: Duration::from_secs(2),
+    exit_checks: 30,
+};
 const CLOSED: &str =
     "The browser engine stopped.\nDo not resend the changes you sent.\nCheck the result first.";
 const SLOW: &str = "The page action timed out, but the Chrome connection is kept.\nDo not resend change requests.\nCheck the result on a fresh view first.";
@@ -41,6 +49,7 @@ struct Worker {
     input: Mutex<Option<ChildStdin>>,
     pending: Pending,
     alive: Arc<AtomicBool>,
+    patience: Patience,
 }
 
 fn workers() -> &'static Mutex<HashMap<String, Arc<Worker>>> {
@@ -49,7 +58,7 @@ fn workers() -> &'static Mutex<HashMap<String, Arc<Worker>>> {
 }
 
 impl Worker {
-    fn start(program: &Path, script: &Path) -> Result<Self> {
+    fn start(program: &Path, script: &Path, patience: Patience) -> Result<Self> {
         let mut child = Command::new(program)
             .arg(script)
             .env_remove("NODE_OPTIONS")
@@ -94,6 +103,7 @@ impl Worker {
             input: Mutex::new(input),
             pending,
             alive,
+            patience,
         })
     }
     fn exchange(&self, request: &Value, timeout: Duration) -> Result<Option<Value>> {
@@ -132,7 +142,7 @@ impl Worker {
     }
     fn request(&self, request: &Value, timeout: Duration) -> Result<Value> {
         let Some(reply) = self.exchange(request, timeout)? else {
-            let ping = self.exchange(&json!({"control":"ping"}), Duration::from_secs(2));
+            let ping = self.exchange(&json!({"control":"ping"}), self.patience.ping);
             if matches!(ping, Ok(Some(_))) {
                 return Err(SLOW.into());
             }
@@ -155,7 +165,7 @@ impl Worker {
         let Ok(mut child) = self.child.lock() else {
             return;
         };
-        for _ in 0..30 {
+        for _ in 0..self.patience.exit_checks {
             if child.try_wait().ok().flatten().is_some() {
                 return;
             }
@@ -178,7 +188,7 @@ fn worker(name: &str) -> Result<Arc<Worker>> {
     }
     let node = crate::onboarding::find_program("node", &[])
         .map_err(|_| "Could not start the browser engine because Node.js was not found.")?;
-    let worker = Arc::new(Worker::start(&node, script()?)?);
+    let worker = Arc::new(Worker::start(&node, script()?, PATIENCE)?);
     all.insert(name.to_owned(), worker.clone());
     Ok(worker)
 }
@@ -203,14 +213,21 @@ pub fn flush(org: &str, request: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     fn fake(body: &str) -> (tempfile::TempDir, Worker) {
+        let patience = Patience {
+            ping: crate::test_support::PATIENCE,
+            ..PATIENCE
+        };
+        impatient_fake(body, patience)
+    }
+    fn impatient_fake(body: &str, patience: Patience) -> (tempfile::TempDir, Worker) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("engine.sh");
         fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        let worker = Worker::start(Path::new("/bin/sh"), &path).unwrap();
+        let worker = Worker::start(Path::new("/bin/sh"), &path, patience).unwrap();
         (dir, worker)
     }
 
@@ -225,7 +242,7 @@ case "$line" in
 esac
 done"#,
         );
-        let wait = Duration::from_secs(5);
+        let wait = crate::test_support::PATIENCE;
         assert_eq!(
             worker.request(&json!({"args":{}}), wait).unwrap()["seen"],
             true
@@ -245,18 +262,24 @@ id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
 case "$line" in *ping*) printf '{"id":"%s","ok":true,"value":{}}\n' "$id";; esac
 done"#,
         );
-        let wait = Duration::from_millis(300);
-        let error = slow.request(&json!({"args":"write"}), wait).unwrap_err();
+        let no_wait = Duration::ZERO;
+        let error = slow.request(&json!({"args":"write"}), no_wait).unwrap_err();
         assert_eq!(error, SLOW);
         assert!(slow.alive.load(Ordering::SeqCst));
         assert_eq!(fs::read_to_string(dir.path().join("seen")).unwrap(), "xx");
-        let (_stuck, stuck) = fake("exec sleep 30");
-        let started = Instant::now();
+        let (_stuck, stuck) = impatient_fake(
+            "exec sleep 100",
+            Patience {
+                ping: no_wait,
+                exit_checks: 0,
+            },
+        );
         assert_eq!(
-            stuck.request(&json!({"args":"write"}), wait).unwrap_err(),
+            stuck
+                .request(&json!({"args":"write"}), no_wait)
+                .unwrap_err(),
             UNRESPONSIVE
         );
-        assert!(started.elapsed() < Duration::from_secs(12));
         assert!(!stuck.alive.load(Ordering::SeqCst));
     }
 
@@ -264,7 +287,7 @@ done"#,
     fn an_engine_that_exits_answers_every_caller_instead_of_waiting() {
         let (_dir, worker) = fake("IFS= read -r line\nexit 1");
         let error = worker
-            .request(&json!({"args":"write"}), Duration::from_secs(20))
+            .request(&json!({"args":"write"}), crate::test_support::PATIENCE)
             .unwrap_err();
         assert_eq!(error, CLOSED);
     }

@@ -5,7 +5,6 @@ use serde_json::json;
 fn drafts_are_scoped_persisted_and_do_not_run() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    install(&db).unwrap();
     let act =
         |db: &mut Connection, org: &str, v| dispatch(db, org, serde_json::from_value(v).unwrap());
     let draft = act(
@@ -36,7 +35,6 @@ fn drafts_are_scoped_persisted_and_do_not_run() {
 fn reports_deliver_three_lines_once_at_bots_time_to_shared_today() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    install(&db).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org'),('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('bot-thread','a','Bot'),('job-thread','p','Report');").unwrap();
     let at = Local
         .with_ymd_and_hms(2026, 12, 9, 18, 0, 0)
@@ -75,7 +73,6 @@ fn reports_deliver_three_lines_once_at_bots_time_to_shared_today() {
 fn a_daily_report_is_summarized_by_the_model_and_keeps_the_list_when_that_fails() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    install(&db).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org'),('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('bot-thread','a','Bot'),('job-one','p','Job'),('job-two','p','Job')").unwrap();
     let at = Local
         .with_ymd_and_hms(2026, 12, 9, 18, 0, 0)
@@ -115,7 +112,6 @@ fn a_daily_report_is_summarized_by_the_model_and_keeps_the_list_when_that_fails(
 fn meeting_responds_in_mention_order_with_second_round_and_replay_is_free() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    install(&db).unwrap();
     db.execute_batch("INSERT OR IGNORE INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Review Lead','org','their-notes'),('x','bot','Else','other','private'),('today','today','Today','','');INSERT INTO threads(id,space_id,title) VALUES('t','today','Meeting');").unwrap();
     let input = || dialogue::Request {
         thread: "t".into(),
@@ -153,7 +149,6 @@ fn meeting_responds_in_mention_order_with_second_round_and_replay_is_free() {
 fn briefing_summarizes_scoped_balances_and_appends_pending_suggestions_as_plain_text() {
     let root = tempfile::tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
-    install(&db).unwrap();
     db.execute_batch("INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('p','project','Alpha','org'),('today','today','Today','');INSERT INTO threads(id,space_id,title) VALUES('t','today','Daily');INSERT INTO today_balances VALUES('org','Provider','1.25','USD'),('other','Confidential','99999','USD');INSERT INTO today_proposals(org,title,state) VALUES('org','Weekly exports','pending');").unwrap();
     let request = dialogue::Request {
         thread: "t".into(),
@@ -182,8 +177,7 @@ fn briefing_summarizes_scoped_balances_and_appends_pending_suggestions_as_plain_
 fn meeting_bots_answer_knowing_their_role_and_recent_work() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Reviewer','org','their-notes'),('p','project','Release','org',''),('today:org','today','Today','org','');INSERT INTO threads(id,space_id,title) VALUES('t','today:org','Meet'),('bt','b','Chat'),('job','p','Job');INSERT INTO bot_config(bot_id,definition,revision) VALUES('b','{\"name\":\"Writer\",\"duty\":\"Write release notes\",\"skills\":[],\"projects\":[],\"runner\":null}',1);INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('k1','bt','job','Draft the changelog','done');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Reviewer','org','their-notes'),('p','project','Release','org','');INSERT INTO threads(id,space_id,title) VALUES('t','today','Meet'),('bt','b','Chat'),('job','p','Job');INSERT INTO bot_config(bot_id,definition,revision) VALUES('b','{\"name\":\"Writer\",\"duty\":\"Write release notes\",\"skills\":[],\"projects\":[],\"runner\":null}',1);INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('k1','bt','job','Draft the changelog','done');").unwrap();
     let input = dialogue::Request {
         thread: "t".into(),
         request: "meeting-ctx".into(),

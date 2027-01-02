@@ -282,7 +282,7 @@ pub fn execute(
                 thread,
                 &call.id.to_string(),
                 &action.id,
-                chrono::Utc::now().timestamp(),
+                crate::clock::moment().timestamp(),
             );
         }
     }

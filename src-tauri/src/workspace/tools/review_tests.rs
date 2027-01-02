@@ -159,11 +159,9 @@ fn start_validates_inputs_and_refuses_read_only() {
 }
 
 #[test]
-fn start_supports_gemini_as_second_reviewer() {
-    let f = fixture();
-    std::fs::write(f.repo.path().join("app.txt"), "v1\nv2\n").unwrap();
-    let calls = RefCell::new(vec![]);
-    let args = json!({
+fn start_shows_the_card_in_the_display_language_then_stores_and_runs_the_chosen_reviewers_in_order()
+{
+    let with_gemini_second = json!({
         "action": "start",
         "paths": ["app.txt"],
         "instruction": "Check with Gemini",
@@ -171,73 +169,71 @@ fn start_supports_gemini_as_second_reviewer() {
         "claudeModel": "claude-opus-4-6",
         "geminiModel": "gemini-2.5-pro"
     });
-    let asked = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
-    assert_eq!(asked["approvalRequired"]["operation"], "create");
-    assert_eq!(
-        asked["approvalRequired"]["title"],
-        "Start cross-review · 1 file"
-    );
-    assert_eq!(
-        asked["approvalRequired"]["details"],
-        "Files: app.txt\nFirst reviewer: claude\nSecond reviewer: gemini\nInstructions: Check with Gemini"
-    );
-    crate::language::pretend_system_language(crate::language::Language::Korean);
-    let korean = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
-    assert_eq!(
-        korean["approvalRequired"]["title"],
-        "상호 리뷰 시작 · 1개 파일"
-    );
-    assert_eq!(
-        korean["approvalRequired"]["details"],
-        "대상 파일: app.txt\n첫 리뷰어: claude\n두 번째 리뷰어: gemini\n지시사항: Check with Gemini"
-    );
-    crate::language::pretend_system_language(crate::language::Language::English);
-    let token = asked["approvalRequired"]["token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let mut approved = args;
-    approved["confirmToken"] = json!(token);
-    let done = run_tool(&f, &f.thread, false, approved, &calls).unwrap();
-    assert_eq!(done["stage"], "complete");
-    let recorded = calls.borrow();
-    assert_eq!(recorded.len(), 2);
-    assert_eq!(recorded[0].0, RunnerId::Claude);
-    assert_eq!(recorded[1].0, RunnerId::Gemini);
-}
-
-#[test]
-fn start_stores_and_runs_gemini_as_first_reviewer() {
-    let f = fixture();
-    std::fs::write(f.repo.path().join("app.txt"), "v1\nv2\n").unwrap();
-    let calls = RefCell::new(vec![]);
-    let mut args = json!({
+    let with_gemini_first = json!({
         "action": "start",
         "paths": ["app.txt"],
         "first": "gemini",
         "second": "codex",
         "geminiModel": "gemini-2.5-pro"
     });
-    let asked = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
-    args["confirmToken"] = asked["approvalRequired"]["token"].clone();
-    let done = run_tool(&f, &f.thread, false, args, &calls).unwrap();
-    assert_eq!(done["stage"], "complete");
-    let stored: (String, String) =
-        f.db.query_row(
-            "SELECT first_reviewer,second_reviewer FROM peer_reviews WHERE thread_id=?",
-            [&f.thread],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(stored, ("gemini".into(), "codex".into()));
-    assert_eq!(
-        calls
-            .borrow()
-            .iter()
-            .map(|(runner, _)| *runner)
-            .collect::<Vec<_>>(),
-        [RunnerId::Gemini, RunnerId::Codex]
-    );
+    let card_with_gemini_second = [
+        (
+            crate::language::Language::English,
+            "Start cross-review · 1 file",
+            "Files: app.txt\nFirst reviewer: claude\nSecond reviewer: gemini\nInstructions: Check with Gemini",
+        ),
+        (
+            crate::language::Language::Korean,
+            "상호 리뷰 시작 · 1개 파일",
+            "대상 파일: app.txt\n첫 리뷰어: claude\n두 번째 리뷰어: gemini\n지시사항: Check with Gemini",
+        ),
+    ];
+    for (mut args, card, pair, order) in [
+        (
+            with_gemini_second,
+            &card_with_gemini_second[..],
+            ("claude", "gemini"),
+            [RunnerId::Claude, RunnerId::Gemini],
+        ),
+        (
+            with_gemini_first,
+            &[][..],
+            ("gemini", "codex"),
+            [RunnerId::Gemini, RunnerId::Codex],
+        ),
+    ] {
+        let f = fixture();
+        std::fs::write(f.repo.path().join("app.txt"), "v1\nv2\n").unwrap();
+        let calls = RefCell::new(vec![]);
+        for (language, title, details) in card {
+            crate::language::pretend_system_language(*language);
+            let asked = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
+            assert_eq!(asked["approvalRequired"]["title"], *title);
+            assert_eq!(asked["approvalRequired"]["details"], *details);
+        }
+        crate::language::pretend_system_language(crate::language::Language::English);
+        let asked = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
+        assert_eq!(asked["approvalRequired"]["operation"], "create");
+        args["confirmToken"] = asked["approvalRequired"]["token"].clone();
+        let done = run_tool(&f, &f.thread, false, args, &calls).unwrap();
+        assert_eq!(done["stage"], "complete");
+        let stored: (String, String) =
+            f.db.query_row(
+                "SELECT first_reviewer,second_reviewer FROM peer_reviews WHERE thread_id=?",
+                [&f.thread],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(stored, (pair.0.to_owned(), pair.1.to_owned()));
+        assert_eq!(
+            calls
+                .borrow()
+                .iter()
+                .map(|(runner, _)| *runner)
+                .collect::<Vec<_>>(),
+            order
+        );
+    }
 }
 
 #[test]

@@ -209,7 +209,6 @@ fn performance_contract_one_message_after_3500_writes_once_and_returns_only_the_
 fn performance_contract_cold_index_at_twenty_and_528_threads() {
     let temp = tempfile::tempdir().unwrap();
     let db = database(temp.path()).unwrap();
-    crate::routines::model::install(&db).unwrap();
     for i in 0..4 {
         let org = format!("group-{i}");
         for (kind, n) in [("project", 3), ("bot", 2), ("today", 1)] {

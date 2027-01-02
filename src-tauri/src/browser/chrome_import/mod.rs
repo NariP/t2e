@@ -462,7 +462,7 @@ pub async fn browser_chrome_import(
 #[cfg(target_os = "macos")]
 fn run_import(app: &AppHandle, org: &str, root: &Path, profile: &str) -> Result<Value> {
     let mut store = native::OrganizationStore::open(app, super::scope(app, org)?)?;
-    let now = chrono::Utc::now().timestamp();
+    let now = crate::clock::moment().timestamp();
     let profile_root = app.state::<ProfileRoot>();
     let result = import(
         root,

@@ -449,29 +449,6 @@ fn vendor_adapters_do_not_leak_sibling_vendor_response_shapes() {
 }
 
 #[test]
-fn legacy_notification_manifests_resolve_without_rewriting() {
-    let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("artifact.json");
-    for (id, base, path) in [
-        ("figma", "https://api.figma.com", "/v1/files"),
-        ("slack", "https://slack.com", "/api/conversations.history"),
-        ("telegram", "https://telegram.org", "/unread"),
-        ("notion", "https://api.notion.com", "/v1/comments"),
-    ] {
-        let raw = json!({"schemaVersion":1,"packageId":id,"name":"Comments","version":"1.0.0","kind":"connector","provider":id,"baseUrl":base,"requiresAuth":true,"actions":[{"id":"collect","title":"Read","operation":"read","path":path}]});
-        let bytes = serde_json::to_vec(&raw).unwrap();
-        std::fs::write(&file, &bytes).unwrap();
-        let m: super::manifest::Manifest =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        m.validate().unwrap();
-        let parsed = serde_json::to_value(m).unwrap();
-        assert_eq!(parsed["service"], id);
-        assert!(parsed.get("provider").is_none());
-        assert_eq!(std::fs::read(&file).unwrap(), bytes);
-    }
-}
-
-#[test]
 fn synthetic_notification_declaration() {
     let data = json!({
         "id": "demo",

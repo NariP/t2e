@@ -1308,7 +1308,7 @@ impl Service {
         }
         if let Some(suffix) = self.personal_feed() {
             let args = call.body.take().unwrap_or(Value::Null);
-            return collectors::run(&suffix.ko, &call, id, &args, &mut send);
+            return collectors::run(&suffix.ko, &call, id, &args, now, &mut send);
         }
         let args = call.body.take().ok_or("Missing service inputs")?;
         let write = op == Operation::Create;

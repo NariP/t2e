@@ -231,7 +231,7 @@ pub(super) fn strip(tx: &Transaction<'_>) -> Result<()> {
     .map_err(err)
 }
 
-pub(super) fn vacuum_pending(db: &Connection) -> Result<bool> {
+fn vacuum_pending(db: &Connection) -> Result<bool> {
     if version(db)? < VERSION {
         return Ok(false);
     }

@@ -271,7 +271,7 @@ fn s4_report_keeps_completion_until_its_branch_is_checked() {
     crate::organizations::project_git::worktree_state(&db, &second, "active").unwrap();
 
     model::delegation::report(&db, &first, "first", "First done", "done").unwrap();
-    let now = chrono::Utc::now().timestamp() + 5;
+    let now = receipts::next(&db).unwrap().unwrap();
     let branches = receipts::ready_branches(&db, now).unwrap();
     let other = model::database(home.path()).unwrap();
     model::delegation::report(&other, &second, "second", "Second done", "done").unwrap();
@@ -596,10 +596,6 @@ fn review_never_discards_problems_even_when_the_verdict_conflicts() {
     }
 }
 
-fn missing_check(reply: impl Fn() -> Result<String>, reason: &str) {
-    missing_check_in("ko", reply, reason);
-}
-
 fn missing_check_in(language: &str, reply: impl Fn() -> Result<String>, reason: &str) {
     let (home, mut db) = profile("auto");
     speak(&home, language);
@@ -658,12 +654,39 @@ fn missing_check_in(language: &str, reply: impl Fn() -> Result<String>, reason: 
 }
 
 #[test]
-fn an_unclear_design_check_is_explained_in_the_display_language() {
-    missing_check_in(
-        "en",
-        || Err("private-error".into()),
-        "The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. The check failed to run. Go ahead without the check?",
-    );
+fn a_check_that_fails_is_stopped_or_answers_blank_retries_only_the_check_once_and_is_explained_in_the_display_language(
+) {
+    type Reply = fn() -> Result<String>;
+    let cases: [(&str, Reply, &str); 5] = [
+        ("ko", || Err("private-error".into()), "실패"),
+        (
+            "en",
+            || Err("private-error".into()),
+            "The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. The check failed to run. Go ahead without the check?",
+        ),
+        (
+            "ko",
+            || {
+                Err(crate::workspace::cancel::stopped(
+                    crate::language::Language::Korean,
+                ))
+            },
+            "중단",
+        ),
+        (
+            "en",
+            || {
+                Err(crate::workspace::cancel::stopped(
+                    crate::language::Language::English,
+                ))
+            },
+            "The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. The check was interrupted. Go ahead without the check?",
+        ),
+        ("ko", || Ok("  ".into()), "비어"),
+    ];
+    for (language, reply, reason) in cases {
+        missing_check_in(language, reply, reason);
+    }
 }
 
 #[test]
@@ -677,37 +700,6 @@ fn the_design_check_prompt_is_english_and_names_the_display_language() {
         "Write summary and issue text in the language named by language in the meta packet."
     ));
     assert!(check.turn.text.contains("\"language\":\"ko\""));
-}
-
-#[test]
-fn review_failure_retries_only_the_check_once() {
-    missing_check(|| Err("private-error".into()), "실패");
-}
-
-#[test]
-fn review_cancelled_by_runner_retries_only_the_check_once() {
-    missing_check(
-        || {
-            Err(crate::workspace::cancel::stopped(
-                crate::language::Language::Korean,
-            ))
-        },
-        "중단",
-    );
-}
-
-#[test]
-fn review_stopped_by_the_user_is_explained_in_the_display_language() {
-    missing_check_in(
-        "en",
-        || Err(crate::workspace::cancel::stopped(crate::language::Language::English)),
-        "The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. The check was interrupted. Go ahead without the check?",
-    );
-}
-
-#[test]
-fn review_blank_reply_retries_only_the_check_once() {
-    missing_check(|| Ok("  ".into()), "비어");
 }
 
 #[test]
@@ -1047,7 +1039,7 @@ fn the_lead_is_told_to_drop_leftover_work_with_its_own_tool_and_to_ask_when_unsu
         .lines()
         .find(|line| line.starts_with("31."))
         .unwrap();
-    for word in ["bot_settle", "bot_stop", "running", "ask"] {
+    for word in ["bot_settle", "bot_stop", "running", "unclear", "ask before"] {
         assert!(rule.contains(word), "{word}: {rule}");
     }
 }

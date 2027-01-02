@@ -553,13 +553,3 @@ fn execute(
 #[cfg(test)]
 #[path = "gh_login_tests.rs"]
 mod tests;
-
-#[test]
-fn remaining_copy_login_rejects_an_invalid_host_in_the_display_language() {
-    for (lang, expected) in [
-        (Language::English, "Check the host name."),
-        (Language::Korean, "GitHub 호스트 이름을 확인해 주세요."),
-    ] {
-        assert_eq!(register(lang, "test", "bad").err().unwrap(), expected);
-    }
-}

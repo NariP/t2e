@@ -120,6 +120,7 @@ pub(super) fn run(
     plan: &HttpAction,
     action: &str,
     args: &Value,
+    now: i64,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let mut call = plan.clone();
@@ -127,13 +128,12 @@ pub(super) fn run(
     match action {
         "collect" => {
             call.method = "GET";
+            let now = chrono::DateTime::from_timestamp(now, 0).ok_or("Invalid collection time")?;
             if args["target"].as_str().unwrap_or("").is_empty() {
-                return personal::collect(rule, &call, send);
+                return personal::collect(rule, &call, now, send);
             }
             let channel = token(args, "target")?;
-            let oldest = (chrono::Utc::now() - chrono::Duration::days(2))
-                .timestamp()
-                .to_string();
+            let oldest = (now - chrono::Duration::days(2)).timestamp().to_string();
             call.url
                 .query_pairs_mut()
                 .append_pair("channel", &channel)

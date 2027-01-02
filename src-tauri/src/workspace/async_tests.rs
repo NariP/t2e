@@ -27,7 +27,7 @@ impl TurnRuntime for MockRuntime {
             .resume
             .lock()
             .unwrap()
-            .recv_timeout(Duration::from_secs(8))
+            .recv_timeout(crate::test_support::PATIENCE)
             .map_err(|e| e.to_string())?
             .map_err(|fail| fail())?;
         Ok(format!("Handled {}", turn.text))
@@ -94,7 +94,7 @@ async fn verify_command_queue(interrupted: bool) {
         db.query_row("SELECT count(*) FROM followups", [], |r| r.get::<_, i64>(0))
             .unwrap()
     };
-    let limit = Duration::from_secs(3);
+    let limit = crate::test_support::PATIENCE;
     assert!(start(" ").await.is_err());
     let bad =
         serde_json::from_value(serde_json::json!({"runner":"codex","model":"bad model"})).unwrap();
@@ -205,10 +205,7 @@ fn s6_sending_one_message_keeps_the_connection_open_budget() {
         )
         .unwrap()
     });
-    assert_eq!(
-        events.recv_timeout(Duration::from_secs(1)).unwrap(),
-        request.text
-    );
+    assert_eq!(events.try_recv().unwrap(), request.text);
     println!("Opened {opens} SQLite connections while sending one message");
     assert!((1..=2).contains(&opens));
     let count: i64 = db
@@ -243,7 +240,7 @@ async fn a_task_started_from_a_screen_runs_in_its_own_folder_unless_a_tier_was_c
         })
         .build(mock_context(noop_assets()))
         .unwrap();
-    let limit = Duration::from_secs(5);
+    let limit = crate::test_support::PATIENCE;
     let trees = home.path().join("worktrees");
     for (request, tier, isolated) in [("screen", None, true), ("tool", Some("review"), false)] {
         let task = model::delegation::create(&db, &parent, "p", "Change", request).unwrap();

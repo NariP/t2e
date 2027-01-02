@@ -32,8 +32,6 @@ fn version_9_keeps_only_the_latest_saved_skill_metrics() {
 }
 
 mod version_10;
-mod version_11;
-mod version_12;
 mod version_13;
 mod version_14;
 mod version_15;
@@ -51,11 +49,6 @@ mod version_25;
 mod version_26;
 mod version_27;
 mod version_4;
-mod version_5;
-mod version_6;
-mod version_7;
-mod version_8;
-mod version_9;
 
 const S3B_FIXTURE: &str = "
     INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','One','team'),('b','bot','Two','team');
@@ -135,6 +128,94 @@ fn assert_s3b_flag(
 }
 
 #[test]
+fn s3b_migrations_v5_to_v12_each_preserve_a_marker_table_as_a_flag() {
+    for (version, old_table, old_key, table, key, flag, first_key) in [
+        (
+            5,
+            "thread_handoff",
+            "thread",
+            "threads",
+            "id",
+            "handoff",
+            "'a'",
+        ),
+        (
+            6,
+            "thread_compacted",
+            "thread",
+            "threads",
+            "id",
+            "compacted",
+            "'a'",
+        ),
+        (
+            7,
+            "inbox_archived",
+            "notice",
+            "notices",
+            "id",
+            "archived",
+            "1",
+        ),
+        (
+            8,
+            "inbox_paused",
+            "source",
+            "inbox_sources",
+            "id",
+            "paused",
+            "'a'",
+        ),
+        (
+            9,
+            "inbox_partial",
+            "source",
+            "inbox_sources",
+            "id",
+            "partial",
+            "'a'",
+        ),
+        (
+            10,
+            "inbox_watch_sync",
+            "bot",
+            "bot_renderer_settings",
+            "bot",
+            "watch_synced",
+            "'a'",
+        ),
+        (
+            11,
+            "disabled_workers",
+            "id",
+            "worker_hosts",
+            "id",
+            "disabled",
+            "'a'",
+        ),
+        (
+            12,
+            "inbox_alert_messages",
+            "message",
+            "messages",
+            "id",
+            "inbox_alert",
+            "1",
+        ),
+    ] {
+        let root = tempdir().unwrap();
+        let mut db = s3b_fixture(&root, version - 1);
+        db.execute(
+            &format!("INSERT INTO {old_table}({old_key}) VALUES({first_key})"),
+            [],
+        )
+        .unwrap();
+        s3b_apply(&mut db, &root, version);
+        assert_s3b_flag(&db, old_table, table, key, flag, first_key);
+    }
+}
+
+#[test]
 fn s3a_records_queries_on_opened_reopened_and_read_only_workspace_connections() {
     use crate::sqlite_trace::capture;
 
@@ -172,9 +253,17 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tempfile::{tempdir, TempDir};
+
+const LONGER_THAN_ANY_TEST: Duration = Duration::from_secs(100);
+
+fn tell_before_each_rest(resting: std::sync::mpsc::Sender<()>) {
+    barrier::TOLD_BEFORE_EACH_REST_IN_THIS_TEST.set(Some(Box::new(move || {
+        let _ = resting.send(());
+    })));
+}
 
 const OLD: &str = "PRAGMA journal_mode=DELETE;
     CREATE TABLE spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))),kind TEXT NOT NULL,name TEXT NOT NULL,org TEXT NOT NULL,path TEXT UNIQUE,connected INTEGER NOT NULL DEFAULT 1,memory TEXT NOT NULL DEFAULT '');
@@ -184,7 +273,7 @@ const OLD: &str = "PRAGMA journal_mode=DELETE;
     INSERT INTO threads(id,space,title) VALUES('t','p','Old');
     INSERT INTO messages(thread,role,body) VALUES('t','user','Earlier');";
 
-fn file(root: &TempDir) -> PathBuf {
+pub(super) fn file(root: &TempDir) -> PathBuf {
     root.path()
         .canonicalize()
         .unwrap()
@@ -341,9 +430,24 @@ fn a_newer_workspace_is_refused_and_its_file_is_left_alone() {
 #[test]
 fn two_connections_apply_each_migration_once() {
     static RUNS: AtomicUsize = AtomicUsize::new(0);
+    static CONNECTIONS_THAT_MET_THE_LOCK: AtomicUsize = AtomicUsize::new(0);
+    const CONNECTIONS: usize = 4;
+    thread_local! {
+        static THIS_CONNECTION_MET_THE_LOCK: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+    fn keep_trying_while_locked(_: i32) -> bool {
+        if !THIS_CONNECTION_MET_THE_LOCK.replace(true) {
+            CONNECTIONS_THAT_MET_THE_LOCK.fetch_add(1, Ordering::SeqCst);
+        }
+        std::thread::yield_now();
+        true
+    }
     fn count(tx: &Transaction) -> Result<()> {
         RUNS.fetch_add(1, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(50));
+        crate::test_support::until_true("every other connection to meet the lock", || {
+            CONNECTIONS_THAT_MET_THE_LOCK.load(Ordering::SeqCst) == CONNECTIONS - 1
+        });
         tx.execute_batch("CREATE TABLE once(id INTEGER)")
             .map_err(err)
     }
@@ -353,15 +457,19 @@ fn two_connections_apply_each_migration_once() {
         .execute_batch("PRAGMA journal_mode=WAL; PRAGMA user_version=1")
         .unwrap();
     std::thread::scope(|scope| {
-        for _ in 0..4 {
+        for _ in 0..CONNECTIONS {
             scope.spawn(|| {
                 let mut db = Connection::open(file(&root)).unwrap();
-                db.busy_timeout(Duration::from_secs(5)).unwrap();
+                db.busy_handler(Some(keep_trying_while_locked)).unwrap();
                 apply(&mut db, root.path(), &[add(2, Up::Run(count))]).unwrap();
             });
         }
     });
     assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        CONNECTIONS_THAT_MET_THE_LOCK.load(Ordering::SeqCst),
+        CONNECTIONS - 1
+    );
     assert_eq!(version(&setup).unwrap(), 2);
 }
 
@@ -426,19 +534,7 @@ fn an_upgrade_that_rewrites_data_is_backed_up_once_and_replaces_the_previous_bac
     );
 }
 
-#[test]
-fn a_backup_needs_room_for_the_whole_file() {
-    assert!(backup::ensure_room(10, 1 << 30, Language::English).is_ok());
-    for (language, expected) in [
-        (Language::English, "not enough space"),
-        (Language::Korean, "공간"),
-    ] {
-        let reason = backup::ensure_room(1 << 30, 1 << 20, language).unwrap_err();
-        assert!(reason.contains(expected), "{reason}");
-    }
-}
-
-fn written_since_backup(root: &TempDir) -> PathBuf {
+pub(super) fn written_since_backup(root: &TempDir) -> PathBuf {
     let db = old(root);
     fs::create_dir(root.path().join("backups")).unwrap();
     let saved = root.path().join("backups/workspace.pre-v1.sqlite3");
@@ -452,7 +548,7 @@ fn written_since_backup(root: &TempDir) -> PathBuf {
     saved
 }
 
-fn bodies(path: &Path) -> Vec<String> {
+pub(super) fn bodies(path: &Path) -> Vec<String> {
     strings(
         &Connection::open(path).unwrap(),
         "SELECT body FROM messages",
@@ -475,43 +571,6 @@ fn restoring_replaces_the_file_and_its_journal_and_keeps_the_replaced_data() {
         version(&model::database(root.path()).unwrap()).unwrap(),
         LATEST
     );
-}
-
-#[test]
-fn a_failed_restore_leaves_everything_committed_in_place() {
-    let root = tempdir().unwrap();
-    let saved = written_since_backup(&root);
-    let reason =
-        open::restore_with(root.path(), &saved, |_, _| Err("no permission".into())).unwrap_err();
-    assert_eq!(reason, "no permission");
-    assert_eq!(bodies(&file(&root)), ["After"]);
-
-    fs::write(&saved, "not a database").unwrap();
-    assert!(restore(root.path(), &saved).is_err());
-    assert_eq!(bodies(&file(&root)), ["After"]);
-}
-
-#[test]
-fn a_damaged_workspace_can_still_be_replaced_by_its_backup() {
-    let root = tempdir().unwrap();
-    let saved = written_since_backup(&root);
-    fs::write(file(&root), "damaged").unwrap();
-    let journal = root.path().join("workspace.sqlite3-wal");
-    let original_wal = fs::read(&journal).unwrap();
-    assert!(open::restore_with(root.path(), &saved, |_, _| Err("no".into())).is_err());
-    assert_eq!(fs::read(&journal).unwrap(), original_wal);
-    restore(root.path(), &saved).unwrap();
-    assert_eq!(bodies(&file(&root)), ["Earlier"]);
-    assert!(fs::read_dir(root.path().join("backups"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("workspace.replaced"))
-        .filter(|path| path.as_os_str().to_string_lossy().ends_with(".sqlite3-wal"))
-        .any(|path| fs::read(path).unwrap() == original_wal));
 }
 
 #[test]
@@ -1022,18 +1081,19 @@ fn an_upgrade_waits_for_a_process_that_still_has_the_workspace_open() {
     let root = tempdir().unwrap();
     drop(old(&root));
     let other = barrier::share(root.path()).unwrap().unwrap();
+    let rests = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = rests.clone();
+    barrier::TOLD_BEFORE_EACH_REST_IN_THIS_TEST
+        .set(Some(Box::new(move || counted.set(counted.get() + 1))));
+    open::WAIT_IN_THIS_TEST.set(Duration::ZERO);
     let reason = model::database(root.path()).unwrap_err();
     assert!(reason.contains("background work"), "{reason}");
     assert_eq!(version(&Connection::open(file(&root)).unwrap()).unwrap(), 0);
     assert!(saved(&root).is_empty());
     let a_second_wait_would_take = Duration::from_secs(20);
     open::WAIT_IN_THIS_TEST.set(a_second_wait_would_take);
-    let again = Instant::now();
     assert!(model::database(root.path()).is_err());
-    assert!(
-        again.elapsed() < a_second_wait_would_take / 2,
-        "waits only once"
-    );
+    assert_eq!(rests.get(), 0, "waits only once");
     drop(other);
     let db = crate::test_support::until("the upgrade after the other process left", || {
         model::database(root.path()).ok()
@@ -1046,9 +1106,16 @@ fn an_upgrade_starts_as_soon_as_the_other_process_leaves() {
     let root = tempdir().unwrap();
     drop(old(&root));
     let other = barrier::share(root.path()).unwrap().unwrap();
+    let (resting, rested) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
-        let opened = scope.spawn(|| model::database(root.path()).map(|db| version(&db).unwrap()));
-        std::thread::sleep(Duration::from_millis(150));
+        let opened = scope.spawn(|| {
+            open::WAIT_IN_THIS_TEST.set(LONGER_THAN_ANY_TEST);
+            tell_before_each_rest(resting);
+            model::database(root.path()).map(|db| version(&db).unwrap())
+        });
+        rested
+            .recv()
+            .expect("the upgrade waits for the other process");
         drop(other);
         assert_eq!(opened.join().unwrap().unwrap(), LATEST);
     });
@@ -1079,6 +1146,7 @@ fn an_upgrade_waits_for_a_live_worker_that_holds_no_lock() {
     db.execute_batch("UPDATE background_commands SET started=unixepoch()-3*3600")
         .unwrap();
     assert!(live_workers(&db).unwrap(), "a long job is still alive");
+    open::WAIT_IN_THIS_TEST.set(Duration::ZERO);
     assert!(model::database(root.path()).is_err());
     db.execute("UPDATE background_commands SET pid=?", [std::process::id()])
         .unwrap();
@@ -1209,16 +1277,22 @@ fn a_file_replaced_while_waiting_for_the_lock_is_the_one_that_opens() {
     )
     .unwrap();
     let restoring = barrier::exclusive(&waiting).unwrap().unwrap();
+    let (resting, rested) = std::sync::mpsc::channel();
+    let reader_resting = resting.clone();
     std::thread::scope(|scope| {
         let opened = scope.spawn(|| {
+            tell_before_each_rest(resting);
             let db = model::database(&waiting).unwrap();
             strings(&db, "SELECT title FROM threads WHERE id='new'")
         });
-        let reading = scope.spawn(|| match reader(&waiting.join("workspace.sqlite3")) {
-            Ok(Reader::Current(db)) => strings(&db, "SELECT title FROM threads WHERE id='new'"),
-            _ => vec![],
+        let reading = scope.spawn(|| {
+            tell_before_each_rest(reader_resting);
+            match reader(&waiting.join("workspace.sqlite3")) {
+                Ok(Reader::Current(db)) => strings(&db, "SELECT title FROM threads WHERE id='new'"),
+                _ => vec![],
+            }
         });
-        std::thread::sleep(Duration::from_millis(150));
+        rested.recv().expect("an opening waits for the lock");
         fs::rename(
             crate::storage::media_database::backup_path(&replacement).unwrap(),
             waiting.join("media.sqlite3"),
@@ -1388,6 +1462,7 @@ fn migration_and_restore_errors_use_the_profile_language() {
             ),
         );
         let gate = barrier::share(root.path()).unwrap().unwrap();
+        open::WAIT_IN_THIS_TEST.set(Duration::ZERO);
         assert_eq!(
             model::database(root.path()).unwrap_err(),
             barrier::busy(language)
@@ -1509,15 +1584,23 @@ fn opening_waits_longer_while_another_process_is_upgrading() {
             .pragma_update(None, "user_version", LATEST)
             .unwrap();
         let upgrading = barrier::exclusive(root.path()).unwrap().unwrap();
+        let usual_patience = open::WAIT_IN_THIS_TEST.get();
+        let rests_that_outlast_the_usual_patience =
+            usual_patience.as_millis() / barrier::RETRY.as_millis() + 1;
+        let (resting, rested) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
             let opened = scope.spawn(|| {
+                open::WAIT_IN_THIS_TEST.set(usual_patience);
+                tell_before_each_rest(resting);
                 if read {
                     reader(&file(&root)).map(|_| ())
                 } else {
                     open::open(root.path(), false).map(|_| ())
                 }
             });
-            std::thread::sleep(Duration::from_millis(900));
+            for _ in 0..rests_that_outlast_the_usual_patience {
+                rested.recv().expect("the opening still waits");
+            }
             drop(upgrading);
             let result = opened.join().unwrap();
             assert!(
@@ -1649,12 +1732,12 @@ fn s7_split_resumes_after_process_death_at_every_boundary() {
             phase != "removed"
         );
         if phase == "removed" {
-            assert!(media_split::vacuum_pending(&raw).unwrap());
+            assert!(compaction_is_still_owed(&raw));
         }
         drop(raw);
         let reopened = model::database(root.path()).unwrap();
         assert_eq!(version(&reopened).unwrap(), LATEST);
-        assert!(!media_split::vacuum_pending(&reopened).unwrap());
+        assert!(!compaction_is_still_owed(&reopened));
         let body: Vec<u8> = reopened
             .query_row(
                 "SELECT data FROM media_store.media_chunks WHERE digest=?",
@@ -1694,6 +1777,15 @@ fn s7_digest_mismatch_leaves_old_attachment_tables_and_version_intact() {
         )
         .unwrap();
     assert_eq!(chunk, b"other");
+}
+
+fn compaction_is_still_owed(db: &Connection) -> bool {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM renderer_records WHERE key='media-split-vacuum-v29')",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
 }
 
 fn split_version() -> i64 {
@@ -1764,21 +1856,26 @@ PRAGMA user_version=10;").unwrap();
 
 #[test]
 fn startup_and_upgrade_messages_follow_the_pack() {
-    let entries=[("This workspace was written by a newer version of the app. Please update the app. (Workspace version {found}, this app supports version {LATEST}.)","FR {found} {LATEST}"),("There is not enough space to back up the workspace before upgrading. Free {missing} MB and open the app again.","FR {missing}"),("The workspace could not be upgraded while background work is running. Try again when it finishes.","FR "),("\n\nYou can restore the backup created at {at}. Conversations and records saved after that time will no longer appear. The current file will be kept in the backup folder.\nBackup location: {path}","FR {at} {path}"),("Version {version}","FR {version}")].into_iter().collect::<std::collections::BTreeMap<_,_>>();
-    let pack =
-        serde_json::from_value(serde_json::json!({"code":"fr","name":"French","entries":entries}))
-            .unwrap();
-    let language = Language::Pack(Box::leak(Box::new(pack)));
+    let entries=[("This workspace was written by a newer version of the app. Please update the app. (Workspace version {found}, this app supports version {LATEST}.)","FR {found} {LATEST}"),("The workspace could not be upgraded while background work is running. Try again when it finishes.","FR "),("\n\nYou can restore the backup created at {at}. Conversations and records saved after that time will no longer appear. The current file will be kept in the backup folder.\nBackup location: {path}","FR {at} {path}"),("Version {version}","FR {version}")].into_iter().collect::<std::collections::BTreeMap<_,_>>();
     let root = tempdir().unwrap();
     let _saved = written_since_backup(&root);
+    fs::create_dir_all(root.path().join("language-packs")).unwrap();
+    fs::write(
+        root.path().join("language-packs/fr.json"),
+        serde_json::json!({"code":"fr","name":"French","entries":entries}).to_string(),
+    )
+    .unwrap();
+    crate::profile::ProfileRoot(root.path().to_owned())
+        .write(
+            "onboarding",
+            &serde_json::json!({"language":"en","languagePack":"fr"}),
+        )
+        .unwrap();
+    let language = Language::read(root.path());
+    assert!(matches!(language, Language::Pack(_)));
     let error = std::io::Error::other(Unavailable("disk".into()));
-    assert!(recovery::explain_in(root.path(), &error, language)
-        .message
-        .contains("FR "));
+    assert!(explain(root.path(), &error).message.contains("FR "));
     assert!(newer(language, 999).starts_with("FR 999"));
-    assert!(backup::ensure_room(1, 0, language)
-        .unwrap_err()
-        .starts_with("FR "));
     assert_eq!(barrier::busy(language), "FR ");
     assert_eq!(version_label(language, 3), "FR 3");
 }

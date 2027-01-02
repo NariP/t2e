@@ -468,7 +468,13 @@ mod tests {
             text: "What is due?".into(),
         };
         respond(&mut db, &request, &[], |_| Ok("Review the demo".into())).unwrap();
-        let day = chrono::Local::now().date_naive().to_string();
+        let day: String = db
+            .query_row(
+                "SELECT date(max(at),'unixepoch','localtime') FROM today_briefing_messages",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         let out = synthesize_daily_journal(&db, "a", None, &day, &[]).unwrap();
         assert_eq!(out["episodes"][0]["citations"], json!(["[#2]", "[#3]"]));
         assert!(out.to_string().contains("Review the demo"));

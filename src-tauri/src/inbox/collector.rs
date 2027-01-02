@@ -250,7 +250,7 @@ pub fn headless_requested() -> Option<Result<()>> {
         let root = ProfileRoot::open(path).map_err(error)?;
         collect_once(
             &root,
-            chrono::Utc::now().timestamp(),
+            crate::clock::moment().timestamp(),
             crate::artifacts::run_local_action,
         )?;
         super::analysis::drain(&root);

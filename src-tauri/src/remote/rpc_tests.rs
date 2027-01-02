@@ -259,7 +259,6 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
             &json!({"privacy":{"enabled":true,"organizations":["hidden"]}}),
         )
         .unwrap();
-    crate::inbox::model::setup(&db).unwrap();
     for org in ["shared", "hidden", "private"] {
         db.execute("INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1),('bot-'||?1,'bot',?1,?1)",[org]).unwrap();
         db.execute(
@@ -574,20 +573,33 @@ async fn rpc_artifacts_and_previews_are_bound_to_project_and_device_scope() {
     let folder = dir.path().join("project");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("report.txt"), "hello").unwrap();
+    let written_at = crate::test_support::NOW;
+    std::fs::File::options()
+        .write(true)
+        .open(folder.join("report.txt"))
+        .unwrap()
+        .set_modified(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(written_at.unsigned_abs()),
+        )
+        .unwrap();
     db.execute(
         "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','P','shared',?)",
         [folder.canonicalize().unwrap().to_str().unwrap()],
     )
     .unwrap();
-    let args =
-        json!({"projectId":"p","date":chrono::Local::now().date_naive(),"path":"report.txt"});
+    let written_on = crate::clock::day_of(written_at, crate::clock::user_zone(dir.path())).unwrap();
+    let args = json!({"projectId":"p","date":written_on,"path":"report.txt"});
     let files = rpc(&router, &reader, "project_artifacts", args.clone(), 200).await;
-    let modified = files[0]["modified"].as_i64().unwrap();
     let version = files[0]["snapshot"]["version"].as_str().unwrap();
     assert_eq!(
         files,
-        json!([{"path":"report.txt","name":"report.txt","size":5,"kind":"document","modified":modified,
+        json!([{"path":"report.txt","name":"report.txt","size":5,"kind":"document","modified":written_at,
                        "snapshot":{"name":"report.txt","kind":"document","bytes":5,"version":version}}])
+    );
+    let another_day = json!({"projectId":"p","date":written_on.succ_opt().unwrap()});
+    assert_eq!(
+        rpc(&router, &reader, "project_artifacts", another_day, 200).await,
+        json!([])
     );
     rpc(&router, &reader, "preview_create", args.clone(), 403).await;
     rpc(&router, &outsider, "project_artifacts", args.clone(), 403).await;
@@ -1124,6 +1136,7 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
         None,
         serde_json::from_value(spec).unwrap(),
         false,
+        crate::test_support::NOW,
     )
     .unwrap();
     let args = json!({"id":rid,"projectId":"p","expected":false,"enabled":true});
@@ -1177,6 +1190,7 @@ async fn a_phone_save_keeps_the_kind_of_schedule_a_routine_has() {
             None,
             serde_json::from_value(spec).unwrap(),
             true,
+            crate::test_support::NOW,
         )
         .unwrap()
     };
@@ -1836,7 +1850,7 @@ async fn a_record_changed_elsewhere_is_explained_on_the_phone_in_the_display_lan
 }
 
 #[tokio::test]
-async fn a_paired_phone_gets_the_pack_for_its_screens_and_pack_language_errors() {
+async fn a_paired_phone_gets_the_pack_for_its_screens() {
     let dir = tempfile::tempdir().unwrap();
     let mut db = database(dir.path()).unwrap();
     let token = phone(&mut db, false);
@@ -1847,18 +1861,6 @@ async fn a_paired_phone_gets_the_pack_for_its_screens_and_pack_language_errors()
     crate::profile::ProfileRoot(dir.path().into())
         .write("onboarding", &json!({"language":"en","languagePack":"ja"}))
         .unwrap();
-    let lang = crate::language::Language::read(dir.path());
-    assert_eq!(
-        http::phone_reason("失敗しました。", lang),
-        Some("失敗しました。")
-    );
-    for error in [
-        "失敗 /private/file。",
-        "失敗 abcdefghijklmnop。",
-        "SQLITE_ERROR: 失敗。",
-    ] {
-        assert_eq!(http::phone_reason(error, lang), None);
-    }
     let assets = http::with_assets(
         dir.path().into(),
         ORIGIN.into(),

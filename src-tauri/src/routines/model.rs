@@ -283,7 +283,7 @@ pub(super) fn cron_after(expr: &str, zone: Tz, now: i64) -> Result<i64> {
     }
     Err("Cron expression has no occurrence in the next year.".into())
 }
-pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<()> {
+pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition, now: i64) -> Result<()> {
     if spec
         .purpose
         .as_deref()
@@ -353,7 +353,7 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
             cron_after(
                 expr,
                 clock::scheduled_zone(tz.as_deref(), clock::zone_for(db))?,
-                clock::now(),
+                now,
             )?;
         }
         Trigger::After { parent, .. } => {
@@ -372,8 +372,7 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     }
     Ok(())
 }
-fn resume_time(db: &Connection, spec: &Definition) -> Result<Option<i64>> {
-    let now = clock::now();
+fn resume_time(db: &Connection, spec: &Definition, now: i64) -> Result<Option<i64>> {
     match &spec.trigger {
         Trigger::Clock {
             at,
@@ -406,7 +405,14 @@ fn resume_time(db: &Connection, spec: &Definition) -> Result<Option<i64>> {
     }
 }
 
-pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: bool) -> Result<()> {
+pub fn put(
+    db: &Connection,
+    id: &str,
+    org: &str,
+    spec: &Definition,
+    enabled: bool,
+    now: i64,
+) -> Result<()> {
     let mut spec = spec.clone();
     let default = clock::zone_for(db);
     match &mut spec.trigger {
@@ -448,7 +454,7 @@ pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: boo
                     *at,
                     *repeat,
                     *wall,
-                    clock::now(),
+                    now,
                     clock::scheduled_zone(tz.as_deref(), default)?,
                 )?
             };
@@ -458,7 +464,7 @@ pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: boo
             Some(if *anchor > 0 {
                 *anchor
             } else {
-                clock::now() + (*minutes as i64) * 60
+                now + (*minutes as i64) * 60
             }),
             None,
         ),
@@ -466,7 +472,7 @@ pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: boo
             Some(cron_after(
                 expr,
                 clock::scheduled_zone(tz.as_deref(), default)?,
-                clock::now(),
+                now,
             )?),
             None,
         ),
@@ -488,7 +494,7 @@ pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: boo
             serde_json::to_value(&spec.trigger).is_ok_and(|trigger| previous["trigger"] == trigger)
         });
     let at = if restarting {
-        resume_time(db, &spec)?
+        resume_time(db, &spec, now)?
     } else {
         at
     };
@@ -504,6 +510,7 @@ pub fn save(
     id: Option<&str>,
     mut spec: Definition,
     enabled: bool,
+    now: i64,
 ) -> Result<String> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -561,8 +568,8 @@ pub fn save(
         }
         None => Uuid::new_v4().to_string(),
     };
-    check(&tx, &id, org, &spec)?;
-    put(&tx, &id, org, &spec, enabled)?;
+    check(&tx, &id, org, &spec, now)?;
+    put(&tx, &id, org, &spec, enabled, now)?;
     tx.commit().map_err(err)?;
     Ok(id)
 }
@@ -597,8 +604,8 @@ pub fn remove(db: &mut Connection, org: &str, id: &str) -> Result<()> {
     }
     tx.commit().map_err(err)
 }
-pub fn toggle(db: &mut Connection, org: &str, id: &str, enabled: bool) -> Result<()> {
-    set_enabled(db, org, id, None, enabled)
+pub fn toggle(db: &mut Connection, org: &str, id: &str, enabled: bool, now: i64) -> Result<()> {
+    set_enabled(db, org, id, None, enabled, now)
 }
 pub fn set_enabled(
     db: &mut Connection,
@@ -606,6 +613,7 @@ pub fn set_enabled(
     id: &str,
     expected: Option<bool>,
     enabled: bool,
+    now: i64,
 ) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -619,7 +627,7 @@ pub fn set_enabled(
         .optional()
         .map_err(err)?;
     let next = if let (true, Some(raw)) = (enabled, paused) {
-        resume_time(&tx, &serde_json::from_str(&raw).map_err(err)?)?
+        resume_time(&tx, &serde_json::from_str(&raw).map_err(err)?, now)?
     } else {
         None
     };
@@ -1194,6 +1202,3 @@ pub fn promote(
     tx.commit().map_err(err)?;
     Ok(candidates)
 }
-
-#[cfg(test)]
-pub(crate) use crate::workspace::legacy_baseline::jobs::routines as install;

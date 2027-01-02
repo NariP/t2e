@@ -70,7 +70,10 @@ fn decorate(a: &Account, target: &str, mut v: Value) -> Value {
     v["stale"] = json!(v["checkedAt"]
         .as_str()
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .is_none_or(|d| chrono::Utc::now().signed_duration_since(d).num_seconds() > 300));
+        .is_none_or(|d| crate::clock::moment()
+            .signed_duration_since(d)
+            .num_seconds()
+            > 300));
     v
 }
 pub fn overview(data: &LocalData, vault: &Vault, org: &str) -> Result<Value, String> {
@@ -141,7 +144,7 @@ pub(super) fn query_with(
         }
     }
     let _guard = Reservation(key.clone());
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::clock::moment().to_rfc3339();
     let mut result = match fetch(vault, &a, target) {
         Ok(mut v) => {
             v["checkedAt"] = json!(now);

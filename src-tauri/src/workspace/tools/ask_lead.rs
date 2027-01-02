@@ -1,7 +1,6 @@
 use super::{error, Context, Result, Scope};
 use crate::jobs::swarm_board::{self, ActorContext};
 use crate::today::bots::{self, log as bot_log};
-use chrono::Utc;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -212,7 +211,7 @@ fn fact_lookup(
                 org_id: lead.org_id.clone(),
                 repo_root,
             };
-            swarm_board::board_status(ctx.db, &actor, bid, Utc::now().timestamp()).ok()
+            swarm_board::board_status(ctx.db, &actor, bid, crate::clock::moment().timestamp()).ok()
         })
         .map(|s| json!({ "state": s.state, "taskCount": s.tasks.len(), "summary": s.summary }))
     } else {
@@ -261,8 +260,8 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             if lead.autonomy == "auto" {
                 if !ctx.read_only {
                     if let Some(bot_id) = lead.bot_id.as_deref() {
-                        let now = Utc::now().timestamp();
-                        let date = Utc::now().date_naive();
+                        let now = crate::clock::moment().timestamp();
+                        let date = crate::clock::moment().date_naive();
                         let title: String = format!("Lead decision: {chosen}")
                             .chars()
                             .take(bot_log::TITLE_MAX)

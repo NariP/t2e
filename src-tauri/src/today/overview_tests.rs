@@ -68,8 +68,6 @@ fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completi
     let tmp = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
     let mut db = database(&root.0).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
-    crate::routines::model::install(&db).unwrap();
 
     db.execute(
         "INSERT INTO spaces(id,kind,name,org) VALUES('proj-a','project','Alpha','a')",
@@ -200,8 +198,6 @@ fn open_threads_excludes_hidden_organizations_under_f15_07_privacy() {
     let tmp = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
     let db = database(&root.0).unwrap();
-    crate::inbox::model::setup(&db).unwrap();
-    crate::routines::model::install(&db).unwrap();
 
     for (space, org) in [("pa", "a"), ("pb", "b")] {
         db.execute(

@@ -132,9 +132,10 @@ fn ssh(alias: &str, input: Input) -> Result<Value> {
         alias,
         "exec ~/.local/bin/t2e-worker rpc",
     ]);
-    exchange(command, &input, Duration::from_secs(18))
+    let deadline = Instant::now() + Duration::from_secs(18);
+    exchange(command, &input, || Instant::now() >= deadline)
 }
-fn exchange(mut command: Command, input: &Input, limit: Duration) -> Result<Value> {
+fn exchange(mut command: Command, input: &Input, late: impl Fn() -> bool) -> Result<Value> {
     use std::os::unix::process::CommandExt;
     let bytes = serde_json::to_vec(input).map_err(err)?;
     if bytes.len() > 65536 {
@@ -162,11 +163,10 @@ fn exchange(mut command: Command, input: &Input, limit: Duration) -> Result<Valu
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let until = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(exit)) => break exit,
-            Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(40)),
+            Ok(None) if !late() => thread::sleep(Duration::from_millis(40)),
             _ => {
                 return Err("Worker timed out. Reconnect to check the same request ID.".into());
             }
@@ -620,13 +620,10 @@ mod guard_tests {
         let input = Input::Describe {
             organization: "org".into(),
         };
-        let started = std::thread::spawn({
-            let dir = temp.path().to_owned();
-            move || read_pid(&dir.join("child"))
-        });
-        let failed = exchange(command, &input, Duration::from_secs(5));
+        let both_started = || temp.path().join("child").exists();
+        let failed = exchange(command, &input, both_started);
         assert!(failed.unwrap_err().contains("timed out"));
-        let child = started.join().unwrap();
+        let child = read_pid(&temp.path().join("child"));
         let grandchild = read_pid(&temp.path().join("grandchild"));
         assert!(!alive(child));
         assert!(gone_soon(grandchild));

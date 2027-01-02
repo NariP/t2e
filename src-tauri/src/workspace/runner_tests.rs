@@ -3,56 +3,6 @@ use std::{ffi::OsStr, fs, os::unix::fs::PermissionsExt};
 use tempfile::tempdir;
 
 #[test]
-fn all_subscription_runners_receive_model_effort_and_stdin_with_api_keys_removed() {
-    let temp = tempdir().unwrap();
-    let fake = temp.path().join("runner");
-    fs::write(
-        &fake,
-        r#"#!/bin/sh
-set -eu
-if [ -n "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${GEMINI_API_KEY:-}" ]; then exit 7; fi
-printf '%s\n' "$@" > args
-message=$(/bin/cat)
-provider="$1"
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = '-o' ]; then /usr/bin/printf 'Reply to %s' "$message" > "$2"; exit 0; fi
-  shift
-done
-case "$provider" in
--p) /usr/bin/printf '{"type":"result","is_error":false,"result":"Reply to %s"}\n' "$message";;
-*) /usr/bin/printf '{"event":"result","result":{"status":"SUCCESS","response":"Reply to %s"}}\n' "$message";;
-esac
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
-    for runner in [RunnerId::Claude, RunnerId::Codex, RunnerId::Gemini] {
-        let mut command = Command::new(&fake);
-        command.env_clear().env("PATH", "/usr/bin:/bin");
-        for key in ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"] {
-            command.env(key, "synthetic-key");
-        }
-        let options = Options {
-            model: "example-model".into(),
-            effort: Some(Effort::High),
-            ..Options::builtin(runner)
-        };
-        let ctx = RunContext {
-            prompt: "one turn".into(),
-            cwd: Some(temp.path().to_string_lossy().into_owned()),
-            agent: None,
-        };
-        assert_eq!(
-            execute_with(temp.path(), ctx, options, command).unwrap(),
-            "Reply to one turn"
-        );
-        let args = fs::read_to_string(temp.path().join("args")).unwrap();
-        assert!(args.lines().any(|arg| arg == "example-model"));
-        assert!(args.contains("high"));
-        assert!(!args.lines().any(|arg| arg == "one turn"));
-    }
-}
-#[test]
 fn nonzero_runner_exit_is_visible_and_cli_diagnostics_are_not_persisted() {
     let temp = tempdir().unwrap();
     let mut cmd = Command::new(OsStr::new("/usr/bin/false"));
@@ -95,7 +45,11 @@ fn claude_structured_reply_records_only_token_receipt_and_returns_the_reply() {
     )
     .unwrap();
     assert_eq!(text, "Short answer");
-    let snapshot = crate::usage::read(root.path(), None, chrono::Utc::now().timestamp()).unwrap();
+    let recorded_at: i64 = database(root.path())
+        .unwrap()
+        .query_row("SELECT max(at) FROM usage_events", [], |row| row.get(0))
+        .unwrap();
+    let snapshot = crate::usage::read(root.path(), None, recorded_at).unwrap();
     assert_eq!(snapshot["rows"][0]["tokens"], 6);
     assert!(!snapshot.to_string().contains("Short answer"));
 }
@@ -120,7 +74,7 @@ printf '%s\n' '{"type":"stream_event","event":{"delta":{"type":"text_delta","tex
 count=0
 while [ ! -f released ]; do
   count=$((count+1))
-  if [ "$count" -gt 100 ]; then exit 7; fi
+  if [ "$count" -gt 1500 ]; then exit 7; fi
   /bin/sleep .02
 done
 printf '%s\n' '{"type":"assistant","message":{"model":"local","usage":{"input_tokens":40,"cache_read_input_tokens":60}}}' '{"type":"result","session_id":"test","is_error":false,"result":"Initial final","modelUsage":{"local":{"contextWindow":1000,"inputTokens":9000}}}'

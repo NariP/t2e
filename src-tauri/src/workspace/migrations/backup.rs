@@ -25,7 +25,7 @@ pub(super) fn free_bytes(path: &Path) -> Result<u64> {
     Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
-pub(super) fn ensure_room(need: u64, free: u64, language: Language) -> Result<()> {
+fn ensure_room(need: u64, free: u64, language: Language) -> Result<()> {
     if free < need.saturating_add(SPARE_BYTES) {
         let missing = (need.saturating_add(SPARE_BYTES) - free).div_ceil(1024 * 1024);
         return Err(language.fill("There is not enough space to back up the workspace before upgrading. Free {missing} MB and open the app again.","저장소를 새 형식으로 바꾸기 전에 백업할 공간이 모자라요. {missing}MB를 비우고 다시 열어 주세요.",&[("missing",&missing)]));
@@ -346,3 +346,7 @@ pub(super) fn finished(root: &Path, saved: Option<&Path>) -> Result<()> {
     settled(root);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "backup_tests.rs"]
+mod tests;
