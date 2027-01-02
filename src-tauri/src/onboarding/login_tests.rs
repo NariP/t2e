@@ -287,7 +287,9 @@ fn n01_only_one_login_per_runner_runs_at_a_time() {
         Err(IN_PROGRESS.into())
     );
     let spawns = dir.path().join("spawns");
-    crate::test_support::until_true("the login to start", || spawns.exists());
+    let logged_a_start =
+        |spawns: &Path| fs::read_to_string(spawns).is_ok_and(|log| log.ends_with('\n'));
+    crate::test_support::until_true("the login to start", || logged_a_start(&spawns));
     assert_eq!(logins.cancel(&id), Ok(()));
     let later = tempfile::tempdir().unwrap();
     let later_exe = cli(
@@ -305,7 +307,7 @@ fn n01_only_one_login_per_runner_runs_at_a_time() {
         }
     });
     crate::test_support::until_true("the next login to start", || {
-        later.path().join("spawns").exists()
+        logged_a_start(&later.path().join("spawns"))
     });
     logins.cancel(&next.id.unwrap()).unwrap();
     assert_eq!(fs::read_to_string(&spawns).unwrap().lines().count(), 1);
