@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -133,4 +133,14 @@ test("packaged Mach-O code excludes private build folders from this or another m
     });
     await writeFile(file, clean);
   }
+});
+
+test("a shared folder path in the app's code ends with a slash, so text the linker places after it cannot look like a private home path", async () => {
+  const open = [];
+  for (const file of await readdir("src-tauri/src", { recursive: true })) {
+    if (!file.endsWith(".rs")) continue;
+    const code = await readFile(join("src-tauri/src", file), "utf8");
+    if (code.includes('"/Users/Shared"')) open.push(file);
+  }
+  assert.deepEqual(open, []);
 });
