@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
 import { WorkTabs } from "../../integrations/browser-engine/src/work-tabs.mjs";
 import { HTML, browserTest } from "./fixture.mjs";
 
@@ -61,4 +62,30 @@ browserTest("finished owned tab closes but existing user tab is kept", async (f)
   assert.equal(closed.closed, true);
   assert.equal(f.context.pages().length, 1);
   assert.equal(f.page.isClosed(), false);
+});
+
+browserTest("a new tab the browser is slow to hand over is still opened", async (f, t) => {
+  Object.assign(f.req, { org: "hobby", workTabsRoot: join(f.dir, "tabs") });
+  await f.context.route("http://fixture.test/**", (r) =>
+    r.fulfill({ body: HTML, contentType: "text/html" }),
+  );
+  const attach = f.service.pageFor.bind(f.service);
+  let missed = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  f.service.pageFor = async (...args) => {
+    if (missed === 100) {
+      t.mock.timers.reset();
+      return attach(...args);
+    }
+    missed += 1;
+    setImmediate(() => t.mock.timers.tick(50));
+    throw new ValueError("Selected tab closed; inspect tabs or explicitly reopen");
+  };
+  await f.service.handle({
+    ...f.req,
+    args: { action: "open", url: "http://fixture.test/slow" },
+  });
+  assert.equal(missed, 100);
+  const page = f.context.pages().find((p) => p.url() === "http://fixture.test/slow");
+  assert.ok(page, "the slow tab was opened at its address");
 });

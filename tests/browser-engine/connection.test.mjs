@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cancelled, ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
-import { Service, limits } from "../../integrations/browser-engine/src/worker.mjs";
+import { limits } from "../../integrations/browser-engine/src/runtime.mjs";
+import { Service } from "../../integrations/browser-engine/src/worker.mjs";
 import { tracked } from "./fixture.mjs";
 
 const ENDPOINT = "ws://127.0.0.1:9222/devtools/browser/test";

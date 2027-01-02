@@ -497,7 +497,14 @@ mod tests {
         let bin = home.join("bin");
         fs::create_dir(&bin).unwrap();
         let node = bin.join("node");
-        fs::rename(script(&bin, r#"exec /bin/sh "$@""#), &node).unwrap();
+        fs::rename(
+            script(
+                &bin,
+                r#"[ "$1" = --version ] && echo v90.0.0 && exit; exec /bin/sh "$@""#,
+            ),
+            &node,
+        )
+        .unwrap();
         let codex = bin.join("codex");
         fs::write(
             &codex,
@@ -511,7 +518,14 @@ mod tests {
                 .subscription
         };
         assert_eq!(status(), Subscription::Active);
-        let nvm = home.join(".nvm/versions/node/v22.0.0/bin");
+        let installed = home.join(".local/bin");
+        fs::create_dir_all(&installed).unwrap();
+        fs::rename(
+            script(&installed, "[ \"$1\" = --version ] && echo v24.22.0"),
+            installed.join("node"),
+        )
+        .unwrap();
+        let nvm = home.join(".nvm/versions/node/v90.0.0/bin");
         fs::create_dir_all(&nvm).unwrap();
         fs::rename(node, nvm.join("node")).unwrap();
         assert_eq!(status(), Subscription::Active);

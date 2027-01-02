@@ -37,6 +37,7 @@ import {
   currentScope,
   expectContainText,
   httpUrl,
+  limits,
   measured,
   monotonic,
   newScope,
@@ -54,10 +55,7 @@ import { SelectorMemory } from "./selector-memory.mjs";
 import { WorkTabs } from "./work-tabs.mjs";
 
 export const CONNECT_TIMEOUT_MS = 300000;
-export const CONNECT_WAIT_SECONDS = 8;
 export const CONTROL_TIMEOUT = 35;
-export const ACTION_TIMEOUT = 50;
-export const limits = { CONNECT_WAIT_SECONDS, ACTION_TIMEOUT };
 const READ_ACTIONS = new Set([
   "tabs",
   "snapshot",
@@ -949,12 +947,13 @@ export class Service {
         }
       }
       this.selected.set(key, [target, url]);
-      for (let attempt = 0; attempt < 30; attempt++) {
+      for (let attempt = 0; attempt < limits.TAB_ATTACH_ATTEMPTS; attempt++) {
         try {
           page = await measured("pageAttachMs", this.pageFor(browser, target));
           break;
         } catch (error) {
-          if (!(error instanceof ValueError) || attempt === 29) throw error;
+          if (!(error instanceof ValueError) || attempt + 1 === limits.TAB_ATTACH_ATTEMPTS)
+            throw error;
           await sleep(0.05);
         }
       }

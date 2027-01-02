@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as playwright from "playwright-core";
-import { ValueError } from "../../integrations/browser-engine/src/runtime.mjs";
-import { Service, limits } from "../../integrations/browser-engine/src/worker.mjs";
+import { ValueError, limits } from "../../integrations/browser-engine/src/runtime.mjs";
+import { Service } from "../../integrations/browser-engine/src/worker.mjs";
 import { waitFor } from "../desktop/dom-fixture.mjs";
 import { waitScale } from "../desktop/wait-scale.mjs";
 import { trustLocalPort } from "../fixtures/network-guard.mjs";
@@ -28,6 +28,9 @@ export function tracked(promise) {
   promise.then(finish, finish);
   return state;
 }
+
+limits.PUBLISH_SCROLL_MS = 30000 * waitScale;
+limits.PUBLISH_CLICK_MS = 30000 * waitScale;
 
 export async function patchLimit(name, value, fn) {
   const original = limits[name];

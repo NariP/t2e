@@ -18,6 +18,7 @@ import { inspectReview } from "./review-list.mjs";
 import {
   Lock,
   ValueError,
+  limits,
   pageFn,
   pyDumps,
   releaseRemote,
@@ -194,7 +195,7 @@ export async function publishOnce(page, button, args, req, guard) {
     if (issue) throw new ValueError(issue);
     const identities = await fence.evaluate((f) => f.identities);
     const relevant = identities.length ? identities : expected;
-    await button.scrollIntoViewIfNeeded({ timeout: 3000 });
+    await button.scrollIntoViewIfNeeded({ timeout: limits.PUBLISH_SCROLL_MS });
     const stale = await guard.evaluate(
       pageFn(`(_,items)=>{
        const shows=${shows};
@@ -211,7 +212,7 @@ export async function publishOnce(page, button, args, req, guard) {
         mark("attempted", proof);
         let outcome;
         try {
-          await button.click({ timeout: 2000, noWaitAfter: true });
+          await button.click({ timeout: limits.PUBLISH_CLICK_MS, noWaitAfter: true });
           outcome = await fence.evaluate((f) => f.result()).catch(() => ({ clicked: true }));
         } catch {
           const untouched = await fence
