@@ -48,6 +48,7 @@ export function geminiEvents(line: string, state: GeminiState): BridgeEvent[] {
     } else if (s.step_type === 'tool' && s.state === 'DONE' && s.tool_info?.error) {
       out.push({type: 'activity', text: t('Tool error', '도구 오류'), detail: String(s.tool_info.error.message || '').slice(0, 500)});
     }
+    if (s.step_type === 'checkpoint' && s.state === 'DONE') out.push({type: 'compaction', data: {provider: 'gemini'}});
     if (s.usage && s.step_type === 'agent_response') { const data = usage(s.usage); state.context = data.context; out.push({type: 'usage', data}); }
   } else if (e.event === 'result') {
     const r = e.result || {};

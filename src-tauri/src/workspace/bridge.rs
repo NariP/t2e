@@ -388,6 +388,19 @@ fn prepare_update(
     update.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
     Ok(update)
 }
+fn checkpoint(db: &Connection, request: &Request) -> Result<String, String> {
+    let open = visible_open(db, request)?;
+    let shown = &open[..open.len().min(OPEN_ITEMS)];
+    super::model::history::checkpoint(db, request.thread, request.request, shown)
+}
+fn after_compaction(db: &Connection, request: &Request) -> Result<String, String> {
+    let sections = prepare_update(db, request, false, true)?.text;
+    Ok([Some(checkpoint(db, request)?), sections]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n"))
+}
 fn given_help(
     db: &Connection,
     request: &Request,
@@ -1255,14 +1268,7 @@ pub(crate) fn run_with_tool(
         && resume.is_some()
         && super::model::history::compacted(&db, request.thread)?;
     let mut handoff = if compacted {
-        let open = visible_open(&db, request)?;
-        let shown = &open[..open.len().min(OPEN_ITEMS)];
-        Some(super::model::history::checkpoint(
-            &db,
-            request.thread,
-            request.request,
-            shown,
-        )?)
+        Some(checkpoint(&db, request)?)
     } else if accepts_context {
         super::model::history::handoff(&db, request.thread, request.request, resume.is_some())?
     } else {
@@ -1288,6 +1294,9 @@ pub(crate) fn run_with_tool(
         &crate::organizations::vault::Keychain,
     )?;
     payload["command"] = json!(command);
+    if accepts_context && !custom && request.runner == RunnerId::Gemini {
+        payload["afterCompaction"] = json!(after_compaction(&db, request)?);
+    }
     if bot_task {
         payload["workDirs"] = json!(bot_folder(&db, request.root, request.thread)?);
         if let Some(envelope) = super::model::delegation::read_envelope(&db, request.thread)? {

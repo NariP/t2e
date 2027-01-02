@@ -862,3 +862,27 @@ fn an_overlay_run_resumes_its_session_and_never_receives_other_work() {
         assert!(!sent.contains("## Open items"), "{sent}");
     }
 }
+
+#[test]
+fn gemini_gets_the_open_items_and_checkpoint_to_read_after_it_compacts_mid_run() {
+    let f = fixture();
+    let todo = long_conversation(&f);
+    for name in ["mid-one", "mid-two"] {
+        let start = capture(&f, RunnerId::Gemini, name, "keep going", RECEIVED);
+        let kept = start["afterCompaction"].as_str().unwrap();
+        for text in [
+            "## Goal\n",
+            "never push to main",
+            "Which branch should we use? → release",
+            "## Open items",
+            "Renew the domain certificate",
+            &format!("journal:#{todo}"),
+        ] {
+            assert!(kept.contains(text), "{name}: {text}");
+        }
+    }
+    let claude = capture(&f, RunnerId::Claude, "mid-claude", "keep going", RECEIVED);
+    assert_eq!(claude["afterCompaction"], Value::Null);
+    let command = capture(&f, RunnerId::Gemini, "mid-command", "/skill", RECEIVED);
+    assert_eq!(command["afterCompaction"], Value::Null);
+}

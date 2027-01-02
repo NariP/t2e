@@ -16,8 +16,7 @@ import {
   toolHelp,
 } from "../../integrations/agent-bridge/app-tools.ts";
 import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
-import { rulesUpdate, toolNoticeNeeded } from "../../integrations/agent-bridge/context.ts";
-import { rulesSent } from "../../integrations/agent-bridge/rules-sent.ts";
+import { toolNoticeNeeded } from "../../integrations/agent-bridge/context.ts";
 import { declared, fakeSpace, launchFake } from "./fixtures/scripted-run.mjs";
 
 const names = declared.map((tool) => tool.name);
@@ -131,26 +130,6 @@ test("the tool notice decision follows the stored digests and compaction", () =>
     true,
   );
   assert.equal(toolNoticeNeeded(null, "x"), false);
-});
-
-test("a continued conversation gets changed working rules once", (t) => {
-  offer(names, declared);
-  const config = { resume: "c1", appTools: true, botChat: true, provider: "gemini" };
-  const first = rulesUpdate(config, undefined);
-  assert.ok(first.text.includes(fixedRules(config)));
-  assert.match(first.text, /replace the earlier working rules/);
-  assert.equal(rulesUpdate(config, first.digest), null);
-  assert.ok(rulesUpdate(config, "an older digest"));
-  assert.equal(rulesUpdate({ ...config, resume: undefined }, undefined), null);
-  assert.equal(rulesUpdate({ ...config, readOnly: true }, undefined), null);
-  assert.equal(rulesUpdate({ ...config, prompt: "/clear", command: true }, undefined), null);
-
-  const dir = mkdtempSync(join(tmpdir(), "t2e-rules-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const store = rulesSent(dir);
-  assert.equal(store.get("c1"), undefined);
-  store.set("c1", first.digest);
-  assert.equal(rulesSent(dir).get("c1"), first.digest);
 });
 
 test("a blocked route leads to the next route, not to the user", () => {

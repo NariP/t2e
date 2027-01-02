@@ -113,7 +113,7 @@ export function fakeSpace(t) {
   const root = mkdtempSync(join(tmpdir(), "t2e-fake-run-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const space = { root };
-  for (const name of ["home", "work", "log", "bin"]) {
+  for (const name of ["home", "work", "log", "bin", "tmp"]) {
     space[name] = join(root, name);
     mkdirSync(space[name]);
   }
@@ -141,7 +141,12 @@ export function launchFake(
     stdio: ["pipe", "pipe", "pipe"],
     env: isolatedEnv({
       home: space.home,
-      extra: { T2E_PROFILE_ROOT: join(space.root, "profile"), FAKE_DIR: space.log, ...env },
+      extra: {
+        T2E_PROFILE_ROOT: join(space.root, "profile"),
+        TMPDIR: space.tmp,
+        FAKE_DIR: space.log,
+        ...env,
+      },
     }),
   });
   t.after(() => killGroup(child));

@@ -6,8 +6,8 @@ import {createInterface} from 'node:readline';
 import {commandDenied, deniedTool, geminiArgs, geminiEvents, softDenied} from './gemini.ts';
 import type {GeminiState} from './gemini.ts';
 import {ensureGeminiProxy, startGeminiTools} from './gemini-tools.ts';
-import {commandWord,contextPrompt,rulesDigest,rulesUpdate,skillNote} from './context.ts';
-import {rulesSent} from './rules-sent.ts';
+import {commandWord,contextPrompt,skillNote} from './context.ts';
+import {GeminiMemory} from './gemini-memory.ts';
 import {attachmentFolders, attachmentText} from './attachments.ts';
 import type {Inbound, RunHost} from './run-host.ts';
 import {text as t} from './language.ts';
@@ -18,16 +18,18 @@ export async function runGemini(host: RunHost) {
   const env = cleanEnv();
   const profileDir = config.runnerProfileDirs?.gemini ?? config.runnerProfileDir;
   const offersTools = config.appTools && !config.readOnly && ensureGeminiProxy({profileDir});
-  const context = fullContext();
-  const sent = profileDir ? rulesSent(profileDir) : null;
-  const update = sent && config.resume ? rulesUpdate(config, sent.get(config.resume)) : null;
-  const delivered = config.resume ? update?.digest : rulesDigest(config);
-  const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + (update?.text ?? '') + contextPrompt(config), config.attachments, 'listed-by-path');
+  const withAttachments = (text: string) => attachmentText(text, config.attachments, 'listed-by-path');
   const folders = new Set(attachmentFolders(config.attachments));
   const {agyPath} = config;
   if (!agyPath) throw new Error(t("Couldn't find the Gemini runner (agy). Install agy in a terminal, then run it once to sign in.", 'Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.'));
   if (config.command) throw new Error(t("Gemini can't run {command}. Remove the slash, or switch to a runner that has the skill.", 'Gemini에서는 {command} 명령을 쓸 수 없어요. /를 빼고 요청하거나, 그 스킬이 있는 실행기로 바꿔 주세요.', {command: commandWord(config)}));
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
+  const memory = new GeminiMemory({
+    conversation: config.sessionId || randomUUID(),
+    rules: fullContext(),
+    request: withAttachments(contextPrompt({...config, conversationHistory: undefined, contextUpdate: undefined})),
+    background: config.afterCompaction ?? undefined,
+  });
   const waiting: Inbound[] = [];
   const runningSteps = new Set<unknown>();
   const approved: string[] = [];
@@ -49,7 +51,7 @@ export async function runGemini(host: RunHost) {
     const state: GeminiState = {model: config.model, effort: config.effort};
     let errors = '', ready = false, refused = '';
     for (const message of accepted) for (const folder of attachmentFolders(message.attachments)) folders.add(folder);
-    const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools, commands: approved, folders: [...folders]}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
+    const child = spawn(agyPath, geminiArgs({...config, resume: conversation}, text, {tools: !!tools, commands: approved, folders: [...folders, memory.folder]}), {cwd: config.cwd, env: {...env, ...tools?.env}, stdio: ['ignore', 'pipe', 'pipe']});
     current = child;
     interrupting = false;
     replying = false;
@@ -62,11 +64,13 @@ export async function runGemini(host: RunHost) {
       for (const event of geminiEvents(line, state)) {
         if (event.type === 'session' && typeof event.id === 'string') {
           conversation = event.id;
-          if (!ready && delivered) sent?.set(event.id, delivered);
           if (!ready) for (const message of accepted) host.steerAck(message.id, 'received');
           ready = true;
         }
+        memory.observe(event);
+        if (event.type === 'compaction') memory.save();
         emit(event);
+        if (event.type === 'compaction') emit({type: 'activity', text: t('Chat compacted', '대화 압축 완료'), detail: 'Gemini checkpoint'});
       }
       const step = toolStep(line);
       replying ||= step !== null;
@@ -94,6 +98,7 @@ export async function runGemini(host: RunHost) {
       if (ready && waiting.length && (succeeded || interrupting)) {
         const next = waiting.splice(0);
         const messages = next.map(message => attachmentText(message.prompt + skillNote(message.skills), message.attachments, 'listed-by-path')).join('\n\n');
+        memory.add(messages);
         launch(succeeded ? messages : `${CONTINUE}\n\n${messages}`, next).catch(e => end('failed', String(e)));
         return;
       }
@@ -127,7 +132,7 @@ export async function runGemini(host: RunHost) {
   host.acceptInput = message => { waiting.push(message); takeOver(); };
   host.stopAgent = () => { stopped = true; if (current) interrupt(current); };
   host.cleanup = () => { current?.kill(); };
-  await launch(prompt, []);
+  await launch(withAttachments(contextPrompt(config)), []);
 }
 
 interface Step { index?: unknown; state?: string; command?: string; refused?: boolean }

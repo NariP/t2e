@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -231,6 +231,8 @@ function codex() {
 async function gemini() {
   const usage = { input_tokens: 3, output_tokens: 2 };
   const resumed = argv.includes("--conversation");
+  const folder = argv[argv.lastIndexOf("--add-dir") + 1];
+  record({ rules: readFileSync(join(folder, "AGENTS.md"), "utf8") });
   const step = (value) => write({ event: "step_update", step_update: value });
   const tool = (state) =>
     step({
@@ -308,9 +310,16 @@ async function gemini() {
     write({ event: "result", result: { status: "SUCCESS", response: "" } });
     return;
   }
+  const compact = () => step({ step_type: "checkpoint", step_index: 2, state: "DONE", usage });
   if (resumed) {
+    if (process.env.FAKE_COMPACTION === "resumed") compact();
     write({ event: "result", result: { status: "SUCCESS", response: "resumed reply", usage } });
     return;
+  }
+  if (process.env.FAKE_COMPACTION === "1") {
+    tool("ACTIVE");
+    tool("DONE");
+    compact();
   }
   if (pause === "tool") {
     tool("ACTIVE");
