@@ -116,11 +116,13 @@ fn peer_acp() {
             "node",
             &["-e".into(), STUB.into(), arg.into()],
             None,
-            "hello",
             Some("token"),
-            PeerCallOptions::default(),
-            &mut |s| deltas.push(s.to_owned()),
-            &mut |_| decision,
+            PeerCall {
+                prompt: "hello",
+                options: PeerCallOptions::default(),
+                on_delta: &mut |s| deltas.push(s.to_owned()),
+                on_permission: &mut |_| decision,
+            },
         )
         .unwrap();
         assert!(reply.untrusted && reply.truncated);
@@ -188,13 +190,15 @@ fn peer_cleanup() {
                 Instant::now(),
                 None,
                 folder.path(),
-                "hello",
-                PeerCallOptions {
-                    first_token_timeout: Duration::ZERO,
-                    ..Default::default()
+                PeerCall {
+                    prompt: "hello",
+                    options: PeerCallOptions {
+                        first_token_timeout: Duration::ZERO,
+                        ..Default::default()
+                    },
+                    on_delta: &mut |_| panic!(),
+                    on_permission: &mut |_| panic!(),
                 },
-                &mut |_| panic!(),
-                &mut |_| panic!(),
             )
         });
         assert!(result.is_err());
@@ -218,14 +222,16 @@ fn peer_deadlines() {
             "node",
             &["-e".into(), "process.stdin.resume()".into()],
             None,
-            "hello",
             None,
-            PeerCallOptions {
-                first_token_timeout: first,
-                total_timeout: total,
+            PeerCall {
+                prompt: "hello",
+                options: PeerCallOptions {
+                    first_token_timeout: first,
+                    total_timeout: total,
+                },
+                on_delta: &mut |_| panic!(),
+                on_permission: &mut |_| panic!(),
             },
-            &mut |_| panic!(),
-            &mut |_| panic!(),
         )
         .err()
         .unwrap();
@@ -338,11 +344,13 @@ fn fails(command: &str, args: &[String]) -> PeerFailure {
         command,
         args,
         None,
-        "hello",
         None,
-        PeerCallOptions::default(),
-        &mut |_| panic!(),
-        &mut |_| panic!(),
+        PeerCall {
+            prompt: "hello",
+            options: PeerCallOptions::default(),
+            on_delta: &mut |_| panic!(),
+            on_permission: &mut |_| panic!(),
+        },
     )
     .err()
     .unwrap()
@@ -379,11 +387,13 @@ fn a_local_peer_runs_in_an_empty_folder_made_for_the_call_and_removed_after_it()
         "node",
         &["-e".into(), FOLDER_STUB.into()],
         None,
-        "hello",
         None,
-        PeerCallOptions::default(),
-        &mut |_| {},
-        &mut |_| panic!(),
+        PeerCall {
+            prompt: "hello",
+            options: PeerCallOptions::default(),
+            on_delta: &mut |_| {},
+            on_permission: &mut |_| panic!(),
+        },
     )
     .unwrap();
     let seen: Value = serde_json::from_str(&reply.text).unwrap();

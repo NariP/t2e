@@ -629,20 +629,19 @@ impl Manifest {
                         return Err("Invalid declared service endpoint or authentication".into());
                     }
                 }
-                if provider.is_some() || service.is_some() {
-                    if provider
+                if (provider.is_some() || service.is_some())
+                    && (provider
                         .as_ref()
                         .is_some_and(|p| engine.is_none() && !p.accepts(auth))
                         || actions.iter().any(|a| {
                             !a.inputs.is_empty()
                                 || a.span.is_some()
                                 || a.response != ResponseFormat::Json
-                        })
-                    {
-                        return Err(
-                            "A service adapter defines its own inputs and authentication".into(),
-                        );
-                    }
+                        }))
+                {
+                    return Err(
+                        "A service adapter defines its own inputs and authentication".into(),
+                    );
                 }
                 if let Some(adapter) = provider {
                     let allowed = |a: &Action| match adapter {

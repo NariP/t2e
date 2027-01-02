@@ -131,7 +131,7 @@ enum Auth {
         header: String,
     },
     #[serde(rename = "oauth2Loopback")]
-    OAuth2Loopback(OAuthConfig),
+    OAuth2Loopback(Box<OAuthConfig>),
     Interactive {
         flow: Option<Transport>,
     },

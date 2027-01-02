@@ -227,7 +227,7 @@ pub(super) fn verify_session(
             && method == method.to_ascii_uppercase()
             && v["htm"] == method
             && v["htu"] == target
-            && (v["aud"] == origin || v["aud"] == &origin[8..])
+            && (v["aud"] == origin || v["aud"] == origin[8..])
     );
     if let Some(token) = bearer {
         ensure!(v["ath"] == digest(token));

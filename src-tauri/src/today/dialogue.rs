@@ -418,10 +418,10 @@ pub(crate) fn run_dialogue(
             text: "Today assistant response".into(),
         };
         let mut output = None;
-        crate::jobs::with_slot(&path, &sub, options.runner, false, || {
+        crate::jobs::with_slot(path, &sub, options.runner, false, || {
             let _guard = crate::storage::local_work(&app);
             output = Some(workspace::execute_with_updates(
-                &path,
+                path,
                 RunContext {
                     prompt: prompt.into(),
                     cwd: None,

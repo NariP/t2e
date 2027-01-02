@@ -239,13 +239,22 @@ pub(super) fn execute_peer(
         revision,
         &context,
         plan.account.as_deref(),
-        prompt,
-        PeerCallOptions::default(),
-        &mut |_| {},
-        &mut |_| PeerPermissionDecision::Deny,
+        PeerCall {
+            prompt,
+            options: PeerCallOptions::default(),
+            on_delta: &mut |_| {},
+            on_permission: &mut |_| PeerPermissionDecision::Deny,
+        },
     )
     .map_err(|failure| failure.message())?;
     serde_json::to_value(reply).map_err(crate::err)
+}
+
+pub struct PeerCall<'a> {
+    pub prompt: &'a str,
+    pub options: PeerCallOptions,
+    pub on_delta: &'a mut dyn FnMut(&str),
+    pub on_permission: &'a mut dyn FnMut(PeerPermissionRequest) -> PeerPermissionDecision,
 }
 
 pub fn ask_peer(
@@ -254,10 +263,7 @@ pub fn ask_peer(
     revision: u64,
     context: &Context,
     account: Option<&str>,
-    prompt: &str,
-    options: PeerCallOptions,
-    on_delta: &mut dyn FnMut(&str),
-    on_permission: &mut dyn FnMut(PeerPermissionRequest) -> PeerPermissionDecision,
+    call: PeerCall,
 ) -> Result<PeerReply, PeerFailure> {
     let item: Item = serde_json::from_value(dispatch(
         root,
@@ -268,7 +274,8 @@ pub fn ask_peer(
     )?)
     .map_err(crate::err)?;
     item.bundle.validate()?;
-    if item.meta.revision != revision || prompt.len() > 64000 || prompt.trim().is_empty() {
+    if item.meta.revision != revision || call.prompt.len() > 64000 || call.prompt.trim().is_empty()
+    {
         return Err("Review the peer and prompt.".into());
     }
     let Content::Connector {
@@ -301,30 +308,12 @@ pub fn ask_peer(
         .map(|(_, bytes)| std::str::from_utf8(bytes).map_err(|_| "Invalid peer secret."))
         .transpose()?;
     match t.driver {
-        PeerDriver::AcpStdio { command, args } => stdio(
-            &command,
-            &args,
-            None,
-            prompt,
-            secret,
-            options,
-            on_delta,
-            on_permission,
-        ),
+        PeerDriver::AcpStdio { command, args } => stdio(&command, &args, None, secret, call),
         PeerDriver::McpBridge {
             command: Some(command),
             args,
             tool,
-        } => stdio(
-            &command,
-            &args,
-            Some(&tool),
-            prompt,
-            secret,
-            options,
-            on_delta,
-            on_permission,
-        ),
+        } => stdio(&command, &args, Some(&tool), secret, call),
         PeerDriver::McpBridge {
             command: None,
             tool,
@@ -341,10 +330,10 @@ pub fn ask_peer(
             Ok(http(
                 url.as_str(),
                 &tool,
-                prompt,
+                call.prompt,
                 secret,
-                options,
-                on_delta,
+                call.options,
+                call.on_delta,
                 execution::send_http,
             )?)
         }
@@ -546,11 +535,8 @@ fn stdio(
     command: &str,
     args: &[String],
     tool: Option<&str>,
-    prompt: &str,
     secret: Option<&str>,
-    options: PeerCallOptions,
-    delta: &mut dyn FnMut(&str),
-    permission: &mut dyn FnMut(PeerPermissionRequest) -> PeerPermissionDecision,
+    call: PeerCall,
 ) -> Result<PeerReply, PeerFailure> {
     let started = Instant::now();
     let folder = tempfile::Builder::new()
@@ -560,19 +546,7 @@ fn stdio(
     program(command, |name| crate::onboarding::find_program(name, &[]))
         .and_then(|program| Process::start(&program, args, secret, folder.path()))
         .and_then(|mut child| {
-            child.exchange(|tx, rx| {
-                run_protocol(
-                    tx,
-                    rx,
-                    started,
-                    tool,
-                    folder.path(),
-                    prompt,
-                    options,
-                    delta,
-                    permission,
-                )
-            })
+            child.exchange(|tx, rx| run_protocol(tx, rx, started, tool, folder.path(), call))
         })
         .map_err(|failure| failure.with_command(command))
 }
@@ -583,11 +557,14 @@ fn run_protocol(
     started: Instant,
     tool: Option<&str>,
     folder: &Path,
-    prompt: &str,
-    options: PeerCallOptions,
-    delta: &mut dyn FnMut(&str),
-    permission: &mut dyn FnMut(PeerPermissionRequest) -> PeerPermissionDecision,
+    call: PeerCall,
 ) -> Result<PeerReply, PeerFailure> {
+    let PeerCall {
+        prompt,
+        options,
+        on_delta,
+        on_permission,
+    } = call;
     let send = |v: Value| tx.try_send(v).map_err(|_| "Peer input unavailable.");
     let params = if tool.is_some() {
         json!({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t2e","version":"1.0.0"}})
@@ -613,7 +590,7 @@ fn run_protocol(
         if let Some(method) = msg["method"].as_str() {
             match method {
                 "session/request_permission" if tool.is_none() && expected == 3 => {
-                    let decision = permission(PeerPermissionRequest {
+                    let decision = on_permission(PeerPermissionRequest {
                         id: msg["id"]
                             .as_str()
                             .map(str::to_owned)
@@ -643,12 +620,12 @@ fn run_protocol(
                     if expected == 3 && p["update"]["sessionUpdate"] == "agent_message_chunk" =>
                 {
                     if let Some(text) = p["update"]["content"]["text"].as_str() {
-                        reply.push(text, delta)
+                        reply.push(text, on_delta)
                     }
                 }
                 "notifications/progress" if tool.is_some() && expected == 2 => {
                     if let Some(text) = p["message"].as_str() {
-                        reply.push(text, delta)
+                        reply.push(text, on_delta)
                     }
                 }
                 _ if msg.get("id").is_some() => send(
@@ -688,7 +665,7 @@ fn run_protocol(
                 )?;
             }
             _ => {
-                reply.content(result, delta)?;
+                reply.content(result, on_delta)?;
                 if reply.text.is_empty() {
                     return Err("Missing peer text.".into());
                 }

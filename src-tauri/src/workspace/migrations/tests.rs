@@ -1936,15 +1936,13 @@ fn feature_upgrade_preserves_holder_and_states() {
         .unwrap(),
         owner
     );
-    assert_eq!(
-        db.query_row(
+    assert!(db
+        .query_row(
             "SELECT json_extract(worktrees,'$.\".\".app_owned') FROM project_features WHERE id=?1",
             ["b".repeat(32)],
             |r| r.get::<_, bool>(0)
         )
-        .unwrap(),
-        true
-    );
+        .unwrap());
     assert_eq!(
         db.query_row(
             "SELECT group_concat(state) FROM (SELECT state FROM project_features ORDER BY id)",

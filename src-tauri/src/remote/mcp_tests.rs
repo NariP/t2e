@@ -195,15 +195,13 @@ fn bot_policy() {
         "bot_send",
         json!({"spaceId":"bot","prompt":"go","requestId":"active"}),
     );
-    assert_eq!(
-        db.query_row(
+    assert!(db
+        .query_row(
             "SELECT autonomous FROM bot_config WHERE bot_id='bot'",
             [],
             |r| r.get::<_, bool>(0)
         )
-        .unwrap(),
-        true
-    );
+        .unwrap());
     assert_eq!(
         db.query_row("SELECT count(*) FROM bot_ask WHERE bot_id='bot'", [], |r| r
             .get::<_, i64>(0))

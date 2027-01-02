@@ -108,8 +108,11 @@ fn files_of_the_shared_today_conversation_are_listed_for_the_organization_they_w
         (name.to_owned(), thread.to_owned(), category.to_owned())
     };
     let made = item("made.png", "t1", "generated");
-    assert_eq!(listed("personal", "", None), [made.clone()]);
-    assert_eq!(listed("personal", "", Some("t1")), [made.clone()]);
+    assert_eq!(listed("personal", "", None), std::slice::from_ref(&made));
+    assert_eq!(
+        listed("personal", "", Some("t1")),
+        std::slice::from_ref(&made)
+    );
     assert_eq!(
         listed("work", "", Some("t1")),
         [item("other.png", "t1", "generated")]
@@ -122,8 +125,11 @@ fn files_of_the_shared_today_conversation_are_listed_for_the_organization_they_w
     );
     assert_eq!(listed("personal", "MADE", None), [made]);
     let attached = item("attached.png", "t1", "attachment");
-    assert_eq!(listed("all", "", None), [attached.clone()]);
-    assert_eq!(listed("all", "", Some("t1")), [attached.clone()]);
+    assert_eq!(listed("all", "", None), std::slice::from_ref(&attached));
+    assert_eq!(
+        listed("all", "", Some("t1")),
+        std::slice::from_ref(&attached)
+    );
     assert_eq!(listed("all", "ATTACH", None), [attached]);
     assert!(listed("all", "made", None).is_empty());
     assert!(listed("all", "", Some("a1")).is_empty());

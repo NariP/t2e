@@ -112,12 +112,14 @@ impl PeerBackend for ArtifactPeerBackend {
             peer.revision,
             &context,
             None,
-            prompt,
-            options,
-            on_delta,
-            &mut |req| match on_permission(&req.title, &req.detail) {
-                Ok(true) => crate::artifacts::peer::PeerPermissionDecision::Allow,
-                _ => crate::artifacts::peer::PeerPermissionDecision::Deny,
+            crate::artifacts::peer::PeerCall {
+                prompt,
+                options,
+                on_delta,
+                on_permission: &mut |req| match on_permission(&req.title, &req.detail) {
+                    Ok(true) => crate::artifacts::peer::PeerPermissionDecision::Allow,
+                    _ => crate::artifacts::peer::PeerPermissionDecision::Deny,
+                },
             },
         )?;
         Ok(reply.text)
@@ -511,7 +513,7 @@ impl Meeting {
                 &tx,
                 &self.thread,
                 "assistant",
-                &p.header(l),
+                p.header(l),
                 messages::Fields {
                     run: Some(&run),
                     ..Default::default()

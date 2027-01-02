@@ -30,7 +30,7 @@ impl Language {
         {
             *last = Some((
                 pack,
-                crate::sha256_hex(&serde_json::to_vec(&screens()).unwrap()),
+                crate::sha256_hex(serde_json::to_vec(&screens()).unwrap()),
             ));
         }
         let mut info = json!({"code":pack.code,"digest":last.as_ref()?.1});
