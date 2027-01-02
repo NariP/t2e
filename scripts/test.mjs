@@ -60,16 +60,6 @@ function parseArgs(argv) {
   return { prepare, uiMode, shard, suiteId, useCache, positional };
 }
 
-function durationWeights(cache) {
-  const weights = new Map();
-  for (const [file, entry] of Object.entries(cache?.node ?? {})) {
-    if (!Array.isArray(entry?.rows) || !entry.rows.length) continue;
-    const totalMs = entry.rows.reduce((sum, row) => sum + (Number(row.durationMs) || 0), 0);
-    if (totalMs > 0) weights.set(file, totalMs);
-  }
-  return weights;
-}
-
 const loadBeforeBuilds = loadavg()[0];
 const options = parseArgs(process.argv.slice(2));
 const discovered = await discoverNodeTests();
@@ -82,7 +72,7 @@ const cacheWrite = process.env.T2E_VERIFY_CACHE_WRITE !== "0";
 const canUseCache =
   (cacheRead || cacheWrite) && existsSync(".git") && existsSync("quality/source-tests.json");
 const cache = canUseCache ? await loadVerificationCache(cacheFile) : null;
-if (options.shard) tests = shardFiles(tests, options.shard, durationWeights(cache));
+if (options.shard) tests = shardFiles(tests, options.shard);
 if (!tests.length && !options.shard && !options.uiMode) throw Error("No tests discovered");
 
 const run = await openRun();
