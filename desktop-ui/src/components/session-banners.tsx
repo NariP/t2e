@@ -5,11 +5,12 @@ import { tagLabel } from "@/lib/orgs";
 import { type BuildLock, p2, p2Available } from "@/lib/p2-commands";
 import { type Text, currentText } from "@/lib/translation";
 import { useVisibleInterval } from "@/lib/use-event";
+import type { Session } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./session-banners.css";
-export type SkillPromotionSuggestion = {
+type SkillPromotionSuggestion = {
   id: string;
   title: string;
   promptPattern: string;
@@ -18,6 +19,16 @@ export type SkillPromotionSuggestion = {
   reason?: string;
 };
 
+export function visiblePromotion(session: Session | undefined, dismissedPromos: string[]) {
+  const sessionExtras = session as
+    | (typeof session & {
+        skillPromotion?: SkillPromotionSuggestion | null;
+        skill_promotion?: SkillPromotionSuggestion | null;
+      })
+    | undefined;
+  const skillPromo = sessionExtras?.skillPromotion ?? sessionExtras?.skill_promotion ?? null;
+  return skillPromo && !dismissedPromos.includes(skillPromo.id) ? skillPromo : null;
+}
 export function BuildLockBanner({ thread }: { thread: string }) {
   const t = useText();
   const [lock, setLock] = useState<BuildLock | null>(null);

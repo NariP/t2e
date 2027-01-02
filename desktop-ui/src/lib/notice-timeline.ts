@@ -42,9 +42,9 @@ export function noticeTimeline(
   stored: NoticeAnchors,
   lookup?: Map<string, Notice>,
 ) {
-  const anchors: NoticeAnchors = Object.assign(Object.create(null), stored);
+  let anchors = stored;
   const latest = messages.at(-1)?.id || "";
-  const batch = Math.max(0, ...Object.values(anchors).map((a) => a.batch)) + 1;
+  let batch = 0;
   const seen = new Set<string>();
   const arrivals = [...notices]
     .sort((a, b) => a.timestamp.localeCompare(b.timestamp))
@@ -54,7 +54,13 @@ export function noticeTimeline(
       return true;
     });
   for (const n of arrivals)
-    if (!Object.hasOwn(anchors, n.id)) anchors[n.id] = { after: latest, batch };
+    if (!Object.hasOwn(anchors, n.id)) {
+      if (anchors === stored) {
+        anchors = Object.assign(Object.create(null), stored);
+        batch = Math.max(0, ...Object.values(anchors).map((a) => a.batch)) + 1;
+      }
+      anchors[n.id] = { after: latest, batch };
+    }
   const groups = new Map<string, { after: string; batch: number; group: NoticeGroup }>();
   const ids = new Set(messages.map((m) => m.id));
   for (const n of arrivals) {
@@ -91,6 +97,7 @@ export function noticeTimeline(
     } else cards(`handed:${message.id}`, handedNoticeIds(message));
     rows.push(...(byMessage.get(message.id) || []));
   });
+  if (anchors === stored && Object.keys(stored).length <= 5000) return { rows, anchors: stored };
   const retained = Object.entries(anchors)
     .sort((a, b) => b[1].batch - a[1].batch)
     .slice(0, 5000);

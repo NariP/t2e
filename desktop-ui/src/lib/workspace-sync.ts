@@ -46,6 +46,12 @@ function stable(prev: Session | undefined, next: Session): Session {
   if (!prev) return next;
   return {
     ...next,
+    ...(next.usage !== undefined
+      ? {
+          usage:
+            prev.usage !== undefined && sameJson(prev.usage, next.usage) ? prev.usage : next.usage,
+        }
+      : {}),
     activities: keep(prev.activities, next.activities, sameActivity),
     approvals: keep(prev.approvals, next.approvals, sameJson),
     ...(next.decisions ? { decisions: keep(prev.decisions, next.decisions, sameJson) } : {}),
@@ -184,8 +190,16 @@ export function createWorkspaceSync(fetch: (request: SyncRequest) => Promise<Syn
           sessions.set(id, cached);
         } else sessions.set(id, s);
       }
-      if (Array.isArray(response.bots)) bots = response.bots;
-      if (Array.isArray(response.suggestions)) suggestions = response.suggestions;
+      if (Array.isArray(response.bots)) {
+        const prior = new Map(bots.map((row) => [row.id, row]));
+        const merged = response.bots.map((row) => {
+          const old = prior.get(row.id);
+          return old && sameJson(old, row) ? old : row;
+        });
+        bots = keep(bots, merged, Object.is);
+      }
+      if (Array.isArray(response.suggestions))
+        suggestions = keep(suggestions, response.suggestions, sameJson);
       const next = {
         projects: ordered(data.projects, order.projects, projects),
         sessions: ordered(data.sessions, order.sessions, sessions),

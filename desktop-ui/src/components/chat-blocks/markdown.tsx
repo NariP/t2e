@@ -8,7 +8,16 @@ import { parseEarlyAnswer } from "@/lib/early-answer";
 import { linkedFile } from "@/lib/file-reference";
 import { isLiveId } from "@/lib/live-reply";
 import { besideFile } from "@/lib/page-view";
-import { Children, Component, type ReactNode, isValidElement, useCallback, useMemo } from "react";
+import { streamingMarkdown } from "@/lib/streaming-markdown";
+import {
+  Children,
+  Component,
+  type ReactNode,
+  isValidElement,
+  memo,
+  useCallback,
+  useMemo,
+} from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChatLink } from "../chat-link";
@@ -98,6 +107,27 @@ function linkUrl(url: string) {
   const localMedia =
     /^file:/i.test(url) && (mediaReference(url, "", "") !== null || linkedFile(url) !== null);
   return localRoot || localMedia ? url : defaultUrlTransform(url);
+}
+const MarkdownBlock = memo(function MarkdownBlock({
+  text,
+  components,
+}: {
+  text: string;
+  components: NonNullable<React.ComponentProps<typeof ReactMarkdown>["components"]>;
+}) {
+  return (
+    <ReactMarkdown urlTransform={linkUrl} remarkPlugins={[remarkGfm]} components={components}>
+      {text}
+    </ReactMarkdown>
+  );
+});
+function LiveBlocks({ text, components }: React.ComponentProps<typeof MarkdownBlock>) {
+  let offset = 0;
+  return streamingMarkdown(text).map((chunk) => {
+    const start = offset;
+    offset += chunk.length;
+    return <MarkdownBlock key={start} text={chunk} components={components} />;
+  });
 }
 export function ChatMarkdown({
   text,
@@ -244,9 +274,11 @@ export function ChatMarkdown({
   }
   return (
     <>
-      <ReactMarkdown urlTransform={linkUrl} remarkPlugins={[remarkGfm]} components={components}>
-        {text}
-      </ReactMarkdown>
+      {assistant && isLiveId(messageId) ? (
+        <LiveBlocks text={text} components={components} />
+      ) : (
+        <MarkdownBlock text={text} components={components} />
+      )}
       {assistant && !isLiveId(messageId) && (
         <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />
       )}

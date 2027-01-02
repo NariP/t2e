@@ -4,6 +4,7 @@ import { useOnboardingRunner } from "@/features/onboarding/bridge";
 import { useText } from "@/features/organizations/language";
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
+import { useComposerSession } from "@/lib/composer-session";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { defaultRunner } from "@/lib/default-runner";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
@@ -19,8 +20,9 @@ import { signals } from "@/lib/signals";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/stored";
 import { useAction } from "@/lib/use-action";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
+import { useHandler } from "@/lib/use-handler";
 import { useUiRequest } from "@/lib/use-ui-request";
-import { ChatComposer } from "./chat-composer";
+import { ChatComposer, type ComposerToolsConfig } from "./chat-composer";
 import { ChatLoading } from "./chat-loading";
 import { ConnectProjectDialog } from "./connect-project-dialog";
 import { deferred } from "./deferred";
@@ -28,11 +30,7 @@ import { FollowupComposerContext, useFollowupComposer } from "./followup-compose
 import { LatestMessageButton } from "./latest-message-button";
 import { ProjectDiffTab, ProjectMemoryDialog, ProjectMemoryTab } from "./project-tabs";
 import { ReplyChip } from "./reply-quote";
-import {
-  BuildLockBanner,
-  SkillPromotionBanner,
-  type SkillPromotionSuggestion,
-} from "./session-banners";
+import { BuildLockBanner, SkillPromotionBanner, visiblePromotion } from "./session-banners";
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { TaskOutcomeCard } from "./task-outcome-card";
 import { Checkbox } from "./ui/checkbox";
@@ -46,12 +44,12 @@ import { AgentMark } from "@/components/agent-mark";
 import { Select } from "@/components/ui/select";
 import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
 import {
+  currentBots,
   currentWorkspace,
   perWorkspace,
   sameList,
   sameRows,
   sessionIndex,
-  useBots,
   useWorkspaceSelect,
 } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
@@ -443,15 +441,7 @@ export function ProjectWorkspace({
     (a, b) => a === b || (paused && sameWhilePaused(a, b)),
   );
   const session = ownSession && ownSession.projectId === shownProjectId ? ownSession : undefined;
-  const sessionExtras = session as
-    | (typeof session & {
-        skillPromotion?: SkillPromotionSuggestion | null;
-        skill_promotion?: SkillPromotionSuggestion | null;
-      })
-    | undefined;
-  const skillPromo = sessionExtras?.skillPromotion ?? sessionExtras?.skill_promotion ?? null;
-  const visibleSkillPromo =
-    skillPromo && !dismissedPromos.includes(skillPromo.id) ? skillPromo : null;
+  const visibleSkillPromo = visiblePromotion(session, dismissedPromos);
   const tabs = useWorkspaceSelect(
     (data) => {
       const index = sessionIndex(data.sessions);
@@ -500,6 +490,7 @@ export function ProjectWorkspace({
   useAppToolEvents(session, controlsPanel, openPanel);
   const bot = useBotRoute(session);
   const provider = bot?.provider ?? chosenProvider;
+  const { context: composerContext, target } = useComposerSession(session, provider);
   const sessionKey = `${session?.id ?? ""}\n${session?.provider ?? ""}`;
   const [shownSession, setShownSession] = useState<string | null>(null);
   if (shownSession !== sessionKey) {
@@ -615,13 +606,24 @@ export function ProjectWorkspace({
     setPermission(session?.permissionMode || "guarded");
   }
   const [modelRequest, setModelRequest] = useState(0);
-  const bots = useBots();
   const peers = usePeerMentions(bot ? undefined : project?.org, project?.id);
   const slash = useRef<ReturnType<typeof useSlashLauncher> | null>(null);
+  const newSession = useHandler(() => {
+    if (onNewTab) {
+      onNewTab();
+      return;
+    }
+    setSessionId("");
+    setModel(savedModelSelection(provider).model);
+    setEffort(savedModelSelection(provider).effort);
+    setTab("chat");
+    setError("");
+    stick.current = true;
+  });
   const launcher = {
     provider,
     projectId: project?.id,
-    session: session,
+    session: target,
     mention: {
       peers,
       org: project?.org,
@@ -630,9 +632,10 @@ export function ProjectWorkspace({
     },
     onAttach: attachment.pick,
     onModel: () => setModelRequest((v) => v + 1),
-    onNew: () => newSession(),
+    onNew: newSession,
   };
   const route = useChatRoute(session, provider, projectId);
+  const chooseModel = route.choose;
   const selection = (!bot && route.selection) || { model, effort };
   const [sending, setSending] = useState(false);
   const sendDraft = async (retry?: FailedEntry, immediate = false) => {
@@ -701,7 +704,7 @@ export function ProjectWorkspace({
             sessionId: session?.id || null,
           };
           const meetingId = await projectMeeting(message, {
-            bots,
+            bots: currentBots(),
             peers,
             org: project.org,
             projectId: project.id,
@@ -755,18 +758,6 @@ export function ProjectWorkspace({
     setModel(savedModelSelection(p).model);
     setEffort(savedModelSelection(p).effort);
   };
-  const newSession = () => {
-    if (onNewTab) {
-      onNewTab();
-      return;
-    }
-    setSessionId("");
-    setModel(savedModelSelection(provider).model);
-    setEffort(savedModelSelection(provider).effort);
-    setTab("chat");
-    setError("");
-    stick.current = true;
-  };
   const activities = session?.activities;
   const settingsHistory = session?.settingsHistory;
   const context = session?.context;
@@ -778,7 +769,9 @@ export function ProjectWorkspace({
   const hasProvider =
     !!selection.customProviderId ||
     !!engines?.[bot?.provider || session?.provider || provider].subscription;
-  const providerLocked = !!active || busy || sending || !!session?.followUps?.length;
+  const running = !!active;
+  const reviewOnly = !!session?.reviewOnly;
+  const providerLocked = running || busy || sending || !!session?.followUps?.length;
   const transcriptMeta = useMemo(() => {
     const settings = (settingsHistory || []).filter(
       (s) => !["owned_run_stopped", "owned_run_ended", "task_outcome"].includes(s.event || ""),
@@ -859,13 +852,77 @@ export function ProjectWorkspace({
       </DecisionRenderer>
     </Timed>
   );
-  const strip = project && tab === "chat" && !paused && session && (
+  const reply = quote && actualSessionId && <ReplyChip sessionId={actualSessionId} quote={quote} />;
+  const send = useHandler(() => void sendDraft());
+  const stop = useHandler(() => {
+    if (active)
+      void attempt(async () => {
+        await stopControls.stop();
+        await refresh();
+      });
+  });
+  const { stopping, lastSent } = stopControls;
+  const composerActions = {
+    running,
+    busy: busy || sending,
+    sendDisabled: !engines?.nodeFound || !hasProvider || route.pending || !!route.error,
+    sendLabel: actualSessionId ? t("Continue", "이어서 실행") : t("Run", "실행"),
+    className: "work-send",
+    stopDisabled: busy,
+    stopping,
+    lastSent,
+    stopFill: "currentColor",
+    onStop: stop,
+  };
+  const composerTools: ComposerToolsConfig = {
+    permission: bot
+      ? undefined
+      : {
+          value: reviewOnly ? "ask" : permission,
+          onChange: setPermission,
+          disabled: running || reviewOnly,
+        },
+    runner: {
+      onChooseRunner: () => {
+        chosenRunnerThread.current = actualSessionId || null;
+      },
+      label: t("Choose runner", "실행기 선택"),
+      provider,
+      disabled: providerLocked,
+      onChangeProvider: changeProvider,
+      onFollowTable: bot?.pinned ? bot.reset : undefined,
+    },
+    context: composerContext,
+    model: bot
+      ? { tier: { ...bot, openRequest: modelRequest } }
+      : {
+          openRequest: modelRequest,
+          provider,
+          ...selection,
+          orgId: project?.org || null,
+          newChat: !actualSessionId,
+          disabled: providerLocked || route.pending,
+          onChange: (next) => {
+            chooseModel(next);
+            if (!next.customProviderId) {
+              setModel(next.model);
+              setEffort(next.effort);
+            }
+          },
+        },
+    voice: {
+      scope: draftKey,
+      onActiveChange: setVoiceActive,
+      disabled: busy || sending || reviewOnly,
+    },
+  };
+  const strip = project && tab === "chat" && !paused && actualSessionId && (
     <ConversationStrip
       projectId={project.id}
-      key={session.id}
-      sessionId={session.id}
+      key={actualSessionId}
+      sessionId={actualSessionId}
       org={project.org}
-      bot={session.kind === "bot-chat"}
+      bot={sessionKind === "bot-chat"}
     />
   );
   return (
@@ -1172,13 +1229,13 @@ export function ProjectWorkspace({
                 toolbarClass="work-compose-toolbar"
                 label={t("Project task request", "프로젝트 작업 요청")}
                 placeholder={
-                  session
+                  actualSessionId
                     ? t("Ask a follow-up", "이어서 요청하세요")
                     : t("Type what to do in this project", "이 프로젝트에서 할 일을 입력하세요")
                 }
                 draftKey={draftKey}
                 voiceActive={voiceActive}
-                onSend={() => void sendDraft()}
+                onSend={send}
                 deferSend={route.pending ? route.submitWhenReady : undefined}
                 launcher={launcher}
                 commands={slash}
@@ -1187,67 +1244,9 @@ export function ProjectWorkspace({
                     <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
                   )
                 }
-                afterFiles={quote && session && <ReplyChip sessionId={session.id} quote={quote} />}
-                tools={{
-                  permission: bot
-                    ? undefined
-                    : {
-                        value: session?.reviewOnly ? "ask" : permission,
-                        onChange: setPermission,
-                        disabled: !!active || !!session?.reviewOnly,
-                      },
-                  runner: {
-                    onChooseRunner: () => {
-                      chosenRunnerThread.current = session?.id || null;
-                    },
-                    label: t("Choose runner", "실행기 선택"),
-                    provider,
-                    disabled: providerLocked,
-                    onChangeProvider: changeProvider,
-                    onFollowTable: bot?.pinned ? bot.reset : undefined,
-                  },
-                  context: session?.provider === provider ? session : undefined,
-                  model: bot
-                    ? { tier: { ...bot, openRequest: modelRequest } }
-                    : {
-                        openRequest: modelRequest,
-                        provider,
-                        ...selection,
-                        orgId: project.org || null,
-                        newChat: !session,
-                        disabled: providerLocked || route.pending,
-                        onChange: (next) => {
-                          route.choose(next);
-                          if (!next.customProviderId) {
-                            setModel(next.model);
-                            setEffort(next.effort);
-                          }
-                        },
-                      },
-                  voice: {
-                    scope: draftKey,
-                    onActiveChange: setVoiceActive,
-                    disabled: busy || sending || !!session?.reviewOnly,
-                  },
-                }}
-                actions={{
-                  running: !!active,
-                  busy: busy || sending,
-                  sendDisabled:
-                    !engines?.nodeFound || !hasProvider || route.pending || !!route.error,
-                  sendLabel: session ? t("Continue", "이어서 실행") : t("Run", "실행"),
-                  className: "work-send",
-                  stopDisabled: busy,
-                  ...stopControls,
-                  stopFill: "currentColor",
-                  onStop: () => {
-                    if (active)
-                      void attempt(async () => {
-                        await stopControls.stop();
-                        await refresh();
-                      });
-                  },
-                }}
+                afterFiles={reply}
+                tools={composerTools}
+                actions={composerActions}
               />
             )}
             {project && (

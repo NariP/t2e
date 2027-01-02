@@ -141,7 +141,7 @@ function indicatorLabel(t: Text, remaining: number | null, rate: number | null) 
   );
 }
 
-export function ContextUsagePanel({ session }: { session?: Session }) {
+export function ContextUsagePanel({ session }: { session?: Pick<Session, "usage"> }) {
   const { percent } = contextUsage(session?.usage);
   const t = useText();
   const summary = buildContextSummary(session?.usage, t);
@@ -230,7 +230,12 @@ export function ContextUsagePanel({ session }: { session?: Session }) {
   );
 }
 
-export function ContextIndicator({ session }: { session?: Session }) {
+type IndicatorData = Pick<Session, "usage"> & {
+  compacting?: boolean;
+  status?: Session["status"];
+  activities?: Session["activities"];
+};
+export function ContextIndicator({ session }: { session?: IndicatorData }) {
   const t = useText();
   const [expanded, setExpanded] = useState(false);
   const { percent } = contextUsage(session?.usage);

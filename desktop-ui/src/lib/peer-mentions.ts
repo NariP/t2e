@@ -10,6 +10,7 @@ import type { Text } from "./translation";
 import type { Workspace } from "./workspace";
 import { call } from "./workspace";
 
+const noPeers: PeerMentionRow[] = [];
 export function usePeerMentions(org?: string, projectId?: string) {
   const [revision, refresh] = useState(0);
   const reload = () => refresh((value) => value + 1);
@@ -37,7 +38,7 @@ export function usePeerMentions(org?: string, projectId?: string) {
   }, [org, projectId, revision]);
   return result?.revision === revision && result.org === org && result.projectId === projectId
     ? result.rows
-    : [];
+    : noPeers;
 }
 
 export function phoneMentions(
@@ -72,7 +73,6 @@ export function phoneMentions(
     [...bots, ...peers].map((row) => mentionOf(row.name)),
   );
   const inputProps = {
-    onSelect: () => undefined,
     "aria-controls": undefined,
     "aria-expanded": !!items.length,
     "aria-autocomplete": "list" as const,

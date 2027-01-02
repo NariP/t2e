@@ -12,7 +12,7 @@ export function saveDraft(key: string, value: string) {
   const old = pending.get(key);
   const changed = (old?.value ?? readStored(key) ?? "") !== value;
   if (old) clearTimeout(old.timer);
-  pending.set(key, { value, timer: setTimeout(() => flushDraft(key), 250) });
+  pending.set(key, { value, timer: setTimeout(() => flushDraft(key), 1200) });
   if (!value) flushDraft(key);
   if (changed) for (const notify of listeners.get(key) ?? []) notify();
 }

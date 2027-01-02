@@ -5,6 +5,7 @@ import { useBotRoute } from "@/lib/bot-route";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget, openCapture } from "@/lib/capture-records";
 import { revealCodeView, showInCodeView } from "@/lib/code-view";
+import { useComposerSession } from "@/lib/composer-session";
 import { asksForCreationStatus } from "@/lib/creation-status";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
@@ -163,7 +164,6 @@ export default function RemoteApp() {
   const syncFailures = useRef(0);
   const [syncNotice, setSyncNotice] = useState("");
   const reconnecting = t("Reconnecting to the Mac…", "Mac에 다시 연결하는 중이에요.");
-
   function detailIds(extraId?: string) {
     const bots = workspaceSync.current.getSnapshot().bots;
     return [
@@ -336,6 +336,7 @@ export default function RemoteApp() {
   const peers = usePeerMentions(identity && !bot ? project?.org : undefined, scope);
   const mentions = phoneMentions(data.bots ?? [], peers, prompt, org, scope, t);
   const currentProvider = bot?.provider ?? provider;
+  const { context } = useComposerSession(session, currentProvider);
   const skillCatalog = useEngineCommands(
     currentProvider,
     projectId,
@@ -715,7 +716,6 @@ export default function RemoteApp() {
       </section>
     );
   };
-
   const renderSlashMenu = () => {
     if (queueEdit.editing || !identity.execute) return null;
     if (!bot && mentions.items.length)
@@ -789,7 +789,6 @@ export default function RemoteApp() {
       </InlineMenu>
     );
   };
-
   const renderComposer = () => {
     const canChangeSettings = identity.execute && !active && !busy;
     const canChangeProvider = canChangeSettings && !inFlightOutgoing && !session?.followUps?.length;
@@ -894,7 +893,7 @@ export default function RemoteApp() {
                 />
               ),
             },
-            context: session?.provider === currentProvider ? session : undefined,
+            context,
             model: bot
               ? { tier: bot }
               : {

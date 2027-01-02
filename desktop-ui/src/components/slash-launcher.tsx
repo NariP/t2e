@@ -2,7 +2,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model";
 import { type Text, useText } from "@/features/organizations/language";
 import { type PeerMentionRow, matchMentionTargets, peerLabels } from "@/lib/bot-mentions";
-import { mentionOf, useBots } from "@/lib/bots";
+import { mentionOf, useMentionBots, useMentionNames } from "@/lib/bots";
 import { asksForCreationStatus } from "@/lib/creation-status";
 import { cachedSkills } from "@/lib/engine-command-cache";
 import {
@@ -97,7 +97,7 @@ export function useSlashLauncher({
   provider: string;
   projectId?: string;
   mention?: { peers?: PeerMentionRow[]; org?: string; projectId?: string; disabled?: boolean };
-  session?: Session;
+  session?: Pick<Session, "id" | "projectId" | "title">;
   value: string;
   onChange: (v: string) => void;
   onNew: () => void;
@@ -133,7 +133,8 @@ export function useSlashLauncher({
   const caret = position ?? value.length;
   const searching = /^[/$]/.test(value.trimStart());
   const chars = mention ? "/$@" : "/$";
-  const trigger = searching ? null : findTrigger(value, caret, chars);
+  const hasTrigger = !searching && /[/$@]/u.test(value);
+  const trigger = hasTrigger ? findTrigger(value, caret, chars) : null;
   const midSlash = !!trigger && trigger.char !== "@" && !trigger.leading;
   const installedAddons = useInstalledAddons().items;
   const addonCommands = useMemo(() => addonSlashCommands(installedAddons), [installedAddons]);
@@ -143,7 +144,8 @@ export function useSlashLauncher({
     [catalog.commands, addonCommands],
   );
   const invocation = searching ? resolveEngineCommand(value, engineCommands) : null;
-  const bots = useBots();
+  const bots = useMentionBots(trigger?.char === "@" && !dismissed && !mention?.disabled);
+  const tags = useMentionNames(value.includes("@") && !!mention && !mention.disabled);
 
   function replace(insert: string) {
     if (!trigger) return;
@@ -300,54 +302,66 @@ export function useSlashLauncher({
     }
     return false;
   }
-  const menu = (
-    <>
-      {remoteFor !== null && remoteFor === (session?.id ?? "") && (
-        <RemoteSessionCard key={remoteFor} session={session} onClose={() => setRemoteFor(null)} />
-      )}
-      {visible && (
-        <InlineMenu
-          id={id}
-          ref={list}
-          label={
-            trigger?.char === "@"
-              ? t("Call a bot", "봇 부르기")
-              : t("Choose a command", "명령어 선택")
-          }
-          items={matches.map((entry) => entry.item)}
-          selected={selected}
-          onPick={(index) => matches[index]?.pick()}
-        >
-          {searching && catalog.loading && (
-            <output>{t("Checking installed skills…", "설치된 스킬 확인 중…")}</output>
-          )}
-          {searching && catalog.error && (
-            <ErrorLine>
-              {catalog.error}{" "}
-              <Button variant="outline" size="xs" type="button" onClick={catalog.retry}>
-                {t("Load again", "다시 불러오기")}
-              </Button>
-            </ErrorLine>
-          )}
-          {!matches.length && !catalog.loading && !catalog.error && (
-            <p>
-              {t(
-                "No matching command or skill. Check the list with /help.",
-                "일치하는 명령어나 스킬이 없어요. /help로 목록을 확인하세요.",
-              )}
-            </p>
-          )}
-        </InlineMenu>
-      )}
-      <ErrorLine>{error}</ErrorLine>
-    </>
-  );
+  function triggerKey(token: ReturnType<typeof findTrigger>) {
+    return token ? `${token.char}:${token.start}:${token.query}` : "";
+  }
+  function track(e: SyntheticEvent<HTMLTextAreaElement>) {
+    box.current = e.currentTarget;
+    if (!hasTrigger) return;
+    const next = e.currentTarget.selectionStart;
+    if (next === caret) return;
+    const token = findTrigger(value, next, chars);
+    if (triggerKey(token) !== triggerKey(trigger)) setPosition(next);
+  }
+  const menu =
+    remoteFor === null && !visible && !error ? null : (
+      <>
+        {remoteFor !== null && remoteFor === (session?.id ?? "") && (
+          <RemoteSessionCard key={remoteFor} session={session} onClose={() => setRemoteFor(null)} />
+        )}
+        {visible && (
+          <InlineMenu
+            id={id}
+            ref={list}
+            label={
+              trigger?.char === "@"
+                ? t("Call a bot", "봇 부르기")
+                : t("Choose a command", "명령어 선택")
+            }
+            items={matches.map((entry) => entry.item)}
+            selected={selected}
+            onPick={(index) => matches[index]?.pick()}
+          >
+            {searching && catalog.loading && (
+              <output>{t("Checking installed skills…", "설치된 스킬 확인 중…")}</output>
+            )}
+            {searching && catalog.error && (
+              <ErrorLine>
+                {catalog.error}{" "}
+                <Button variant="outline" size="xs" type="button" onClick={catalog.retry}>
+                  {t("Load again", "다시 불러오기")}
+                </Button>
+              </ErrorLine>
+            )}
+            {!matches.length && !catalog.loading && !catalog.error && (
+              <p>
+                {t(
+                  "No matching command or skill. Check the list with /help.",
+                  "일치하는 명령어나 스킬이 없어요. /help로 목록을 확인하세요.",
+                )}
+              </p>
+            )}
+          </InlineMenu>
+        )}
+        <ErrorLine>{error}</ErrorLine>
+      </>
+    );
   const names = useMemo(
     () =>
       mention && !mention.disabled
-        ? [...bots, ...(mention.peers ?? [])].map((row) => mentionOf(row.name))
+        ? [...tags, ...(mention.peers ?? []).map((row) => mentionOf(row.name))]
         : [],
-    [bots, mention],
+    [tags, mention],
   );
   return {
     menu,
@@ -361,13 +375,12 @@ export function useSlashLauncher({
       slashRequest(text) ?? resolveEngineCommand(text, engineCommands)?.text ?? text,
     tags: tagRanges(value, cachedSkills(provider), names),
     inputProps: {
-      onSelect: (e: SyntheticEvent<HTMLTextAreaElement>) => {
-        box.current = e.currentTarget;
-        if (searching) return;
-        const next = e.currentTarget.selectionStart;
-        if (next === caret) return;
-        const token = findTrigger(value, next, chars);
-        if (token?.end !== trigger?.end) setPosition(next);
+      onFocus: track,
+      onClick: track,
+      onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key))
+          track(e);
       },
       "aria-controls": visible ? id : undefined,
       "aria-expanded": visible,

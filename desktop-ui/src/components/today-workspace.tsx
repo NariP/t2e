@@ -2,6 +2,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { useOnboardingRunner } from "@/features/onboarding/bridge";
 import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
+import { useComposerSession } from "@/lib/composer-session";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, updateDraft } from "@/lib/draft-storage";
@@ -27,6 +28,7 @@ import { signals } from "@/lib/signals";
 import { asksForWeather } from "@/lib/slash-commands";
 import { activityText, lastActivityText } from "@/lib/task-now";
 import { textFor } from "@/lib/translation";
+import { useHandler } from "@/lib/use-handler";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
 import { ChatLoading } from "./chat-loading";
@@ -43,7 +45,7 @@ const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
 import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
-import { perWorkspace, sameRows, useBots, useWorkspaceSelect } from "@/lib/bots";
+import { currentBots, perWorkspace, sameRows, useWorkspaceSelect } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
 import { useStopControls } from "@/lib/use-stopping";
@@ -71,7 +73,7 @@ import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
 import { TodaySuggestionsSection } from "./today-suggestions";
 import { useFailureToast } from "./ui/toast";
-import { useTodayOverview } from "./use-today-overview";
+import { activityKey, useTodayOverview } from "./use-today-overview";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { useWorkbench } from "./workbench";
 type Launch = (text: string, projectId?: string, sessionId?: string, provider?: Provider) => void;
@@ -188,9 +190,6 @@ export function OpenThreadsCard({
     </section>
   );
 }
-const activityKey = perWorkspace((data) =>
-  data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
-);
 const stateLabels = (t: Text): Record<string, string> => ({
   waiting: t("Needs attention", "확인 필요"),
   running: t("Running", "실행 중"),
@@ -459,10 +458,10 @@ export function TodayWorkspace({
     setSeenOnboardingRunner(onboardingRunner);
     setProvider(onboardingRunner);
   });
-  const engine = provider;
+  const { context, target } = useComposerSession(assistant, provider);
   const chatOrg = assistantProject?.org || org;
-  const route = useChatRoute(assistant, engine, chatOrg);
-  const selection = route.selection ?? settings[engine];
+  const route = useChatRoute(assistant, provider, chatOrg);
+  const selection = route.selection ?? settings[provider];
   const scroll = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -484,7 +483,6 @@ export function TodayWorkspace({
     field.setSelectionRange(next.length, next.length);
     onDraftOpened?.();
   }, [composeBot, draftKey, t, onDraftOpened]);
-  const bots = useBots();
   const peers = usePeerMentions(chatOrg);
   useAppToolEvents(assistant, true, open);
   const runError = useRunError(assistantId);
@@ -540,7 +538,7 @@ export function TodayWorkspace({
           shouldRouteInlineMeeting({
             spaceKind: "today",
             text,
-            bots,
+            bots: currentBots(),
             peers,
             org: chatOrg,
             hasCustomProvider: !!selection.customProviderId,
@@ -554,8 +552,8 @@ export function TodayWorkspace({
             org: chatOrg,
             peers,
             sessionId: assistantId,
-            provider: engine,
-            model: settings[engine].model,
+            provider,
+            model: settings[provider].model,
           });
           if (council.council) {
             const meeting =
@@ -572,7 +570,7 @@ export function TodayWorkspace({
             sessionId: assistant.id,
             clientMessageId,
             prompt: text,
-            provider: engine,
+            provider,
             manualRunner: !!assistantId && chosenRunnerThread.current === assistantId,
             immediate,
             attachments,
@@ -582,7 +580,7 @@ export function TodayWorkspace({
             manualRunner: !!assistantId && chosenRunnerThread.current === assistantId,
             clientMessageId,
             org: assistantProject?.org || org,
-            provider: engine,
+            provider,
             prompt: text,
             sessionId: assistantId || null,
             ...selection,
@@ -604,18 +602,16 @@ export function TodayWorkspace({
       },
     );
   }
-
   const [modelRequest, setModelRequest] = useState(0);
   const slash = useRef<ReturnType<typeof useSlashLauncher> | null>(null);
   const launcher = {
-    provider: engine,
+    provider,
     projectId: assistantProject?.id,
-    session: assistant,
-
+    session: target,
     mention: { peers, org: chatOrg, disabled: queueEdit.editing },
     onAttach: attachment.pick,
     onModel: () => setModelRequest((v) => v + 1),
-    onNew: newAssistant,
+    onNew: useHandler(newAssistant),
   };
   const launch = (text: string, projectId?: string, sessionId?: string, p = provider) => {
     if (queueEdit.editing) {
@@ -690,6 +686,11 @@ export function TodayWorkspace({
     </div>
   ) : undefined;
   useEffect(() => () => flushDraft(draftKey), [draftKey]);
+  const reply = quote && assistantId && <ReplyChip sessionId={assistantId} quote={quote} />;
+  const send = useHandler(() => launch(readDraft(draftKey) ?? ""));
+  const stop = useHandler(() => {
+    void stopControls.stop().catch((e) => setError(errorMessage(e, todayFailed)));
+  });
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>
@@ -793,36 +794,36 @@ export function TodayWorkspace({
             placeholder={t("Tell T2E what to do", "T2E에게 할 일을 알려주세요")}
             draftKey={draftKey}
             voiceActive={voiceActive}
-            onSend={() => launch(readDraft(draftKey) ?? "")}
+            onSend={send}
             deferSend={route.pending ? route.submitWhenReady : undefined}
             launcher={launcher}
             commands={slash}
             header={<ErrorLine>{route.error}</ErrorLine>}
-            beforeFiles={quote && assistant && <ReplyChip sessionId={assistant.id} quote={quote} />}
+            beforeFiles={reply}
             tools={{
               permission: { value: permission, onChange: setPermission, disabled: active },
               runner: {
                 onChooseRunner: () => {
                   chosenRunnerThread.current = assistantId || null;
                 },
-                provider: engine,
+                provider,
                 disabled: active || busy || !!assistant?.followUps?.length,
                 onChangeProvider: setProvider,
               },
-              context: assistant?.provider === engine ? assistant : undefined,
+              context,
               model: {
                 openRequest: modelRequest,
-                provider: engine,
+                provider,
                 ...selection,
                 orgId: chatOrg === "all" ? null : chatOrg,
                 disabled: active || busy || route.pending || !!assistant?.followUps?.length,
-                newChat: !assistant,
+                newChat: !assistantId,
                 onChange: (next) => {
                   route.choose(next);
                   if (!next.customProviderId)
                     setSettings((old) => ({
                       ...old,
-                      [engine]: { model: next.model, effort: next.effort },
+                      [provider]: { model: next.model, effort: next.effort },
                     }));
                 },
               },
@@ -837,10 +838,9 @@ export function TodayWorkspace({
               busy,
               sendDisabled: route.pending || !!route.error,
               sendLabel: t("Send request", "요청 보내기"),
-              ...stopControls,
-              onStop: () => {
-                void stopControls.stop().catch((e) => setError(errorMessage(e, todayFailed)));
-              },
+              stopping: stopControls.stopping,
+              lastSent: stopControls.lastSent,
+              onStop: stop,
             }}
           />
         </div>

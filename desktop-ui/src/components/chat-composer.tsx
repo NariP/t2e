@@ -1,10 +1,11 @@
 import { useText } from "@/features/organizations/language";
+import type { useComposerSession } from "@/lib/composer-session";
 import { readDraft, saveDraft, useDraftText, useHasDraft } from "@/lib/draft-storage";
 import { escapeAction } from "@/lib/stopping";
 import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useHeldSubmit } from "@/lib/use-held-submit";
-import type { Session } from "@/lib/workspace";
 import { ArrowUp, Plus, Square } from "lucide-react";
+import { memo } from "react";
 import { useImperativeHandle } from "react";
 import type { ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react";
 import { BotTierButton } from "./bot-tier-button";
@@ -22,12 +23,12 @@ import { Button } from "./ui/button";
 import { Textarea } from "./ui/input";
 import { VoiceInput } from "./voice-input";
 
-type Tools = {
+export type ComposerToolsConfig = {
   attachmentOnly?: boolean;
   attachmentDisabled?: boolean;
   permission?: ComponentProps<typeof PermissionControl>;
   runner: ComponentProps<typeof ProviderProfileSelect> | { control: ReactNode };
-  context?: Session;
+  context?: ReturnType<typeof useComposerSession>["context"];
   model: ComponentProps<typeof ModelSettings> | { tier: ComponentProps<typeof BotTierButton> };
   voice: Pick<ComponentProps<typeof VoiceInput>, "scope" | "onActiveChange" | "disabled">;
 };
@@ -65,11 +66,13 @@ type Props = {
   ignoreDrop?: boolean;
   editor: ReturnType<typeof useFollowupComposer>;
   attachment: ReturnType<typeof useComposerAttachments>;
-  slash?: Pick<ReturnType<typeof useSlashLauncher>, "menu" | "inputProps" | "onKeyDown" | "tags">;
+  slash?: Pick<ReturnType<typeof useSlashLauncher>, "menu" | "onKeyDown" | "tags"> & {
+    inputProps: Partial<ReturnType<typeof useSlashLauncher>["inputProps"]>;
+  };
   header?: ReactNode;
   beforeFiles?: ReactNode;
   afterFiles?: ReactNode;
-  tools: Tools;
+  tools: ComposerToolsConfig;
   actions: Actions;
 };
 
@@ -110,7 +113,7 @@ function SendAction({
   );
 }
 
-function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
+function ToolRow({ tools, pick }: { tools: ComposerToolsConfig; pick: () => void }) {
   const t = useText();
   return (
     <>
@@ -233,7 +236,7 @@ function DraftAction({
   const present = useHasDraft(draftKey);
   return <SendAction {...props} hasDraft={present || files} />;
 }
-export function ChatComposer(props: Props) {
+export const ChatComposer = memo(function ChatComposer(props: Props) {
   const {
     editor,
     attachment,
@@ -324,4 +327,4 @@ export function ChatComposer(props: Props) {
       )}
     </form>
   );
-}
+});

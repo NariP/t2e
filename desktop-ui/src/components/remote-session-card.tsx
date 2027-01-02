@@ -16,7 +16,7 @@ type Status = { enabled: boolean; listening: boolean; url: string | null };
 export function RemoteSessionCard({
   session,
   onClose,
-}: { session?: Session; onClose?: () => void }) {
+}: { session?: Pick<Session, "id" | "projectId" | "title">; onClose?: () => void }) {
   const t = useText();
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");

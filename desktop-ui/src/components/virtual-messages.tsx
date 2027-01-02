@@ -326,18 +326,16 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   );
   const anchorKey = `t2e.notice-arrivals:v2:${session.id}`;
   const anchors = useRef<NoticeAnchors>({});
+  const persisted = useRef<NoticeAnchors | null>(null);
   const loadedAnchorKey = useRef("");
   const currentTimeline = useMemo(() => {
     if (loadedAnchorKey.current !== anchorKey) {
       loadedAnchorKey.current = anchorKey;
-      attemptSync(
-        () => {
-          anchors.current = readNoticeAnchors(JSON.parse(readStored(anchorKey) || "{}"));
-        },
-        () => {
-          anchors.current = {};
-        },
+      anchors.current = attemptSync(
+        () => readNoticeAnchors(JSON.parse(readStored(anchorKey) || "{}")),
+        () => ({}),
       );
+      persisted.current = anchors.current;
     }
     const timeline = noticeTimeline(messages, notices, anchors.current, noticeLookup);
     if (!session.summaryOnly) anchors.current = timeline.anchors;
@@ -378,7 +376,9 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     ];
   }, [earlier, currentRows, noticeLookup, t]);
   useEffect(() => {
-    if (!session.summaryOnly) writeStoredJson(anchorKey, currentTimeline.anchors);
+    if (session.summaryOnly || persisted.current === currentTimeline.anchors) return;
+    writeStoredJson(anchorKey, currentTimeline.anchors);
+    persisted.current = currentTimeline.anchors;
   }, [anchorKey, currentTimeline.anchors, session.summaryOnly]);
   const getItemKey = useCallback((index: number) => rows[index]?.key ?? index, [rows]);
   const virtual = useVirtualizer({

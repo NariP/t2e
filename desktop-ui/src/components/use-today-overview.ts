@@ -1,3 +1,4 @@
+import { perWorkspace } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import type { TodayOverview } from "@/lib/ipc.generated";
 import { signals } from "@/lib/signals";
@@ -5,6 +6,14 @@ import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 export type Overview = TodayOverview;
 
+export const activityKey = perWorkspace((data) =>
+  [
+    data.projects.length,
+    data.botsRevision ?? 0,
+    data.suggestions?.length ?? 0,
+    ...data.sessions.map((s) => `${s.id}:${s.status}:${s.title}:${s.archived}`),
+  ].join("|"),
+);
 export function useTodayOverview(key: string) {
   const [nonce, setNonce] = useState(0);
   const refresh = () => setNonce((n) => n + 1);

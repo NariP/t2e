@@ -12,7 +12,7 @@ import { signals } from "@/lib/signals";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ImageIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Text, useText } from "../organizations/language";
 import "./progress.css";
 
@@ -42,51 +42,85 @@ function summary(t: Text, rows: Job[]) {
 }
 
 export function useProgress(organizations: string[], thread?: string) {
-  const [revision, bump] = useState(0);
-  const [result, set] = useState<{ key: string; rows: Job[]; error?: string }>();
+  const [result, set] = useState<{ key: string; rows: Job[]; revision: number; error?: string }>();
   const key = JSON.stringify(organizations);
   const scope = JSON.stringify([key, thread]);
-  const reload = () => bump((n) => n + 1);
-  useHostEvent(["t2e:jobs", "t2e:workspace-changed"], reload);
-  signals.workspaceChange.useOn(reload);
-  signals.generationChange.useOn(reload);
+  const schedule = useRef<(explicit: boolean) => void>(() => {});
+  const background = () => schedule.current(false);
+  const urgent = () => schedule.current(true);
+  useHostEvent("t2e:jobs", urgent);
+  useHostEvent("t2e:workspace-changed", background);
+  signals.workspaceChange.useOn(background);
+  signals.generationChange.useOn(urgent);
   useEffect(() => {
     if (!nativeWorkspace) return;
-    let live = true;
     const ids: string[] = JSON.parse(key);
-    const timer = setTimeout(
-      () => {
-        void Promise.all(
-          ids.map((organization) =>
-            call("creative_action", {
-              request: { op: "status", org: organization, sessionId: thread },
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let busy = false;
+    let pending = false;
+    let requested = false;
+    let last: string | undefined;
+    function plan(explicit: boolean) {
+      if (!live) return;
+      if (timer !== undefined && requested) return;
+      requested = requested || explicit;
+      if (busy) {
+        pending = true;
+        return;
+      }
+      if (timer !== undefined) {
+        if (!explicit) return;
+        clearTimeout(timer);
+      }
+      timer = setTimeout(load, requested ? 40 : 250);
+    }
+    function load() {
+      timer = undefined;
+      busy = true;
+      const force = requested;
+      requested = false;
+      function publish(rows: Job[], error?: string) {
+        if (!live) return;
+        const signature = JSON.stringify([rows, error]);
+        if (!force && last === signature) return;
+        last = signature;
+        set((previous) => ({ key: scope, rows, error, revision: (previous?.revision ?? 0) + 1 }));
+      }
+      void Promise.all(
+        ids.map((organization) =>
+          call("creative_action", {
+            request: { op: "status", org: organization, sessionId: thread },
+          }),
+        ),
+      )
+        .then((lists) => publish(lists.flat().sort((a, b) => b.created - a.created)))
+        .catch((e) =>
+          publish(
+            [],
+            errorMessage(e, {
+              en: "Could not load creation status.",
+              ko: "생성 현황을 불러오지 못했어요.",
             }),
           ),
         )
-          .then((lists) => {
-            if (live) set({ key: scope, rows: lists.flat().sort((a, b) => b.created - a.created) });
-          })
-          .catch((e) => {
-            if (live)
-              set({
-                key: scope,
-                rows: [],
-                error: errorMessage(e, {
-                  en: "Could not load creation status.",
-                  ko: "생성 현황을 불러오지 못했어요.",
-                }),
-              });
-          });
-      },
-      revision ? 40 : 0,
-    );
+        .finally(() => {
+          busy = false;
+          if (live && pending) {
+            pending = false;
+            plan(requested);
+          }
+        });
+    }
+    schedule.current = plan;
+    timer = setTimeout(load, 0);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [key, scope, thread, revision]);
-  if (result?.key !== scope) return { rows: [], revision, error: undefined };
-  return { ...result, revision };
+  }, [key, scope, thread]);
+  if (result?.key !== scope) return { rows: [], revision: result?.revision ?? 0, error: undefined };
+  return result;
 }
 
 function elapsed(t: Text, now: number, created: number) {

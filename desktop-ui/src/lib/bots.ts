@@ -295,7 +295,18 @@ export function useSessionsById(ids: string[]) {
   }, sameList);
 }
 export type BotView = { loaded: boolean; bot?: BotRow; sessions: Session[] };
+const botViews = new WeakMap<Workspace, Map<string, BotView>>();
 function botView(data: Workspace, bot: BotRow | undefined, also?: string): BotView {
+  if (also !== undefined || !bot) return readBotView(data, bot, also);
+  const cache = botViews.get(data) ?? new Map<string, BotView>();
+  botViews.set(data, cache);
+  const cached = cache.get(bot.id);
+  if (cached) return cached;
+  const view = readBotView(data, bot);
+  cache.set(bot.id, view);
+  return view;
+}
+function readBotView(data: Workspace, bot: BotRow | undefined, also?: string): BotView {
   if (!bot) return { loaded: !!data.bots, bot, sessions: [] };
   const steps = (
     (bot as BotRow & { plans?: { steps: { sessionId?: string }[] }[] }).plans ?? []
@@ -383,6 +394,16 @@ export function useBotViewOfChat(sessionId: string, projectId?: string): BotView
 }
 export const currentBots = () => read().bots ?? noBots;
 export const currentWorkspace = () => read();
+export function useMentionBots(open: boolean) {
+  return useWorkspaceSelect((data) => (open ? (data.bots ?? noBots) : noBots), sameList);
+}
+const mentionNames = perWorkspace((data) =>
+  (data.bots ?? noBots).map((bot) => mentionOf(bot.name)),
+);
+const emptyNames: string[] = [];
+export function useMentionNames(enabled: boolean) {
+  return useWorkspaceSelect((data) => (enabled ? mentionNames(data) : emptyNames), sameList);
+}
 export function useBots() {
   return useView((data) => data.bots ?? noBots);
 }
