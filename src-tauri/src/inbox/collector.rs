@@ -10,6 +10,8 @@ use std::{
 use tauri::State;
 use uuid::Uuid;
 mod agent;
+pub(crate) mod stop;
+const FLAG: &str = "--collect-notifications";
 const INTERVAL: i64 = 180;
 pub(super) fn checked(db: &Connection, source: &str, now: i64) -> Result<()> {
     db.execute(
@@ -214,6 +216,10 @@ pub(crate) fn configure(on: bool) -> Result<()> {
     agent::configure(on, &home()?, &std::env::current_exe().map_err(error)?)
 }
 
+fn collected_profile(bundle: &str) -> Result<PathBuf> {
+    Ok(home()?.join("Library/Application Support").join(bundle))
+}
+
 fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -231,16 +237,14 @@ pub fn collect_once(
 }
 pub fn headless_requested() -> Option<Result<()>> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--collect-notifications")) {
+    if args.next().as_deref() != Some(std::ffi::OsStr::new(FLAG)) {
         return None;
     }
     Some((|| {
         if args.next().is_some() || isolated() || !cfg!(target_os = "macos") {
             return Err("Background collection is unavailable in this environment".into());
         }
-        let path = home()?
-            .join("Library/Application Support")
-            .join(crate::dev::bundle_identifier());
+        let path = collected_profile(crate::dev::bundle_identifier())?;
         let workspace = path.join("workspace.sqlite3");
         crate::workspace::migrations::forbid_upgrades();
         if !workspace.is_file() || crate::workspace::migrations::is_behind(&workspace)? {

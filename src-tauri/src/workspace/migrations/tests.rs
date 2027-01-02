@@ -1153,6 +1153,29 @@ fn an_upgrade_outlasts_a_collector_that_needs_longer_than_the_usual_patience() {
 }
 
 #[test]
+fn an_upgrade_or_a_restore_stops_a_collector_that_is_waiting_for_an_answer() {
+    use crate::inbox::collector::stop::tests::Collector;
+    for restoring in [false, true] {
+        let root = tempdir().unwrap();
+        let saved = root.path().join("saved.sqlite3");
+        write_backup(&old(&root), &saved).unwrap();
+        let scratch = tempfile::tempdir_in(root.path()).unwrap().keep();
+        let collector = Collector::waiting_for_an_answer(root.path(), "polite");
+        assert!(barrier::exclusive(root.path()).unwrap().is_none());
+        open::STOP_IN_THIS_TEST.set(Some(Box::new(collector.stopper())));
+        if restoring {
+            restore(root.path(), &saved).unwrap();
+        } else {
+            let db = model::database(root.path()).unwrap();
+            assert_eq!(version(&db).unwrap(), LATEST);
+        }
+        collector.ended_with_its_ai_call();
+        assert!(!scratch.exists());
+        open::STOP_IN_THIS_TEST.set(None);
+    }
+}
+
+#[test]
 fn an_upgrade_does_not_outwait_a_project_job_the_user_started() {
     let root = tempdir().unwrap();
     let db = old(&root);
@@ -1167,6 +1190,9 @@ fn an_upgrade_does_not_outwait_a_project_job_the_user_started() {
             counted.get() < 5,
             "keeps waiting for a job that can take hours"
         );
+    })));
+    open::STOP_IN_THIS_TEST.set(Some(Box::new(|| {
+        panic!("stops something while the user's job runs")
     })));
     let reason = model::database(root.path()).unwrap_err();
     assert!(reason.contains("background work"), "{reason}");

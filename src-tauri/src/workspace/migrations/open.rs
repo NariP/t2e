@@ -22,6 +22,27 @@ thread_local! {
     pub(super) static WAIT_IN_THIS_TEST: std::cell::Cell<Duration> =
         const { std::cell::Cell::new(Duration::from_millis(400)) };
 }
+#[cfg(test)]
+thread_local! {
+    pub(super) static STOP_IN_THIS_TEST: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+fn stop_what_can_start_over(root: &Path) {
+    #[cfg(test)]
+    STOP_IN_THIS_TEST.with(|stop| {
+        if let Some(stop) = stop.borrow().as_ref() {
+            stop();
+        }
+    });
+    if let Err(reason) = crate::inbox::collector::stop::stop_running(root) {
+        eprintln!("Could not stop the notification collector: {reason}");
+    }
+}
+fn clear_what_it_left(root: &Path) {
+    if let Err(reason) = crate::inbox::collector::stop::clear_scratch_left_in(root) {
+        eprintln!("Could not clear collector scratch folders: {reason}");
+    }
+}
 fn wait_for_others() -> Duration {
     #[cfg(test)]
     {
@@ -123,6 +144,9 @@ fn attach(
         if let Some(_gate) = barrier::exclusive(root)? {
             let mut db = connect(path)?;
             if !barrier::live_workers(&db)? {
+                if waiting.is_some() {
+                    clear_what_it_left(root);
+                }
                 if !bootstrap_empty(&mut db, root)? {
                     apply(&mut db, root, MIGRATIONS)?;
                 }
@@ -132,6 +156,7 @@ fn attach(
         } else if others_leave_soon {
             if waiting.is_none() {
                 waiting = barrier::announce_waiting(root)?;
+                stop_what_can_start_over(root);
             }
             super::progress::report(super::progress::Event::Waiting);
             deadline = (Instant::now() + wait).min(limit);
@@ -376,6 +401,7 @@ fn restore_with(
     profile.presence = None;
     let _waiting = barrier::announce_waiting(&root)?;
     let patience_for_a_job = Instant::now() + wait_for_others();
+    let mut stopped = false;
     let _gate = barrier::until(&root, longest_wait_for_others(), || {
         let gate = barrier::exclusive(&root)?;
         let shared = match &gate {
@@ -389,6 +415,13 @@ fn restore_with(
             } else {
                 Ok(None)
             };
+        }
+        if gate.is_none() && may_look && !stopped {
+            stopped = true;
+            stop_what_can_start_over(&root);
+        }
+        if gate.is_some() && stopped {
+            clear_what_it_left(&root);
         }
         Ok(gate)
     })?;
