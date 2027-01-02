@@ -258,6 +258,9 @@ fn s3c_state_enums_match_the_schema_checks() {
         ),
     ]);
 
+    let dropped_since = "client_requests";
+    assert!(!crate::workspace::model::table_exists(&db, dropped_since).unwrap());
+    bindings.retain(|(table, ..)| *table != dropped_since);
     for (table, column, values) in bindings {
         let column = if column == "status" { "state" } else { column };
         let definition: String = db

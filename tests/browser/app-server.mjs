@@ -82,7 +82,6 @@ export function installHostDouble() {
     usage_balances: operations("usage_balances", { list: [] }),
     remote_control: operations("remote_control", {
       status: { devices: [], url: null, restoreOnLaunch: false },
-      clientInbox: [],
     }),
     collector_status: { enabled: false, failed: 0, lastAttempt: null },
     sleep_settings: {

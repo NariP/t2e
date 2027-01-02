@@ -48,10 +48,6 @@ pub(super) fn visible_orgs(db: &Connection, raw: &str) -> Vec<String> {
     orgs
 }
 
-pub(super) fn allows(db: &Connection, raw: &str, org: &str) -> bool {
-    decode_orgs(raw).iter().any(|id| id == org) && visible(db, org)
-}
-
 #[cfg(test)]
 pub fn issue(db: &mut Connection, org: &str, writable: bool, time: i64) -> Result<(String, i64)> {
     issue_many(db, &[org.to_owned()], writable, time)
@@ -173,17 +169,6 @@ pub fn invalidate_codes(db: &Connection) -> Result<()> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
-    ClientRequest {
-        #[serde(rename = "sessionId", alias = "thread")]
-        thread_id: String,
-        #[serde(rename = "requestId", alias = "id")]
-        request_id: Uuid,
-        text: String,
-    },
-    ClientResult {
-        #[serde(rename = "requestId", alias = "id")]
-        request_id: Uuid,
-    },
     Identity,
     ScreenPack,
     Today {
@@ -269,24 +254,9 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let Device {
-        id: device,
-        orgs,
-        writable,
-    } = authenticate(&tx, token, time)?;
-    if !writable && matches!(command, Command::ClientRequest { .. }) {
-        return Err("Read-only device".into());
-    }
+    let Device { orgs, writable, .. } = authenticate(&tx, token, time)?;
     let answered = matches!(&command, Command::Answer { .. });
     let res = match command {
-        Command::ClientResult { request_id } => {
-            super::clients::result(&tx, &orgs, &device, request_id, time)?
-        }
-        Command::ClientRequest {
-            thread_id,
-            request_id,
-            text,
-        } => super::clients::incoming(&tx, &orgs, &device, &thread_id, request_id, &text, time)?,
         Command::ScreenPack => crate::language::Language::for_database(&tx)
             .phone_pack(true)
             .unwrap_or(Value::Null),

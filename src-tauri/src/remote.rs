@@ -1,7 +1,4 @@
 mod assets;
-#[cfg(test)]
-mod client_tests;
-mod clients;
 mod dashboard;
 mod external;
 mod http;
@@ -115,18 +112,6 @@ pub enum Action {
     },
     RestoreOnLaunch {
         enabled: bool,
-    },
-    ClientInbox {
-        org: String,
-    },
-    AcceptClientRequest {
-        org: String,
-        id: uuid::Uuid,
-    },
-    RespondClientRequest {
-        org: String,
-        id: uuid::Uuid,
-        text: String,
     },
     Status,
     Enable,
@@ -305,18 +290,6 @@ fn control_with(
         }
         Action::ExternalRestoreOnLaunch { enabled } => {
             preference::set_external(&db, enabled, external.is_some())?
-        }
-        Action::ClientInbox { org } => {
-            crate::today::dialogue::privacy(&root, &org)?;
-            return clients::inbox(&db, &org, store::unix_now());
-        }
-        Action::AcceptClientRequest { org, id } => {
-            crate::today::dialogue::privacy(&root, &org)?;
-            return clients::accept(&mut db, &org, id, store::unix_now());
-        }
-        Action::RespondClientRequest { org, id, text } => {
-            crate::today::dialogue::privacy(&root, &org)?;
-            return clients::respond(&mut db, &org, id, &text, store::unix_now());
         }
         Action::RestoreOnLaunch { enabled } => preference::set(&db, enabled, session.is_some())?,
         Action::Status => (),
@@ -598,31 +571,10 @@ pub struct PairingCode {
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ClientRequest {
-    id: String,
-    prompt: String,
-    state: String,
-    response: Option<String>,
-    thread: Option<String>,
-    device: String,
-    thread_title: Option<String>,
-}
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ClientRequestState {
-    id: uuid::Uuid,
-    state: String,
-}
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum RemoteReply {
     Status(RemoteStatus),
     PairingCode(PairingCode),
-    ClientInbox(Vec<ClientRequest>),
-    ClientState(ClientRequestState),
 }
 
 #[tauri::command]

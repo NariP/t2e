@@ -212,16 +212,6 @@ CREATE TABLE "chat_previews" (
     expires INTEGER,
     created_at INTEGER NOT NULL DEFAULT(unixepoch())
 ) STRICT;
-CREATE TABLE "client_requests" (
-    id TEXT PRIMARY KEY,
-    org TEXT NOT NULL,
-    device TEXT NOT NULL,
-    thread_id TEXT,
-    prompt TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','accepted','answered')),
-    response TEXT,
-    expires INTEGER NOT NULL
-) STRICT;
 CREATE TABLE "connector_draft_targets" (
     draft TEXT PRIMARY KEY,
     connector TEXT NOT NULL,
@@ -1177,8 +1167,6 @@ CREATE INDEX bot_plans_bot ON bot_plans(bot_id);
 CREATE INDEX bot_proposals_org ON bot_proposals(org,state);
 CREATE INDEX bot_proposals_pending ON bot_proposals(id) WHERE state='pending';
 CREATE INDEX bot_receipts_due ON bot_receipts(due);
-CREATE INDEX client_request_device ON client_requests(device,expires);
-CREATE INDEX client_request_org ON client_requests(org,expires);
 CREATE INDEX creative_jobs_due ON creative_jobs(state,due);
 CREATE UNIQUE INDEX custom_provider_profiles_active_idx
     ON custom_provider_profiles(provider_id) WHERE is_active = 1;
@@ -1315,7 +1303,6 @@ CREATE TRIGGER detail_thread_decisions_update AFTER UPDATE OF state,answer ON th
 CREATE TRIGGER feedback_added AFTER INSERT ON renderer_feedback BEGIN INSERT OR REPLACE INTO feedback_order(message_id) VALUES(new.message_id); END;
 CREATE TRIGGER feedback_updated AFTER UPDATE ON renderer_feedback BEGIN DELETE FROM feedback_order WHERE message_id=old.message_id; INSERT INTO feedback_order(message_id) VALUES(new.message_id); END;
 CREATE TRIGGER followups_forget_reused_submission AFTER INSERT ON followups BEGIN UPDATE renderer_queue_submissions SET row_id=0 WHERE row_id=new.id; END;
-CREATE TRIGGER forget_client_requests AFTER DELETE ON remote_devices BEGIN DELETE FROM client_requests WHERE device=OLD.id; END;
 CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
             INSERT INTO memories_fts(memories_fts,rowid,body,excerpt) VALUES('delete',old.id,old.body,old.excerpt);
         END;

@@ -139,6 +139,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("leftovers.sql")),
     },
+    Migration {
+        version: 14,
+        name: "drop_client_requests",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Sql(include_str!("drop_client_requests.sql")),
+    },
 ];
 
 fn features(tx: &Transaction, root: &Path) -> Result<()> {

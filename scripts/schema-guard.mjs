@@ -48,8 +48,6 @@ const THREAD_REF_WITHOUT_FK = {
     "Drafts can be reviewed and saved from their project after the source thread is removed.",
   "connector_drafts.thread_id":
     "Drafts can be reviewed and registered from their project after the source thread is removed.",
-  "client_requests.thread_id":
-    "The request keeps its original thread for idempotency and responses after thread removal.",
   "storage_reviews.thread_id":
     "Storage reviews are found by ticket and scope, independently of their originating thread.",
   "worktree_locks.owner_thread_id":
@@ -92,7 +90,7 @@ export const BUDGET = {
   largeTableScans: 5,
   ddlOutsideMigrations: 0,
   migrationGaps: 0,
-  triggers: 26,
+  triggers: 25,
   messageTriggers: 0,
   stateWriters: 0,
   implicitInsertColumns: 0,

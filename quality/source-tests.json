@@ -414,14 +414,6 @@
   },
   {
     "suite": "node",
-    "file": "tests/kit/external-client.test.mjs",
-    "name": "remote clients pair independently and send only explicitly selected commands over their private origin",
-    "ids": [
-      "F11-02"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/kit/login-form.test.mjs",
     "name": "a reviewed login fills one empty login form at the exact HTTPS document and cannot submit or export a saved password",
     "ids": [

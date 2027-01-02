@@ -54,10 +54,6 @@ fn account_and_browser_replies_keep_optional_members_and_null_results() {
     );
     same_reply::<remote::RemoteReply>(
         "remote_control",
-        json!([{"id":ID,"prompt":"Fixture","state":"pending","response":null,"thread":null,"device":"Phone fixture","threadTitle":null}]),
-    );
-    same_reply::<remote::RemoteReply>(
-        "remote_control",
         json!({"id":"fixture","code":"fixture-code","expires":123}),
     );
     same_reply::<onboarding::profiles::RunnerProfilesStatus>(

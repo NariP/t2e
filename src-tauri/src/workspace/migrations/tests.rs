@@ -1824,6 +1824,27 @@ fn version_8_drops_the_imported_project_marker_table_and_keeps_the_projects() {
 }
 
 #[test]
+fn version_14_drops_requests_left_by_outside_devices_and_keeps_the_devices() {
+    let root = tempdir().unwrap();
+    let mut db = Connection::open(file(&root)).unwrap();
+    let through_13 = MIGRATIONS.partition_point(|migration| migration.version <= 13);
+    apply(&mut db, root.path(), &MIGRATIONS[..through_13]).unwrap();
+    db.execute_batch(
+        "INSERT INTO remote_devices(id,digest,org_ids,writable,name,expires) VALUES('laptop','digest','[\"personal\"]',1,'Laptop',4102444800);
+         INSERT INTO client_requests(id,org,device,thread_id,prompt,state,expires) VALUES('one','personal','laptop','t','Question','pending',4102444800);",
+    )
+    .unwrap();
+    apply(&mut db, root.path(), MIGRATIONS).unwrap();
+    assert_eq!(version(&db).unwrap(), LATEST);
+    assert!(!model::table_exists(&db, "client_requests").unwrap());
+    assert_eq!(strings(&db, "SELECT name FROM remote_devices"), ["Laptop"]);
+    db.execute("DELETE FROM remote_devices", []).unwrap();
+    let fresh = tempdir().unwrap();
+    let new_install = model::database(fresh.path()).unwrap();
+    assert!(!model::table_exists(&new_install, "client_requests").unwrap());
+}
+
+#[test]
 fn substring_upgrade() {
     let root = tempdir().unwrap();
     let fresh = tempdir().unwrap();

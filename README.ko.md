@@ -141,7 +141,6 @@ flowchart LR
 | [`integrations/agent-bridge/`](integrations/agent-bridge/) | CLI·API 라우팅, 프롬프트 구성, 모델별 행동 보정, 도구 호출, 실행기 이벤트 처리 |
 | [`integrations/agent-desktop/`](integrations/agent-desktop/README.md) | 손쉬운 사용 권한을 통한 Mac 앱 제어 |
 | [`integrations/worker/`](integrations/worker/README.md) | SSH로 연결하는 예약 루틴·애드온용 Linux 워커 |
-| [`integrations/remote-client/`](integrations/remote-client/README.md) | 원격 접속용 기기 페어링 |
 | [`integrations/chrome-extension/`](integrations/chrome-extension/) | `integrations/chrome-host/`의 네이티브 메시징 호스트와 연결하는 Chrome 확장 프로그램 |
 | [`integrations/browser-engine/`](integrations/browser-engine/) | 연결한 Chrome의 탭을 읽고 조작하는 Playwright 기반 워커 |
 | [`integrations/simulator/`](integrations/simulator/) | iOS 및 Android 시뮬레이터 제어 |

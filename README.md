@@ -141,7 +141,6 @@ flowchart LR
 | [`integrations/agent-bridge/`](integrations/agent-bridge/) | CLI and API routing, prompt composition, model hints, tool dispatch, and runner events |
 | [`integrations/agent-desktop/`](integrations/agent-desktop/README.md) | Mac app controls via Accessibility |
 | [`integrations/worker/`](integrations/worker/README.md) | Linux worker for scheduled routines and add-ons over SSH |
-| [`integrations/remote-client/`](integrations/remote-client/README.md) | Device pairing for remote access |
 | [`integrations/chrome-extension/`](integrations/chrome-extension/) | Chrome extension paired with the native messaging host in `integrations/chrome-host/` |
 | [`integrations/browser-engine/`](integrations/browser-engine/) | Playwright-based worker that reads and operates the tabs of a connected Chrome |
 | [`integrations/simulator/`](integrations/simulator/) | iOS and Android simulator controls |
