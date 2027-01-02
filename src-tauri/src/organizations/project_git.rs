@@ -1,10 +1,9 @@
 #[path = "project_git_features.rs"]
 mod features;
-use crate::{profile::ProfileRoot, workspace::model};
+use crate::{file_lock::FileLock, profile::ProfileRoot, workspace::model};
 pub(crate) use features::{bind_feature, feature_id, has_repository, list_features, selection};
 pub(crate) use parked::close_feature;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use rustix::fs::{flock, FlockOperation};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File, OpenOptions},
@@ -549,12 +548,10 @@ fn open_tree_lock(parent: &Path, thread: &str) -> Result<File> {
         .map_err(err)?;
     Ok(lock)
 }
-fn tree_lock(parent: &Path, thread: &str) -> Result<File> {
-    let lock = open_tree_lock(parent, thread)?;
-    flock(&lock, FlockOperation::LockExclusive).map_err(err)?;
-    Ok(lock)
+fn tree_lock(parent: &Path, thread: &str) -> Result<FileLock> {
+    FileLock::exclusive(open_tree_lock(parent, thread)?).map_err(err)
 }
-pub(super) fn lock_for_command(root: &Path, thread: &str) -> Result<File> {
+pub(crate) fn lock_for_command(root: &Path, thread: &str) -> Result<FileLock> {
     usable_thread(thread)?;
     let home = holder(&model::database(root)?, thread)?;
     tree_lock(&data_root(root)?, &home)

@@ -1,6 +1,5 @@
-use super::super::{flock, File, FlockOperation};
 use super::*;
-use crate::language::Language;
+use crate::{file_lock::FileLock, language::Language};
 
 #[derive(Default)]
 pub(crate) struct Cleanup {
@@ -10,7 +9,7 @@ pub(crate) struct Cleanup {
 }
 
 struct Folder {
-    _lock: File,
+    _lock: FileLock,
     tree: PathBuf,
     source: PathBuf,
     branches: Vec<(PathBuf, String, String)>,
@@ -124,13 +123,13 @@ impl Cleanup {
             .ok_or("Missing profile.")?;
         let parent = data_root(root)?;
         let tree = parent.join(id);
-        let lock = super::super::open_tree_lock(&parent, id)?;
-        flock(&lock, FlockOperation::NonBlockingLockExclusive).map_err(|_| {
-            language.text(
-                "The work folder is busy. Try again.",
-                "작업 폴더를 사용 중이에요. 다시 시도해 주세요.",
-            )
-        })?;
+        let lock =
+            FileLock::try_exclusive(super::super::open_tree_lock(&parent, id)?).map_err(|_| {
+                language.text(
+                    "The work folder is busy. Try again.",
+                    "작업 폴더를 사용 중이에요. 다시 시도해 주세요.",
+                )
+            })?;
         if in_use(db, &sharers, &tree)? || serving_from(root, &tree) {
             return Err(language
                 .text("The work folder is in use.", "작업 폴더를 사용 중이에요.")

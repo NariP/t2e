@@ -15,7 +15,7 @@ pub(crate) fn day() -> chrono::NaiveDate {
     moment().date_naive()
 }
 
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 const GLANCE: std::time::Duration = std::time::Duration::from_millis(5);
 
 pub(crate) fn until<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
@@ -48,6 +48,40 @@ pub(crate) async fn until_async<T>(what: &str, mut read: impl FnMut() -> Option<
         );
         tokio::time::sleep(GLANCE).await;
     }
+}
+
+struct LetGo(std::io::PipeWriter);
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        use std::io::Write;
+        let _ = self.0.write_all(b"g");
+    }
+}
+
+pub(crate) fn while_a_forked_child_has_not_started_its_program<T>(check: impl FnOnce() -> T) -> T {
+    use std::{
+        io::{Read, Write},
+        os::unix::process::CommandExt,
+    };
+    let (mut forked, tell) = std::io::pipe().unwrap();
+    let (wait, go) = std::io::pipe().unwrap();
+    std::thread::scope(|scope| {
+        let go = LetGo(go);
+        scope.spawn(move || {
+            let mut command = std::process::Command::new("/usr/bin/true");
+            unsafe {
+                command.pre_exec(move || {
+                    (&tell).write_all(b"f")?;
+                    (&wait).read_exact(&mut [0])
+                });
+            }
+            assert!(command.status().unwrap().success());
+        });
+        forked.read_exact(&mut [0]).unwrap();
+        let checked = check();
+        drop(go);
+        checked
+    })
 }
 
 pub(crate) fn database_at(path: &Path) -> Connection {

@@ -480,6 +480,28 @@ fn deleting_a_conversation_leaves_the_folder_of_a_feature_that_is_still_open() {
 }
 
 #[test]
+fn a_work_folder_is_free_again_while_a_child_forked_during_its_use_is_still_starting() {
+    use crate::organizations::project_git::{cleanup, lock_for_command};
+    use crate::test_support::while_a_forked_child_has_not_started_its_program;
+    let (f, _) = deletion_fixture();
+    let ids = [f.sibling.clone()];
+    let working = lock_for_command(f.profile.path(), &f.sibling).unwrap();
+    assert!(cleanup(&f.db, &ids).is_err());
+    let after_work = while_a_forked_child_has_not_started_its_program(|| {
+        drop(working);
+        cleanup(&f.db, &ids).map(drop)
+    });
+    assert_eq!(after_work, Ok(()));
+    let reviewing = cleanup(&f.db, &ids).unwrap();
+    assert!(cleanup(&f.db, &ids).is_err());
+    let after_review = while_a_forked_child_has_not_started_its_program(|| {
+        drop(reviewing);
+        cleanup(&f.db, &ids).map(drop)
+    });
+    assert_eq!(after_review, Ok(()));
+}
+
+#[test]
 fn deletion_work_clean() {
     let (f, tree) = deletion_fixture();
     let ticket = prepare(&f, "delete", &[&f.sibling]);
@@ -490,8 +512,8 @@ fn deletion_work_clean() {
     assert!(f._folders[0].path().join("example").exists());
     assert!(!f._folders[0]
         .path()
-        .join(".git/refs/heads/bot")
-        .join(&f.sibling[..8])
+        .join(".git/refs/heads/feat")
+        .join(format!("task-{}", &f.sibling[..8]))
         .exists());
 }
 
